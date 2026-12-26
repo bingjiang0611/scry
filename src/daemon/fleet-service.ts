@@ -12,7 +12,6 @@ import {
   type SchedulePatch,
   type ScheduleRun,
   type ScheduleRunStatus,
-  type ScheduleRunStopReason,
   type ScheduleState
 } from '../shared/fleet'
 import {
@@ -20,6 +19,7 @@ import {
   isPermissionModeWithin,
   type AgentPermissionMode
 } from '../shared/runtime-types'
+import type { FleetRunStopRequest } from './fleet-store-types'
 
 export type FleetServiceErrorCode =
   | 'invalid_caller'
@@ -109,17 +109,12 @@ export interface FleetServiceClock {
   now(): number
 }
 
-export interface FleetServiceManualRunInput {
-  scheduleId: string
+export interface FleetServiceManualRunInput extends ScheduleRunInput {
   origin: FleetOrigin
-  clientRequestId: string
+  callerDeviceId?: string
 }
 
-export interface FleetServiceStopRunInput {
-  runId: string
-  reason?: string
-  stopReason?: ScheduleRunStopReason
-}
+export type FleetServiceStopRunInput = FleetRunStopRequest
 
 /** Matches the scheduler core's manual trigger and stop methods; the service never drives dispatch itself. */
 export interface FleetServiceScheduler {
@@ -131,6 +126,7 @@ export interface FleetServiceScheduler {
 export interface FleetServiceCaller {
   origin: FleetOrigin
   permissionCeiling?: AgentPermissionMode
+  deviceId?: string
 }
 
 export interface FleetServiceDeps {
@@ -310,6 +306,7 @@ export function createFleetService(deps: FleetServiceDeps): FleetService {
     return scheduler.triggerManualRun({
       scheduleId: input.scheduleId,
       origin: caller.origin,
+      ...(caller.deviceId === undefined ? {} : { callerDeviceId: caller.deviceId }),
       clientRequestId: input.clientRequestId
     })
   }
@@ -335,7 +332,12 @@ export function createFleetService(deps: FleetServiceDeps): FleetService {
       throw new FleetServiceError('run_not_found', `run ${input.runId} does not belong to schedule ${input.scheduleId}`)
     }
     return scheduler.stopRun({
+      scheduleId: input.scheduleId,
       runId: input.runId,
+      clientRequestId: input.clientRequestId,
+      origin: caller.origin,
+      callerPermissionCeiling: ceiling,
+      ...(caller.deviceId === undefined ? {} : { callerDeviceId: caller.deviceId }),
       ...(input.reason === undefined ? {} : { reason: input.reason }),
       stopReason: 'user'
     })

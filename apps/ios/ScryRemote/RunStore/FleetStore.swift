@@ -71,10 +71,26 @@ final class FleetStore {
     let scopeID: String
     let request: FleetRequest
     let clientRequestId: String
+
+    func observation(in runs: [FleetScheduleRun]) -> (FleetScheduleRun, FleetRunAction)? {
+      switch request {
+      case let .scheduleRun(scheduleId, clientRequestId):
+        let matches = runs.filter { $0.matchesManualStart(scheduleId: scheduleId, clientRequestId: clientRequestId) }
+        guard matches.count == 1 else { return nil }
+        return (matches[0], .start)
+      case let .scheduleStop(scheduleId, runId, _):
+        // History carries the start request ID. Only the target's terminal
+        // state proves a lost stop is no longer needed.
+        return runs.first { $0.scheduleId == scheduleId && $0.id == runId && $0.status.isTerminal }
+          .map { ($0, .stop) }
+      default: return nil
+      }
+    }
   }
 
   enum Notice: Equatable {
     case success(String)
+    case run(FleetScheduleRun, FleetRunAction)
     case failed(String, code: String?)
     case unknown(PendingWrite, detail: String?)
     // The user released an unconfirmed write without resending it. The host
@@ -84,6 +100,7 @@ final class FleetStore {
 
   enum WriteOutcome: Equatable {
     case succeeded
+    case run(FleetRunStatus)
     case failed(String)
     case unknown(String)
   }
@@ -562,12 +579,54 @@ final class FleetStore {
 
   // MARK: - Run history
 
+  // Control replies and history travel on separate lanes. A terminal run
+  // is immutable, even after moving off the first page of results.
+  private func mergeRun(_ run: FleetScheduleRun, previous: FleetScheduleRun?, scopeID: String) throws -> FleetScheduleRun {
+    var known = previous
+    if case let .run(prior, _) = noticeByScope[scopeID], prior.scheduleId == run.scheduleId, prior.id == run.id {
+      if known == nil || prior.status.isTerminal { known = prior }
+    }
+    guard let known else { return run }
+    if known.clientRequestId != nil || run.clientRequestId != nil {
+      guard known.trigger == run.trigger, known.origin == run.origin, known.clientRequestId == run.clientRequestId
+      else { throw FleetDecodeError.invalidReply("manual run identity changed") }
+    }
+    return known.status.isTerminal ? known : run
+  }
+
+  private func mergeHistory(_ page: FleetScheduleRunPage, previous: [FleetScheduleRun],
+                            keeping: [FleetScheduleRun]) throws -> FleetScheduleRunPage {
+    var rows = keeping
+    var indices = Dictionary(uniqueKeysWithValues: rows.indices.map { (rows[$0].id, $0) })
+    let previousByID = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) })
+    for run in page.runs {
+      let index = indices[run.id]
+      let merged = try mergeRun(run, previous: index.map { rows[$0] } ?? previousByID[run.id], scopeID: activeWriteScope)
+      if let index {
+        rows[index] = merged
+      } else {
+        indices[run.id] = rows.count
+        rows.append(merged)
+      }
+    }
+    if let pending = writeInFlight ?? activeUnresolvedWrite,
+       let (run, action) = pending.observation(in: rows) {
+      if writeInFlight == nil { writes.release(pending, in: activeWriteScope) }
+      setNotice(.run(run, action), for: activeWriteScope)
+    } else if case let .run(prior, action) = notice,
+              let current = rows.first(where: { $0.id == prior.id && $0.scheduleId == prior.scheduleId }) {
+      setNotice(.run(current, action), for: activeWriteScope)
+    }
+    return FleetScheduleRunPage(runs: rows, nextCursor: page.nextCursor, total: max(page.total, rows.count))
+  }
+
   func loadHistory(scheduleId: String, keepVisible: Bool = false) async {
     guard let client else {
       if history[scheduleId]?.value == nil { history[scheduleId] = .failed(FleetFailure(kind: .unpaired)) }
       return
     }
     let previousHistory = history[scheduleId]
+    let previousNotice = notice
     let previousRefreshFailure = historyRefreshFailure[scheduleId]
     let previousMoreFailure = historyMoreFailure[scheduleId]
     let scopeID = activeScopeID
@@ -585,10 +644,21 @@ final class FleetStore {
     do {
       let request = FleetRequest.scheduleHistory(scheduleId: scheduleId, cursor: nil, limit: nil)
       let data = try await client.fleet(try request.encoded(), write: false)
-      let page = try FleetDecode.runs(data)
+      let page = try FleetDecode.runs(data, scheduleId: scheduleId)
       guard token == historyTokens[scheduleId], scopeID == activeScopeID else { return }
+      let previous = history[scheduleId]?.value ?? previousHistory?.value
+      // A read started before a write may not include the new run at all.
+      // Retain only the rows that changed while this request was in flight.
+      var changed: [FleetScheduleRun] = []
+      if let current = history[scheduleId]?.value, current != previousHistory?.value {
+        let before = Dictionary(uniqueKeysWithValues: (previousHistory?.value?.runs ?? []).map { ($0.id, $0) })
+        changed = current.runs.filter { before[$0.id] != $0 }
+      } else if notice != previousNotice, case let .run(run, _) = notice, run.scheduleId == scheduleId {
+        changed = [run]
+      }
+      let merged = try mergeHistory(page, previous: previous?.runs ?? [], keeping: changed)
       historyRefreshing.remove(scheduleId)
-      history[scheduleId] = .loaded(page)
+      history[scheduleId] = .loaded(merged)
       historyNextCursor[scheduleId] = page.nextCursor
     } catch {
       let action = FleetReadFailureRule.action(error: error, tokenIsCurrent: token == historyTokens[scheduleId],
@@ -597,7 +667,9 @@ final class FleetStore {
       case .ignore:
         return
       case .restore:
-        history[scheduleId] = previousHistory.map { Self.restoredAfterCancellation($0) }
+        if history[scheduleId]?.isLoading == true {
+          history[scheduleId] = previousHistory.map { Self.restoredAfterCancellation($0) }
+        }
         historyRefreshing.remove(scheduleId)
         historyLoadingMore.remove(scheduleId)
         historyRefreshFailure[scheduleId] = previousRefreshFailure
@@ -630,15 +702,11 @@ final class FleetStore {
     do {
       let request = FleetRequest.scheduleHistory(scheduleId: scheduleId, cursor: cursor, limit: nil)
       let data = try await client.fleet(try request.encoded(), write: false)
-      let page = try FleetDecode.runs(data)
+      let page = try FleetDecode.runs(data, scheduleId: scheduleId)
       guard token == historyTokens[scheduleId], scopeID == activeScopeID else { return }
       historyLoadingMore.remove(scheduleId)
       if case let .loaded(existing) = history[scheduleId] {
-        var merged = existing.runs
-        for run in page.runs where !merged.contains(where: { $0.id == run.id }) {
-          merged.append(run)
-        }
-        history[scheduleId] = .loaded(FleetScheduleRunPage(runs: merged, nextCursor: page.nextCursor, total: page.total))
+        history[scheduleId] = .loaded(try mergeHistory(page, previous: existing.runs, keeping: existing.runs))
       }
       historyNextCursor[scheduleId] = page.nextCursor
     } catch {
@@ -1044,6 +1112,12 @@ final class FleetStore {
         // its late reply must not touch a later pairing's lists or notice.
         return .unknown(FleetCopy.writeUnknown)
       }
+      if case let .run(run, action) = result {
+        let merged = try recordRun(run, scopeID: scopeID)
+        setNotice(.run(merged, action), for: scopeID)
+        writes.settle(pending, in: scopeID, as: .succeeded)
+        return .run(merged.status)
+      }
       guard activeScopeID == scopeID else {
         // The host answered for the previous host; the newly selected scope's
         // lists and notice stay untouched. A retry success clears the previous
@@ -1063,10 +1137,16 @@ final class FleetStore {
       guard writes.generation == generation else { return .unknown(FleetCopy.writeUnknown) }
       let failure = FleetFailure.classify(error)
       let indeterminate = failure.isIndeterminateForWrite
+      if indeterminate, case let .run(observed, _) = noticeByScope[scopeID],
+         let (run, action) = pending.observation(in: [observed]) {
+        writes.settle(pending, in: scopeID, as: .succeeded)
+        setNotice(.run(run, action), for: scopeID)
+        return .run(run.status)
+      }
       writes.settle(pending, in: scopeID, as: indeterminate ? .unknown : .failed)
       if indeterminate {
         setNotice(.unknown(pending, detail: failure.detail), for: scopeID)
-        return .unknown(failure.message)
+        return .unknown(FleetCopy.writeUnknown)
       }
       setNotice(.failed(failure.message, code: failure.code), for: scopeID)
       return .failed(failure.message)
@@ -1076,7 +1156,7 @@ final class FleetStore {
   private enum WriteResult {
     case schedule(FleetSchedule)
     case deleted(FleetDeleteResult)
-    case run(FleetScheduleRun)
+    case run(FleetScheduleRun, FleetRunAction)
     case notifications([FleetNotification])
   }
 
@@ -1086,8 +1166,17 @@ final class FleetStore {
       return .schedule(try FleetDecode.schedule(data))
     case .scheduleDelete:
       return .deleted(try FleetDecode.deleteResult(data))
-    case .scheduleRun, .scheduleStop:
-      return .run(try FleetDecode.run(data))
+    case let .scheduleRun(scheduleId, clientRequestId):
+      let run = try FleetDecode.run(data)
+      guard run.matchesManualStart(scheduleId: scheduleId, clientRequestId: clientRequestId) else {
+        throw FleetDecodeError.invalidReply("unexpected manual run")
+      }
+      return .run(run, .start)
+    case let .scheduleStop(scheduleId, runId, _):
+      let run = try FleetDecode.run(data)
+      guard run.scheduleId == scheduleId, run.id == runId
+      else { throw FleetDecodeError.invalidReply("unexpected stop target") }
+      return .run(run, .stop)
     case .notificationRead:
       return .notifications(try FleetDecode.readNotifications(data))
     default:
@@ -1137,16 +1226,6 @@ final class FleetStore {
       let needsReload = removeSchedule(deletion.scheduleId)
       let outcome = succeed("已删除定时任务", scopeID: scopeID)
       if needsReload { await loadSchedules(keepVisible: schedules.value != nil) }
-      return outcome
-    case let (.scheduleRun, .run(run)):
-      let needsReload = recordRun(run, scheduleId: run.scheduleId)
-      let outcome = succeed("已提交立即运行（\(FleetPresentation.runStatus(run.status))）", scopeID: scopeID)
-      if needsReload { await loadHistory(scheduleId: run.scheduleId, keepVisible: history[run.scheduleId]?.value != nil) }
-      return outcome
-    case let (.scheduleStop(_, _, _), .run(run)):
-      let needsReload = recordRun(run, scheduleId: run.scheduleId)
-      let outcome = succeed("已请求停止（\(FleetPresentation.runStatus(run.status))）", scopeID: scopeID)
-      if needsReload { await loadHistory(scheduleId: run.scheduleId, keepVisible: history[run.scheduleId]?.value != nil) }
       return outcome
     case let (.notificationRead(ids), .notifications(updated)):
       let needsReload = applyNotificationRead(ids: ids, updated: updated)
@@ -1257,24 +1336,21 @@ final class FleetStore {
     return needsReload
   }
 
-  @discardableResult
-  private func recordRun(_ run: FleetScheduleRun, scheduleId: String) -> Bool {
-    let wasLoading = history[scheduleId]?.isLoading == true
-    invalidateHistoryReads(scheduleId)
-    historyRefreshFailure[scheduleId] = nil
-    historyMoreFailure[scheduleId] = nil
-    guard case let .loaded(page) = history[scheduleId] else { return wasLoading }
+  private func recordRun(_ incoming: FleetScheduleRun, scopeID: String) throws -> FleetScheduleRun {
+    let scheduleId = incoming.scheduleId
+    let page = scopeID == activeScopeID ? history[scheduleId]?.value : nil
+    let index = page?.runs.firstIndex { $0.id == incoming.id }
+    let run = try mergeRun(incoming, previous: index.flatMap { page?.runs[$0] }, scopeID: scopeID)
+    guard let page else { return run }
     var runs = page.runs
-    var inserted = false
-    if let index = runs.firstIndex(where: { $0.id == run.id }) {
+    if let index {
       runs[index] = run
     } else {
       runs.insert(run, at: 0)
-      inserted = true
     }
     history[scheduleId] = .loaded(FleetScheduleRunPage(runs: runs, nextCursor: page.nextCursor,
-                                                       total: page.total + (inserted ? 1 : 0)))
-    return false
+                                                       total: page.total + (index == nil ? 1 : 0)))
+    return run
   }
 
   @discardableResult

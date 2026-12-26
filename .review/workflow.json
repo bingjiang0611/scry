@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "delivery": {
+    "kind": "github_pr",
+    "remote": "origin",
+    "base": "main",
+    "new_branch_after_merge": true,
+    "required_checks": [
+      "node",
+      "unit (1)",
+      "unit (2)",
+      "unit (3)",
+      "unit (4)",
+      "unit-coverage",
+      "daemon-orchestration"
+    ],
+    "repo_path": "bingjiang0611/scry",
+    "instance": "github.com"
+  },
+  "checks": [
+    {
+      "cwd": ".",
+      "paths": [
+        "src/**",
+        "tsconfig*.json",
+        "package.json"
+      ],
+      "argv": [
+        "npm",
+        "run",
+        "typecheck"
+      ],
+      "name": "typecheck"
+    },
+    {
+      "cwd": ".",
+      "paths": [
+        "src/**",
+        "scripts/app-import-boundary.mjs"
+      ],
+      "argv": [
+        "npm",
+        "run",
+        "check:app-boundary"
+      ],
+      "name": "app-import-boundary"
+    },
+    {
+      "cwd": ".",
+      "paths": [
+        "**"
+      ],
+      "argv": [
+        "node",
+        "scripts/check-internal-domains.mjs"
+      ],
+      "name": "internal-domains"
+    }
+  ],
+  "review_authors": [
+    "bingjiang0611"
+  ],
+  "label_authors": [
+    "bingjiang0611"
+  ],
+  "commit_identity": {
+    "kind": "github_noreply",
+    "domains": [],
+    "check_author": true,
+    "check_committer": true
+  },
+  "max_pr_rounds": 3,
+  "wait_timeout_s": 900
+}

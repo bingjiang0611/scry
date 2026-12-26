@@ -25,6 +25,20 @@ struct FleetNoticeBanner: View {
     case let .success(message):
       return Content(icon: "checkmark.circle", tint: Palette.ok, title: message, detail: nil, technical: nil,
                      canRetry: false, canDismiss: true, pending: nil)
+    case let .run(run, action):
+      let name = store.schedules.value?.first(where: { $0.id == run.scheduleId })?.name
+      let message = FleetPresentation.runNotice(run, action: action, scheduleName: name)
+      let icon: String
+      switch run.status {
+      case .succeeded: icon = "checkmark.circle"
+      case .failed: icon = "exclamationmark.triangle"
+      case .stopped: icon = "stop.circle"
+      case .skipped: icon = "forward.end.circle"
+      case .unknown: icon = "questionmark.circle"
+      case .pending, .starting, .running: icon = "clock"
+      }
+      return Content(icon: icon, tint: FleetTint.run(run.status), title: message.title, detail: message.detail,
+                     technical: run.status == .failed ? run.error : nil, canRetry: false, canDismiss: true, pending: nil)
     case let .failed(message, code):
       return Content(icon: "exclamationmark.triangle", tint: Palette.bad, title: FleetCopy.actionFailedTitle,
                      detail: message, technical: code, canRetry: false, canDismiss: true, pending: nil)

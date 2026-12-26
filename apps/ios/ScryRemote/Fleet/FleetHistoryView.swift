@@ -145,7 +145,6 @@ struct FleetRunCard: View {
   let onOpenSession: () -> Void
 
   private var status: FleetRunStatus { run.status }
-  private var isTerminal: Bool { !status.isLive }
   private var machineLine: String {
     let reason = FleetPresentation.machineReason(run.machineReason)
     guard let machineId = run.machineId else { return "\(FleetCopy.notRecorded) · \(reason)" }
@@ -172,11 +171,13 @@ struct FleetRunCard: View {
         if let started = run.startedAt {
           FleetDetailRow(label: FleetCopy.startedAt, value: FleetPresentation.date(started))
         }
-        if let ended = run.endedAt {
+        if let ended = run.confirmedEndedAt {
           FleetDetailRow(label: FleetCopy.endedAt, value: FleetPresentation.date(ended))
         }
-        if let stopReason = FleetPresentation.stopReason(run.stopReason) {
+        if let stopReason = FleetPresentation.stopReason(run.confirmedStopReason) {
           FleetDetailRow(label: FleetCopy.stopReasonLabel, value: stopReason)
+        } else if run.stopPending {
+          Text(FleetCopy.stopRequested).font(Typography.meta).foregroundStyle(Palette.warn)
         }
         if let dependency = run.dependencyRunId {
           FleetDetailRow(label: FleetCopy.dependencyNote, value: dependency)
@@ -189,7 +190,7 @@ struct FleetRunCard: View {
         }
         if let sessionKey = run.sessionKey {
           FleetDetailRow(label: FleetCopy.resultSession, value: sessionKey)
-        } else if isTerminal {
+        } else if status.isTerminal {
           Text(FleetCopy.noSession).font(Typography.meta).foregroundStyle(Palette.dim2)
         }
       }

@@ -652,7 +652,10 @@ describe('fleet service manual run, stop and delete', () => {
       defaultCaller
     )
     expect(stopped.run).toMatchObject({ id: runResult.run.id, status: 'stopped', stopReason: 'user' })
-    expect(calls.stop).toEqual([{ runId: runResult.run.id, reason: 'user cancelled', stopReason: 'user' }])
+    expect(calls.stop).toEqual([{
+      scheduleId: created.id, runId: runResult.run.id, reason: 'user cancelled', stopReason: 'user',
+      origin, clientRequestId: 'stop-1', callerPermissionCeiling: 'default'
+    }])
 
     const deleted = await service.request(
       { op: 'schedule.delete', scheduleId: created.id, revision: created.revision, clientRequestId: 'delete-1' },
@@ -823,7 +826,10 @@ describe('fleet service manual run, stop and delete', () => {
       defaultCaller
     )
     expect(stopped.run).toMatchObject({ id: runResult.run.id, status: 'stopped', stopReason: 'user' })
-    expect(calls.stop).toEqual([{ runId: runResult.run.id, stopReason: 'user' }])
+    expect(calls.stop).toEqual([{
+      scheduleId: created.id, runId: runResult.run.id, stopReason: 'user',
+      origin, clientRequestId: 'stop-explicit', callerPermissionCeiling: 'default'
+    }])
   })
 
   it('rejects invalid callers and unsupported ops at the request boundary', async () => {

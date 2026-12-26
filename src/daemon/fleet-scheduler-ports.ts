@@ -20,6 +20,7 @@ import type {
   ScheduleTrigger,
   ScheduleWorkspace
 } from '../shared/fleet'
+import type { FleetRunCreateInput, FleetRunStopRequest, FleetRunUpdateResult } from './fleet-store-types'
 
 export type MaybePromise<T> = T | Promise<T>
 
@@ -40,25 +41,7 @@ export interface FleetSchedulerOccurrence {
   updatedAt: number
 }
 
-export interface FleetSchedulerRunCreateInput {
-  id?: string
-  scheduleId: string
-  scheduleRevision?: number
-  trigger: ScheduleRunTrigger
-  scheduledFor: number
-  occurrenceId?: string
-  status?: ScheduleRunStatus
-  queuedFromRunId?: string | null
-  dependencyRunId?: string | null
-  machineId?: string | null
-  machineReason?: FleetMachineSelection['reason'] | null
-  sessionKey?: string | null
-  executionRunId?: string | null
-  model?: FleetModelChoice | null
-  createdAt?: number
-  origin: FleetOrigin
-  clientRequestId?: string
-}
+export type FleetSchedulerRunCreateInput = FleetRunCreateInput
 
 export interface FleetSchedulerRunStatusUpdate {
   runId: string
@@ -126,8 +109,10 @@ export interface FleetSchedulerStore {
     replayed: boolean
   }
   getRun(runId: string): ScheduleRun | null
+  hasNewerQueuedRun(run: ScheduleRun): boolean
   /** Exact-id lookup for an execution run id reported by a trusted agent caller. */
   getRunByExecutionRunId(executionRunId: string): ScheduleRun | null
+  reserveRunStop(input: FleetRunStopRequest): FleetRunUpdateResult
   updateRunStatus(input: FleetSchedulerRunStatusUpdate): { run: ScheduleRun; replayed: boolean }
   listRuns(query?: {
     scheduleId?: string
@@ -276,11 +261,25 @@ export interface FleetSchedulerNotifySummary {
   severity?: FleetNotificationSeverity
 }
 
+export type FleetRunAuthority =
+  | { kind: 'observer' }
+  | { kind: 'issuer' }
+  | {
+      kind: 'executor'
+      machineId: string
+      model: FleetModelChoice
+      executionRunId: string
+      sessionKey: string
+      startedAt: number
+    }
+
 export interface FleetSchedulerDeps {
   store: FleetSchedulerStore
   clock: FleetSchedulerClock
   machines: FleetSchedulerMachines
   launch: FleetSchedulerLaunch
+  /** Replicated history alone does not authorize dispatch, stop, or reconciliation. */
+  runAuthority(run: ScheduleRun): FleetRunAuthority
   claim?: FleetSchedulerClaim
   timer?: FleetSchedulerTimer
   /** Trusted origin of the caller bound to this port; never inferred from request fields. */

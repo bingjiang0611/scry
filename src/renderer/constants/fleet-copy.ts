@@ -200,7 +200,8 @@ export interface FleetCopy {
     prompt: string
     pauseDone: (name: string) => string
     resumeDone: (name: string) => string
-    runCreated: (name: string) => string
+    runResult: (name: string, status: string) => string
+    runUnconfirmed: (name: string) => string
     duplicateDone: (name: string) => string
     actionFailed: (reason: string) => string
     stopFailed: (reason: string) => string
@@ -232,6 +233,7 @@ export interface FleetCopy {
     stop: string
     stopping: string
     stopReasonText: (value: string) => string
+    stopRequested: string
     openSession: string
     loadMore: string
     loadingMore: string
@@ -567,10 +569,11 @@ const ZH: FleetCopy = {
     prompt: '提示词',
     pauseDone: (name) => `已暂停「${name}」`,
     resumeDone: (name) => `已恢复「${name}」`,
-    runCreated: (name) => `已为「${name}」创建手动运行`,
+    runResult: (name, status) => `「${name}」手动运行 · ${status}`,
+    runUnconfirmed: (name) => `无法确认「${name}」的执行结果。请先刷新运行历史，避免重复执行。`,
     duplicateDone: (name) => `已复制为「${name}」`,
     actionFailed: (reason) => `操作失败：${reason}`,
-    stopFailed: (reason) => `停止运行失败：${reason}`,
+    stopFailed: (reason) => `无法确认是否已停止。请刷新运行历史。错误：${reason}`,
     deleteTitle: '删除定时任务',
     deleteDetail: (name) => `删除「${name}」后不再触发新运行，已创建的运行和会话记录会保留。`,
     deleteConfirm: '删除定时任务',
@@ -599,6 +602,7 @@ const ZH: FleetCopy = {
     stop: '停止',
     stopping: '正在停止…',
     stopReasonText: (value) => `停止原因：${value}`,
+    stopRequested: '已请求停止，尚未确认',
     openSession: '打开会话',
     loadMore: '加载更早的运行',
     loadingMore: '正在加载…',
@@ -949,10 +953,11 @@ const EN: FleetCopy = {
     prompt: 'Prompt',
     pauseDone: (name) => `Paused “${name}”`,
     resumeDone: (name) => `Resumed “${name}”`,
-    runCreated: (name) => `Created a manual run for “${name}”`,
+    runResult: (name, status) => `Manual run for “${name}” · ${status}`,
+    runUnconfirmed: (name) => `The result for “${name}” is unconfirmed. Refresh run history before running it again.`,
     duplicateDone: (name) => `Duplicated as “${name}”`,
     actionFailed: (reason) => `Action failed: ${reason}`,
-    stopFailed: (reason) => `Could not stop the run: ${reason}`,
+    stopFailed: (reason) => `Could not confirm the stop. Refresh run history. Error: ${reason}`,
     deleteTitle: 'Delete schedule',
     deleteDetail: (name) => `Deleting “${name}” stops future triggers. Existing runs and session records stay available.`,
     deleteConfirm: 'Delete schedule',
@@ -981,6 +986,7 @@ const EN: FleetCopy = {
     stop: 'Stop',
     stopping: 'Stopping…',
     stopReasonText: (value) => `Stop reason: ${value}`,
+    stopRequested: 'Stop requested, awaiting confirmation',
     openSession: 'Open session',
     loadMore: 'Load older runs',
     loadingMore: 'Loading…',

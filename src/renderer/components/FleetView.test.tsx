@@ -12,23 +12,26 @@ import type {
 import { pickFleetCopy } from '../constants/fleet-copy'
 import {
   fleetSnapshot,
+  loadMoreFleetHistory,
   loadMoreFleetNotifications,
   loadMoreFleetSchedules,
   loadMoreFleetSessions,
   markAllFleetNotificationsRead,
   markFleetNotificationRead,
   openFleetSession,
+  refreshFleetHistory,
   refreshFleetNotifications,
   refreshFleetSchedules,
   refreshFleetSessions,
   refreshFleetUnreadBadge,
   requestFleetEntry,
   resetFleetStore,
+  runFleetScheduleNow,
   setFleetLocale,
   setFleetNotificationsUnreadOnly
 } from '../fleet-store'
 import { formatDateTime, localDateTimeValue } from '../fleet-form'
-import { FleetView } from './FleetView'
+import { FleetScheduleNotice, FleetView } from './FleetView'
 import { FleetNotificationCenter } from './FleetNotificationCenter'
 import { FleetScheduleCard, FleetScheduleHistory } from './FleetScheduleCard'
 import { FleetScheduleEditor } from './FleetScheduleEditor'
@@ -409,6 +412,151 @@ describe('fleet schedule editor', () => {
   })
 })
 
+describe('manual schedule feedback', () => {
+  function renderManual(copy = zh, manualRun = fleetSnapshot().manualRun): string {
+    return renderToStaticMarkup(
+      <FleetScheduleNotice notice={{ manualName: 'Nightly' }} manualRun={manualRun} copy={copy} onClose={() => {}} />
+    )
+  }
+
+  function manualRun(clientRequestId: string, overrides: Partial<ScheduleRun> = {}): ScheduleRun {
+    return runFixture({
+      trigger: 'manual',
+      origin: { kind: 'user', surface: 'desktop', machineId: 'issuer' },
+      clientRequestId,
+      ...overrides
+    })
+  }
+
+  it.each(['running', 'lost'] as const)('retains the terminal result after refreshing away an older page with a %s receipt', async (reply) => {
+    request.mockImplementationOnce(async (payload) => {
+      if (payload.op !== 'schedule.run' || reply === 'lost') throw new Error('timeout')
+      return { run: manualRun(payload.clientRequestId, { status: 'running', endedAt: null }) }
+    })
+    if (reply === 'running') request.mockResolvedValueOnce({ schedules: [scheduleFixture()], total: 1, nextCursor: null })
+    const manual = await runFleetScheduleNow('sch_1')
+    const recent = { runs: [runFixture({ id: 'other' })], total: 2, nextCursor: 'older' }
+    const finished = manualRun(manual.clientRequestId, { status: 'failed', error: 'failed on executor' })
+    request.mockResolvedValueOnce(recent)
+      .mockResolvedValueOnce({ runs: [finished], total: 2, nextCursor: null })
+      .mockResolvedValueOnce(recent)
+      .mockResolvedValueOnce({ runs: [{ ...finished, status: 'running', error: null }], total: 1, nextCursor: null })
+    await refreshFleetHistory('sch_1')
+    expect(renderManual()).toContain(reply === 'running' ? zh.history.statuses.running : zh.card.runUnconfirmed('Nightly'))
+    await loadMoreFleetHistory('sch_1')
+    expect(renderManual()).toContain('failed on executor')
+    await refreshFleetHistory('sch_1')
+    expect(fleetSnapshot().histories.sch_1.runs).toEqual(recent.runs)
+    expect(renderManual()).toContain('failed on executor')
+    await refreshFleetHistory('sch_1')
+    expect(renderManual()).toContain('failed on executor')
+  })
+
+  it('pins the first recovered run and issuing machine while the execution machine can change', async () => {
+    request.mockRejectedValueOnce(new Error('timeout'))
+    const manual = await runFleetScheduleNow('sch_1')
+    const active = manualRun(manual.clientRequestId, { status: 'running', endedAt: null })
+    const renderAfter = async (runs: ScheduleRun[]) => {
+      request.mockResolvedValueOnce({ runs, nextCursor: null, total: runs.length })
+      await refreshFleetHistory('sch_1')
+      return renderManual()
+    }
+    const done = manualRun(manual.clientRequestId, { machineId: 'another-executor' })
+    const otherIssuer = { ...done, origin: { kind: 'user', surface: 'desktop', machineId: 'other' } } as const
+    expect(await renderAfter([active, { ...otherIssuer, id: 'second' }])).toContain(zh.card.runUnconfirmed('Nightly'))
+    expect(await renderAfter([active])).toContain(zh.history.statuses.running)
+    expect(await renderAfter([{ ...done, id: 'unrelated' }])).toContain(zh.history.statuses.running)
+    expect(await renderAfter([otherIssuer])).toContain(zh.history.statuses.running)
+    expect(await renderAfter([done])).toContain(zh.history.statuses.succeeded)
+  })
+
+  it.each([
+    ['scheduled', { trigger: 'scheduled', clientRequestId: null }],
+    ['dependency', { trigger: 'dependency' }],
+    ['other plan', { scheduleId: 'sch_2' }],
+    ['other request', { clientRequestId: 'another' }],
+    ['no request', { clientRequestId: null }],
+    ['no run id', { id: '' }],
+    ['iPhone caller', { origin: { kind: 'user', surface: 'iphone' } }],
+    ['agent caller', { origin: { kind: 'agent', sessionKey: 'session' } }]
+  ] as const)('rejects mismatched replies to a desktop manual run (%s)', async (_kind, overrides) => {
+    request.mockImplementationOnce(async (payload) => {
+      if (payload.op !== 'schedule.run') throw new Error('expected a manual run')
+      return { run: manualRun(payload.clientRequestId, overrides) }
+    })
+    const manual = await runFleetScheduleNow('sch_1')
+    expect(manual.ok).toBe(false)
+    const html = renderManual()
+    expect(html).toContain(zh.card.runUnconfirmed('Nightly'))
+    expect(html).not.toContain(zh.history.statuses.succeeded)
+    expect(request.mock.calls.filter(([payload]) => payload.op === 'schedule.run')).toHaveLength(1)
+  })
+
+  function feedback(run: ScheduleRun, copy = zh): string {
+    return renderManual(copy, { scheduleId: run.scheduleId, clientRequestId: 'run-1', result: { ok: true, value: run } })
+  }
+
+  it.each([zh, en])('reports a failed run and distinguishes an unconfirmed attempt in $localeTag', (copy) => {
+    const failed = feedback(runFixture({ status: 'failed', error: 'machine_offline' }), copy)
+    expect(failed).toContain('role="alert"')
+    expect(failed).toContain(copy.card.runResult('Nightly', copy.history.statuses.failed))
+    expect(failed).toContain('machine_offline')
+    const unknown = feedback(runFixture({ status: 'unknown' }), copy)
+    expect(unknown).toContain('role="alert"')
+    expect(unknown).toContain(copy.card.runUnconfirmed('Nightly'))
+    expect(unknown).not.toContain(copy.card.runResult('Nightly', copy.history.statuses.failed))
+  })
+
+  it('resolves a lost reply only from a matching manual run and never sends another request', async () => {
+    request.mockRejectedValueOnce(new Error('timeout'))
+    const manual = await runFleetScheduleNow('sch_1')
+    const payload = request.mock.calls[0][0]
+    if (payload.op !== 'schedule.run') throw new Error('expected a manual run')
+    expect(manual.ok).toBe(false)
+    const match = manualRun(payload.clientRequestId)
+    request.mockResolvedValueOnce({
+      runs: [
+        { ...match, clientRequestId: 'another' },
+        { ...match, origin: { kind: 'user', surface: 'iphone' } },
+        { ...match, trigger: 'scheduled' },
+        { ...match, scheduleId: 'other' }
+      ],
+      total: 4,
+      nextCursor: null
+    })
+    await refreshFleetHistory('sch_1')
+    const html = renderManual()
+    expect(html).toContain('role="alert"')
+    expect(html).toContain('请先刷新运行历史，避免重复执行')
+    expect(html).toContain('timeout')
+    request.mockResolvedValueOnce({ runs: [match], total: 1, nextCursor: null })
+    await refreshFleetHistory('sch_1')
+    const resolved = renderManual()
+    expect(resolved).toContain(zh.history.statuses.succeeded)
+    expect(resolved).not.toContain('timeout')
+    expect(request.mock.calls.map(([call]) => call.op)).toEqual(['schedule.run', 'schedule.history', 'schedule.history'])
+  })
+
+  it('uses the latest result only for the exact run when history refreshes', async () => {
+    request.mockImplementationOnce(async (payload) => {
+      if (payload.op !== 'schedule.run') throw new Error('expected a manual run')
+      return { run: manualRun(payload.clientRequestId, { status: 'running', endedAt: null }) }
+    }).mockResolvedValueOnce({ schedules: [scheduleFixture()], total: 1, nextCursor: null })
+    const { clientRequestId } = await runFleetScheduleNow('sch_1')
+    const another = manualRun(clientRequestId, { id: 'different', status: 'failed' })
+    request.mockResolvedValueOnce({ runs: [another], total: 1, nextCursor: null })
+    await refreshFleetHistory('sch_1')
+    const active = renderManual()
+    expect(active).toContain(zh.history.statuses.running)
+    expect(active).toContain('role="status"')
+    request.mockResolvedValueOnce({ runs: [another, manualRun(clientRequestId)], total: 2, nextCursor: null })
+    await refreshFleetHistory('sch_1')
+    const finished = renderManual()
+    expect(finished).toContain(zh.history.statuses.succeeded)
+    expect(finished).not.toContain(zh.history.statuses.running)
+  })
+})
+
 describe('fleet schedule history', () => {
   function cardHistory(history: Parameters<typeof FleetScheduleHistory>[0]['history'], busy: Record<string, boolean> = {}): string {
     return renderToStaticMarkup(
@@ -460,6 +608,15 @@ describe('fleet schedule history', () => {
     expect(html).toContain(zh.history.stopping)
     expect(html).toContain(zh.history.stopping)
     expect(html).toContain('disabled=""')
+  })
+
+  it.each(['running', 'unknown'] as const)('does not claim the run ended when a stop request is pending and the status is %s', (status) => {
+    const run = runFixture({ status, stopReason: 'user', endedAt: status === 'unknown' ? 1798088400000 : null })
+    const html = cardHistory({ ...emptyHistory, total: 1, runs: [run] })
+    expect(html).toContain(zh.history.statuses[status])
+    expect(html).not.toContain(zh.history.stopReasonText(zh.history.stopReasons.user))
+    expect(html).not.toContain('结束：')
+    expect(html).toContain('已请求停止')
   })
 
   it('shows empty, error and stale-error-with-runs history states', () => {

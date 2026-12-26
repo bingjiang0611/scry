@@ -6,6 +6,7 @@ import type {
   FleetNotificationKind,
   FleetNotificationSeverity,
   FleetOrigin,
+  FleetRequest,
   Schedule,
   ScheduleDraft,
   SchedulePatch,
@@ -171,6 +172,8 @@ export interface FleetOccurrence {
 
 export interface FleetRunCreateInput {
   id?: string
+  /** Local receipt scope only. Never exported in replicated run history. */
+  callerDeviceId?: string
   scheduleId: string
   scheduleRevision?: number
   trigger: ScheduleRunTrigger
@@ -219,6 +222,13 @@ export interface FleetRunStatusUpdate {
 export interface FleetRunUpdateResult {
   run: ScheduleRun
   replayed: boolean
+}
+
+export type FleetRunStopRequest = Omit<Extract<FleetRequest, { op: 'schedule.stop' }>, 'op'> & {
+  origin: FleetOrigin
+  callerPermissionCeiling: AgentPermissionMode
+  callerDeviceId?: string
+  stopReason: 'user'
 }
 
 export interface FleetRunQuery {
@@ -384,7 +394,9 @@ export interface FleetStore {
   getRun(runId: string): ScheduleRun | null
   getRunByExecutionRunId(executionRunId: string): ScheduleRun | null
   getRunBySessionKey(sessionKey: string): ScheduleRun | null
+  hasNewerQueuedRun(run: ScheduleRun): boolean
   getRunRecord(runId: string): FleetRunSyncRecord | null
+  reserveRunStop(input: FleetRunStopRequest): FleetRunUpdateResult
   updateRunStatus(input: FleetRunStatusUpdate): FleetRunUpdateResult
   listRuns(query?: FleetRunQuery): FleetRunPage
   // Notifications

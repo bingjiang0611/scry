@@ -122,7 +122,7 @@ function setup(initialNow = 1_000_000) {
       exec: (sql) => native.exec(sql)
     }
     const store = createFleetStore(db, 'mac-a', { clock: () => clockState.now })
-    const core = createFleetSchedulerCore({ store, clock, machines, launch })
+    const core = createFleetSchedulerCore({ store, clock, machines, launch, runAuthority: () => ({ kind: 'issuer' }) })
     const service = createFleetService({ store, clock, scheduler: core })
     return { store, core, service }
   }
@@ -139,6 +139,24 @@ async function createSchedule(instance: ReturnType<typeof setup>, name = 'Interv
 }
 
 describe('fleet service with SQLite store, scheduler core and fleet clock', () => {
+  it.each([0, 500])('skips elapsed intervals after a short sleep, preserving an occurrence exactly due now (+%i ms)', async (offset) => {
+    const t = setup()
+    const due = t.clock.now + 10_000
+    const { schedule } = await t.service.request({
+      op: 'schedule.create',
+      clientRequestId: 'short-interval',
+      draft: draft({ trigger: { kind: 'interval', everyMs: 10_000, anchorAt: due } })
+    }, caller)
+    t.clock.now = due + 30_000 + offset
+    await t.core.tick()
+    expect(t.store.getSchedule(schedule.id)?.nextRunAt).toBe(due + (offset === 0 ? 30_000 : 40_000))
+    const restarted = t.openInstance()
+    await restarted.core.recover()
+    await restarted.core.tick()
+    expect(t.launches.map((launch) => launch.scheduledFor)).toEqual(offset === 0 ? [due, due + 30_000] : [due])
+    expect(t.store.getSchedule(schedule.id)?.nextRunAt).toBe(due + 40_000)
+  })
+
   it('triggers a due schedule once, advances nextRunAt, and does not re-dispatch after restart', async () => {
     const t = setup(1_000_000)
     const created = await createSchedule(t)

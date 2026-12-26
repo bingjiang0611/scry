@@ -32,7 +32,7 @@ import {
   listSchedules as listSchedulesRecord
 } from './fleet-store-plans'
 import { applyRunSyncRecord } from './fleet-store-run-sync'
-import { updateRunStatus as updateRunStatusRecord } from './fleet-store-run-status'
+import { reserveRunStop, updateRunStatus as updateRunStatusRecord } from './fleet-store-run-status'
 import {
   createRun as createRunRecord,
   ensureOccurrence as ensureOccurrenceRecord,
@@ -41,6 +41,7 @@ import {
   getRunByExecutionRunId as getRunByExecutionRunIdRecord,
   getRunBySessionKey as getRunBySessionKeyRecord,
   getRunRecord as readRunRecord,
+  hasNewerQueuedRun,
   listOccurrences as listOccurrencesRecord,
   listRuns as listRunsRecord
 } from './fleet-store-runs'
@@ -132,7 +133,9 @@ export function createFleetStore(
     getRun: (runId) => getRunRecord(core, runId),
     getRunByExecutionRunId: (executionRunId) => getRunByExecutionRunIdRecord(core, executionRunId),
     getRunBySessionKey: (sessionKey) => getRunBySessionKeyRecord(core, sessionKey),
+    hasNewerQueuedRun: (run) => hasNewerQueuedRun(core, run),
     getRunRecord: (runId) => readRunRecord(core, runId),
+    reserveRunStop: (input) => reserveRunStop(core, input),
     updateRunStatus: (input) => updateRunStatusRecord(core, input),
     listRuns: (query) => listRunsRecord(core, query),
     // Notifications

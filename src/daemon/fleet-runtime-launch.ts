@@ -17,7 +17,7 @@ import type { ProviderId } from '../shared/provider'
 import type { FleetClaimStatusView } from './fleet-claim'
 import type { FleetLocalMachineProbes } from './fleet-machine'
 import { normalizeFleetRepository } from './fleet-machine'
-import type { FleetStore } from './fleet-store'
+import type { FleetScheduleRecord, FleetStore } from './fleet-store'
 import type { FleetSession } from './fleet-session'
 import { FleetSessionError } from './fleet-session'
 import { FleetRouterError, isFleetOutcomeUnknown, type FleetPeerCallRequest, type FleetPeerIdentity } from './fleet-router'
@@ -585,6 +585,23 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
     }
   }
 
+  function isQueuedAdvancement(
+    record: FleetScheduleRecord,
+    binding: LaunchBinding,
+    issuerPeerId: string
+  ): boolean {
+    const { schedule, updatedByOrigin: origin } = record
+    if (
+      binding.trigger !== 'scheduled' || schedule.overlap !== 'queue_once' ||
+      schedule.revision !== binding.scheduleRevision + 1 || record.updatedByMachine !== issuerPeerId ||
+      origin.kind !== 'schedule' || origin.scheduleId !== schedule.id || origin.runId !== binding.runId
+    ) return false
+    const queued = store.getRun(binding.runId)
+    return queued !== null && queued.scheduleId === schedule.id && queued.trigger === 'scheduled' &&
+      queued.queuedFromRunId !== null && queued.scheduleRevision === binding.scheduleRevision &&
+      (queued.status === 'pending' || queued.status === 'starting')
+  }
+
   async function checkBinding(
     binding: LaunchBinding,
     issuerPeerId: string
@@ -594,10 +611,11 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
       throw new FleetRouterError('plan_missing', 'local synced schedule plan is missing or deleted')
     }
     const schedule = record.schedule
-    if (schedule.revision !== binding.scheduleRevision) {
+    const advanced = isQueuedAdvancement(record, binding, issuerPeerId)
+    if (schedule.revision !== binding.scheduleRevision && !advanced) {
       throw new FleetRouterError('plan_revision_mismatch', 'launch binding does not match the local plan revision')
     }
-    if (binding.trigger !== 'manual' && schedule.state !== 'active') {
+    if (binding.trigger !== 'manual' && schedule.state !== 'active' && !(advanced && schedule.state === 'completed')) {
       throw new FleetRouterError('schedule_inactive', 'launch binding targets an inactive schedule')
     }
     if (schedule.placement.mode === 'fixed' && !schedule.placement.machineIds.includes(localId)) {
@@ -803,6 +821,9 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
       trigger: request.trigger,
       idempotencyId: `fleet-schedule:${request.runId}`.slice(0, MAX_CLIENT),
       ...(proof ? { claimProof: proof } : {})
+    }
+    if (record.schedule.revision !== binding.scheduleRevision && !isQueuedAdvancement(record, binding, localId)) {
+      return { status: 'not_started', reason: 'plan_revision_mismatch' }
     }
     const payload: LaunchEnvelopePayload = {
       version: LAUNCH_VERSION,

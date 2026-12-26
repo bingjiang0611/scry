@@ -65,6 +65,14 @@ private final class ProviderTransport: FleetTransport, @unchecked Sendable {
     return requests.last
   }
 
+  func manualRequestId() -> String {
+    guard let data = lastRequest(),
+          let request = try? JSONDecoder().decode([String: String].self, from: data),
+          request["op"] == "schedule.run", let id = request["clientRequestId"], !id.isEmpty
+    else { preconditionFailure("expected a manual start with a request id") }
+    return id
+  }
+
   func requestCount() -> Int {
     lock.lock()
     defer { lock.unlock() }
@@ -103,6 +111,287 @@ private func notificationReadData(ids: [String], readAt: Int64) -> Data {
   let items = ids.map { "{\"id\":\"\($0)\",\"title\":\"\($0)\",\"readAt\":\(readAt)}" }
     .joined(separator: ",")
   return Data("{\"notifications\":[\(items)]}".utf8)
+}
+
+private func runData(_ status: FleetRunStatus, id: String = "r1", schedule: String = "s1", stop: Bool = false,
+                     history: Bool = false, requestId: String = "", surface: String = "iphone",
+                     trigger: String = "manual", origin: String? = "user") -> Data {
+  let source = origin.map { "\"origin\":{\"kind\":\"\($0)\",\"surface\":\"\(surface)\"}," } ?? ""
+  let run = """
+  {"id":"\(id)","scheduleId":"\(schedule)","status":"\(status.rawValue)","trigger":"\(trigger)",
+   \(source)"clientRequestId":\(requestId.isEmpty ? "null" : "\"\(requestId)\""),
+   "endedAt":1234,"stopReason":\(stop ? "\"user\"" : "null"),"error":\(status == .failed ? "\"no_model_available\"" : "null")}
+  """
+  return Data((history ? "{\"runs\":[\(run)],\"total\":1}" : "{\"run\":\(run)}").utf8)
+}
+
+@MainActor
+private func checkManualOwnership(_ schedule: FleetSchedule, _ check: (String, Bool) -> Void) async {
+  let unrelated: [(String, (String) -> Data)] = [
+    ("scheduled", { _ in runData(.succeeded, trigger: "scheduled", origin: "schedule") }),
+    ("dependency", { runData(.succeeded, requestId: $0, trigger: "dependency") }),
+    ("missingOrigin", { runData(.succeeded, requestId: $0, origin: nil) }),
+    ("agent", { runData(.succeeded, requestId: $0, origin: "agent") }),
+    ("desktop", { runData(.succeeded, requestId: $0, surface: "desktop") }),
+    ("missingRequest", { _ in runData(.succeeded) }),
+    ("otherRequest", { _ in runData(.succeeded, requestId: "other") }),
+    ("otherSchedule", { runData(.succeeded, schedule: "another", requestId: $0) })
+  ]
+  for (name, reply) in unrelated {
+    let client = ProviderTransport()
+    let store = FleetStore()
+    store.activate(scopeID: "manual", client: client)
+    client.enqueueSuccess(runData(.running, id: "earlier", history: true))
+    await store.loadHistory(scheduleId: schedule.id)
+    let before = store.history[schedule.id]
+    client.enqueue { reply(client.manualRequestId()) }
+    let outcome = await store.runSchedule(schedule)
+    let key = client.manualRequestId()
+    guard case .unknown = outcome, case let .unknown(pending, _) = store.notice else {
+      check("run.\(name).unrelatedReply", false)
+      continue
+    }
+    check("run.\(name).unrelatedReply", outcome == .unknown(FleetCopy.writeUnknown) && pending.clientRequestId == key &&
+          store.activeUnresolvedWrite == pending && store.history[schedule.id] == before)
+    client.enqueueSuccess(runData(.failed, history: true, requestId: key))
+    await store.loadHistory(scheduleId: schedule.id)
+    guard case let .run(matched, .start) = store.notice else {
+      check("run.\(name).recoversFailure", false)
+      continue
+    }
+    check("run.\(name).recoversFailure", matched.status == .failed && matched.clientRequestId == key &&
+          !store.isWriteBlocked && client.requestCount() == 3)
+  }
+}
+
+@MainActor
+private func checkRunOrdering(_ schedule: FleetSchedule, _ check: (String, Bool) -> Void) async {
+  for action in [FleetRunAction.start, .stop] {
+    let terminal: FleetRunStatus = action == .start ? .failed : .stopped
+    for lost in [false, true] {
+      let store = FleetStore()
+      let client = ProviderTransport()
+      let gate = Gate()
+      store.activate(scopeID: "a", client: client)
+      client.enqueue {
+        let key = action == .start ? client.manualRequestId() : ""
+        await gate.enterAndWait()
+        if lost { throw FleetTransportError.transport("reply lost") }
+        return runData(.running, stop: action == .stop, requestId: key)
+      }
+      let write = Task {
+        if action == .start { return await store.runSchedule(schedule) }
+        return await store.stopRun(scheduleId: schedule.id, runId: "r1")
+      }
+      await gate.waitUntilEntered()
+      let key = action == .start ? client.manualRequestId() : ""
+      let name = "\(action).\(lost ? "lost" : "late")"
+      client.enqueueSuccess(runData(terminal, stop: action == .stop, history: true, requestId: key))
+      await store.loadHistory(scheduleId: schedule.id)
+      let first = store.history[schedule.id]?.value?.runs.first
+      check("\(name).historyArrivedFirst", first?.status == terminal && store.writeInFlight != nil)
+      gate.release()
+      let outcome = await write.value
+      check("\(name).returnsConfirmedTerminal", outcome == .run(terminal) && !store.isWriteBlocked &&
+            client.requestCount() == 2)
+      check("\(name).retainsTerminalRowAndNotice", store.history[schedule.id]?.value?.runs.first == first &&
+            store.notice == first.map { .run($0, action) })
+      client.enqueueSuccess(runData(.unknown, stop: action == .stop, history: true, requestId: key))
+      await store.loadHistory(scheduleId: schedule.id, keepVisible: true)
+      check("\(name).staleRefreshCannotReopen", store.history[schedule.id]?.value?.runs.first == first &&
+            store.notice == first.map { .run($0, action) })
+      client.enqueueSuccess(Data("""
+      {"runs":[{"id":"other","scheduleId":"s1","status":"running"}],"total":2,"nextCursor":"page2"}
+      """.utf8))
+      await store.loadHistory(scheduleId: schedule.id)
+      client.enqueueSuccess(runData(.running, history: true, requestId: key))
+      await store.loadMoreHistory(scheduleId: schedule.id)
+      check("\(name).stalePageCannotReopen", store.history[schedule.id]?.value?.runs.last == first &&
+            store.notice == first.map { .run($0, action) })
+    }
+  }
+
+  let client = ProviderTransport()
+  let store = FleetStore()
+  store.activate(scopeID: "b", client: client)
+  client.enqueueSuccess(runData(.running, history: true))
+  await store.loadHistory(scheduleId: schedule.id)
+  let readGate = Gate()
+  client.enqueue {
+    await readGate.enterAndWait()
+    return runData(.stopped, stop: true, history: true)
+  }
+  let read = Task { await store.loadHistory(scheduleId: schedule.id, keepVisible: true) }
+  await readGate.waitUntilEntered()
+  client.enqueueSuccess(runData(.running, stop: true))
+  let accepted = await store.stopRun(scheduleId: schedule.id, runId: "r1")
+  check("stop.acceptanceBeforeTerminal", accepted == .run(.running))
+  readGate.release()
+  await read.value
+  let last = store.history[schedule.id]?.value?.runs.first
+  check("stop.delayedReadCanConfirm", last?.status == .stopped && store.notice == last.map { .run($0, .stop) })
+
+  for cancelled in [true, false] {
+    let store = FleetStore()
+    let client = ProviderTransport()
+    store.activate(scopeID: "initial", client: client)
+    let empty = Data("{\"runs\":[],\"total\":0}".utf8)
+    client.enqueueSuccess(empty)
+    await store.loadHistory(scheduleId: schedule.id)
+    let gate = Gate()
+    client.enqueue {
+      await gate.enterAndWait()
+      if cancelled { throw CancellationError() }
+      return empty
+    }
+    let refresh = Task { await store.loadHistory(scheduleId: schedule.id, keepVisible: true) }
+    await gate.waitUntilEntered()
+    client.enqueue { runData(.failed, requestId: client.manualRequestId()) }
+    let write = await store.runSchedule(schedule)
+    gate.release()
+    await refresh.value
+    let first = store.history[schedule.id]?.value?.runs.first
+    check("run.\(cancelled ? "cancelled" : "empty")OlderReadCannotEraseTerminal",
+          write == .run(.failed) && first?.status == .failed && store.notice == first.map { .run($0, .start) })
+  }
+}
+
+@MainActor
+private func checkRunReplies(_ check: (String, Bool) -> Void) async {
+  let client = ProviderTransport()
+  let store = FleetStore()
+  store.activate(scopeID: "a", client: client)
+  guard let schedule = try? FleetDecode.schedule(Data("""
+  {"schedule":{"id":"s1","name":"日检","state":"active","revision":1,"prompt":"检查",
+   "trigger":{"kind":"once","at":5000},"workspace":{"kind":"git_repo","repository":"github.com/acme/scry"},
+   "models":{"preferred":{"provider":"claude","model":"sonnet"}}}}
+  """.utf8)) else { return check("run.decodedSchedule", false) }
+  await checkManualOwnership(schedule, check)
+  await checkRunOrdering(schedule, check)
+  client.enqueueSuccess(runData(.running, history: true))
+  await store.loadHistory(scheduleId: schedule.id)
+  let states: [(FleetRunStatus, String, Bool)] = [
+    (.failed, "运行失败", true), (.unknown, "结果未知", false), (.skipped, "已跳过", true),
+    (.pending, "等待运行", false), (.starting, "正在启动", false), (.running, "正在运行", false),
+    (.succeeded, "运行成功", true), (.stopped, "已停止", true)
+  ]
+  for (status, label, terminal) in states {
+    let client = ProviderTransport()
+    let store = FleetStore()
+    store.activate(scopeID: "states", client: client)
+    client.enqueueSuccess(Data("{\"runs\":[],\"total\":0}".utf8))
+    await store.loadHistory(scheduleId: schedule.id)
+    client.enqueue { runData(status, requestId: client.manualRequestId()) }
+    let outcome = await store.runSchedule(schedule)
+    guard case let .run(run, .start) = store.notice else {
+      check("run.\(status).hasRunFeedback", false)
+      continue
+    }
+    let message = FleetPresentation.runNotice(run, action: .start, scheduleName: schedule.name)
+    check("run.\(status).reportsHostVerdict", outcome == .run(status) &&
+          message.title.contains(schedule.name) && message.title.contains(label))
+    check("run.\(status).keepsHostRecordWithoutRetry", !store.isWriteBlocked &&
+          store.history[schedule.id]?.value?.runs == [run] && run.status == status)
+    check("run.\(status).onlyConfirmsTerminalEndTime",
+          run.status.isTerminal == terminal && run.confirmedEndedAt == (terminal ? 1234 : nil))
+  }
+  client.enqueueSuccess(runData(.running, stop: true))
+  let requested = await store.stopRun(scheduleId: schedule.id, runId: "r1")
+  guard case let .run(waiting, .stop) = store.notice else { return check("stop.hasFeedback", false) }
+  check("stop.acceptedNotConfirmed", requested == .run(.running) && !store.isWriteBlocked &&
+        waiting.stopPending && waiting.confirmedStopReason == nil &&
+        FleetPresentation.runNotice(waiting, action: .stop, scheduleName: nil).title.contains("尚未确认"))
+  client.enqueueSuccess(runData(.stopped, schedule: "other", stop: true, history: true))
+  await store.loadHistory(scheduleId: schedule.id, keepVisible: true)
+  check("stop.foreignHistoryCannotSettle", store.notice == .run(waiting, .stop) &&
+        store.historyRefreshFailure[schedule.id]?.kind == .invalidReply &&
+        store.history[schedule.id]?.value?.runs == [waiting])
+  client.enqueueSuccess(runData(.stopped, stop: true, history: true))
+  await store.loadHistory(scheduleId: schedule.id, keepVisible: true)
+  guard case let .run(finished, .stop) = store.notice else { return check("stop.reconciled", false) }
+  check("stop.reopenReconcilesNotice", finished.status == .stopped && !finished.stopPending &&
+        finished.confirmedStopReason == "user" && store.history[schedule.id]?.value?.runs == [finished])
+  client.enqueueSuccess(Data("""
+  {"runs":[{"id":"r1","scheduleId":"s1","status":"stopped","stopReason":"user"}],"total":2,"nextCursor":"older"}
+  """.utf8))
+  await store.loadHistory(scheduleId: schedule.id)
+  client.enqueueSuccess(runData(.running, history: true))
+  await store.loadMoreHistory(scheduleId: schedule.id)
+  guard case let .run(paged, .stop) = store.notice else { return check("stop.pagingFeedback", false) }
+  check("stop.duplicatePageCannotRevertNotice", paged.status == .stopped &&
+        store.history[schedule.id]?.value?.runs == [paged])
+
+  let lost = FleetStore()
+  let link = ProviderTransport()
+  lost.activate(scopeID: "a", client: link)
+  link.enqueueFailure(FleetTransportError.transport("offline"))
+  _ = await lost.runSchedule(schedule)
+  guard let key = lost.activeUnresolvedWrite?.clientRequestId else { return check("run.missingReply", false) }
+  link.enqueueSuccess(runData(.running, id: "from-desktop", history: true, requestId: key, surface: "desktop"))
+  await lost.loadHistory(scheduleId: schedule.id)
+  check("run.otherSurfaceCannotConfirm", lost.isWriteBlocked)
+  link.enqueueSuccess(runData(.running, id: "another-run", history: true, requestId: "another-key"))
+  await lost.loadHistory(scheduleId: schedule.id)
+  check("run.otherRequestCannotConfirm", lost.isWriteBlocked &&
+        lost.history[schedule.id]?.value?.runs.first?.id == "another-run")
+  link.enqueueSuccess(runData(.running, history: true, requestId: key))
+  await lost.loadHistory(scheduleId: schedule.id)
+  check("run.reopenMatchesRequestWithoutReplaying", !lost.isWriteBlocked && link.requestCount() == 4)
+  let confirmedStart = lost.notice
+  let confirmedHistory = lost.history[schedule.id]
+  link.enqueueSuccess(runData(.succeeded, history: true, requestId: key, trigger: "scheduled"))
+  await lost.loadHistory(scheduleId: schedule.id, keepVisible: true)
+  check("run.foreignTriggerCannotRewriteConfirmedNotice", lost.notice == confirmedStart &&
+        lost.history[schedule.id] == confirmedHistory && lost.historyRefreshFailure[schedule.id]?.kind == .invalidReply)
+  link.enqueueFailure(FleetTransportError.transport("offline"))
+  _ = await lost.stopRun(scheduleId: schedule.id, runId: "r1")
+  link.enqueueSuccess(runData(.running, stop: true, history: true, requestId: key))
+  await lost.loadHistory(scheduleId: schedule.id)
+  check("stop.unconfirmedStopKeepsOriginalRequest", lost.isWriteBlocked &&
+        lost.history[schedule.id]?.value?.runs.first?.stopPending == true)
+  link.enqueueSuccess(runData(.succeeded, history: true, requestId: key))
+  await lost.loadHistory(scheduleId: schedule.id)
+  if case let .run(actual, .stop) = lost.notice {
+    check("stop.naturalCompletionIsNotStopped", !lost.isWriteBlocked && actual.status == .succeeded &&
+          actual.confirmedStopReason == nil && link.requestCount() == 8)
+  } else { check("stop.naturalCompletionIsNotStopped", false) }
+
+  client.enqueueSuccess(runData(.stopped, id: "other-run"))
+  let wrong = await store.stopRun(scheduleId: schedule.id, runId: "r2")
+  guard case .unknown = wrong, let pending = store.activeUnresolvedWrite else {
+    return check("stop.mismatchedReplyStaysUnresolved", false)
+  }
+  check("stop.mismatchedReplyKeepsHistory", store.history[schedule.id]?.value?.runs.first?.status == .stopped &&
+        store.history[schedule.id]?.value?.runs.count == 1)
+  client.enqueueFailure(FleetTransportError.host(code: "outcome_unknown"))
+  let indeterminate = await store.retryUnresolvedWrite()
+  check("stop.unknownHostErrorRetainsOriginalWrite", indeterminate == .unknown(FleetCopy.writeUnknown) &&
+        store.activeUnresolvedWrite == pending)
+  client.enqueueSuccess(runData(.unknown, id: "r2", stop: true))
+  let confirmed = await store.retryUnresolvedWrite()
+  guard let bytes = client.lastRequest(), let request = try? JSONDecoder().decode([String: String].self, from: bytes),
+        case let .run(unknown, .stop) = store.notice else {
+    return check("stop.receivedUnknownVerdict", false)
+  }
+  check("stop.replayUsesSameIdentity", confirmed == .run(.unknown) && !store.isWriteBlocked &&
+        request["clientRequestId"] == pending.clientRequestId && request["runId"] == "r2")
+  check("stop.unknownNotTerminal", unknown.confirmedEndedAt == nil && unknown.confirmedStopReason == nil &&
+        unknown.stopPending && unknown.status == .unknown)
+
+  let gate = Gate()
+  client.enqueue {
+    await gate.enterAndWait()
+    return runData(.failed, requestId: client.manualRequestId())
+  }
+  let inFlight = Task { await store.runSchedule(schedule) }
+  await gate.waitUntilEntered()
+  store.activate(scopeID: "b", client: ProviderTransport())
+  gate.release()
+  let reply = await inFlight.value
+  check("run.hostSwitchDoesNotLeak", reply == .run(.failed) && store.notice == nil && store.history.isEmpty)
+  store.activate(scopeID: "a", client: client)
+  guard case let .run(original, .start) = store.notice else { return check("run.originalHostFeedback", false) }
+  check("run.originalHostKeepsActualFailure", original.status == .failed && original.error == "no_model_available")
 }
 
 @main
@@ -486,6 +775,7 @@ struct FleetProviderRefreshChecks {
           rebindReloadStore.confirmedUnread == nil &&
           rebindReloadNewTransport.requestCount() == 0)
 
+    await checkRunReplies(check)
     print("Fleet provider refresh checks: \(failures == 0 ? "all passed" : "\(failures) failed")")
     exit(failures == 0 ? 0 : 1)
   }

@@ -46,15 +46,6 @@ export function decideScheduleTick(input: FleetScheduleTickInput): FleetSchedule
   }
 }
 
-/** First occurrence strictly after `scheduledFor`; null means the schedule has no future occurrence. */
-export function nextOccurrenceAfter(
-  clock: FleetSchedulerClock,
-  schedule: Pick<Schedule, 'trigger'>,
-  scheduledFor: number
-): number | null {
-  return clock.nextOccurrence(schedule.trigger, scheduledFor)
-}
-
 /** Recompute a future occurrence for an active schedule (for example after resume or recovery). */
 export function nextRunAtFromNow(
   clock: FleetSchedulerClock,

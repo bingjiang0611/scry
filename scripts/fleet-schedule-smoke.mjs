@@ -5,9 +5,10 @@
  * side effects in that instance's fleet database.
  *
  * User path: sidebar entry -> New schedule -> once (future) -> pause -> edit -> resume
- * -> app restart readback -> delete. No Provider turn or external execution is triggered.
+ * -> app restart readback -> delete. This path never starts a Provider turn.
+ * --manual also verifies a separate failed attempt and a completed smoke Provider run.
  *
- * Usage: node scripts/fleet-schedule-smoke.mjs [--keep-instance] [--help]
+ * Usage: node scripts/fleet-schedule-smoke.mjs [--manual] [--keep-instance] [--help]
  * The integrator runs this after the build/runtime is ready; this file never touches
  * real userData, real HOME credentials, or any instance it did not start itself.
  */
@@ -249,7 +250,9 @@ async function readFleetDb(paths) {
       const rows = db.prepare(
         'SELECT id, state, revision, draft_json, next_run_at, deleted_at FROM fleet_schedule ORDER BY created_at ASC'
       ).all()
-      const runs = db.prepare('SELECT COUNT(*) AS count FROM fleet_run').get()
+      const runs = db.prepare(
+        'SELECT id, schedule_id, trigger, status, error, session_key, execution_run_id FROM fleet_run ORDER BY rowid'
+      ).all()
       return {
         dbPath,
         rows: rows.map((row) => ({
@@ -260,7 +263,8 @@ async function readFleetDb(paths) {
           nextRunAt: row.next_run_at === null || row.next_run_at === undefined ? null : Number(row.next_run_at),
           deletedAt: row.deleted_at === null || row.deleted_at === undefined ? null : Number(row.deleted_at)
         })),
-        runCount: Number(runs?.count ?? 0)
+        runs,
+        runCount: runs.length
       }
     } catch (error) {
       lastError = error
@@ -275,6 +279,88 @@ async function readFleetDb(paths) {
 async function scheduleDb(paths, scheduleId) {
   const db = await readFleetDb(paths)
   return { ...db, row: db.rows.find((item) => item.id === scheduleId) ?? null }
+}
+
+async function createOnce(id, scheduleName, prompt, once, repository) {
+  await click(id, '.fleet-head-actions .btn.primary')
+  await waitFor(id, { selector: '.fleet-editor-modal' })
+  await typeInto(id, '.fleet-editor-section:nth-of-type(1) input[type="text"]', scheduleName)
+  await typeInto(id, '.fleet-editor-form textarea', prompt)
+  await click(id, '.fleet-editor-section:nth-of-type(2) .segmented button', 0)
+  await waitFor(id, { selector: 'input[type="datetime-local"]' })
+  const dateSet = await evalValue(id, nativeInputValueExpression('input[type="datetime-local"]', once.input))
+  check(dateSet?.ok === true && dateSet.value === once.input, `datetime-local value was not accepted: ${JSON.stringify(dateSet)}`)
+  await waitFor(id, { selector: '.fleet-preview-list li' })
+  const previewItems = await evalValue(id, `document.querySelectorAll('.fleet-preview-list li').length`)
+  check(Number(previewItems) >= 1, 'once trigger preview did not render upcoming occurrences')
+  await typeInto(id, WORKSPACE_INPUT, repository)
+  await typeInto(id, MODEL_INPUT, 'smoke-model')
+
+  await click(id, '.fleet-editor-actions button[type="submit"]')
+  await waitModalClosed(id, '.fleet-editor-modal')
+  await waitFor(id, { selector: '.fleet-card[data-state="active"]' })
+}
+
+async function verifyManualRuns(record, suffix) {
+  const { id, paths } = record
+  const name = `Manual smoke ${suffix}`
+  const prompt = `native composer complete fleet-ui-${suffix}`
+  await createOnce(id, name, prompt, planFutureOnce(Date.now()), `${REPOSITORY}-missing-${suffix}`)
+  const schedule = (await readFleetDb(paths)).rows.find((row) => row.draft.name === name)
+  check(schedule?.state === 'active', 'missing the separate schedule for manual runs')
+  const models = schedule.draft.models
+  check(record.effectiveMode === 'smoke' && !record.config?.remoteHost && models.fallbacks.length === 0 &&
+    record.providers?.some((provider) => provider.id === models.preferred.provider && provider.fixture === true),
+    'manual runs require an isolated local smoke Provider with no fallbacks')
+  const actions = '.fleet-card[data-state="active"] .fleet-card-actions'
+  await click(id, `${actions} button[aria-expanded="false"]`)
+  await waitFor(id, { selector: '.fleet-history-empty' })
+  await click(id, `${actions} button.primary`)
+  await waitFor(id, { selector: '.fleet-run[data-status="failed"]' })
+  const denied = await readFleetDb(paths)
+  const failed = denied.runs[0]
+  check(denied.runCount === 1 && failed.schedule_id === schedule.id && failed.trigger === 'manual' &&
+    failed.status === 'failed' && !failed.session_key && failed.error?.includes('workspace_missing'),
+    `expected a manual workspace rejection before launch: ${JSON.stringify(denied.runs)}`)
+  const alert = '.fleet-panel > .notice.bad[role="alert"]'
+  await waitFor(id, { selector: alert })
+  const message = await textOf(id, alert)
+  check(message.includes(name) && message.includes(failed.error), `run notice did not report the failure: ${message}`)
+
+  await click(id, `${actions} button`, 2)
+  await waitFor(id, { selector: '.fleet-editor-modal' })
+  await typeInto(id, WORKSPACE_INPUT, REPOSITORY)
+  await click(id, '.fleet-editor-actions button[type="submit"]')
+  await waitModalClosed(id, '.fleet-editor-modal')
+  const corrected = await scheduleDb(paths, schedule.id)
+  check(corrected.runCount === 1 && corrected.row?.draft.workspace.repository === REPOSITORY &&
+    JSON.stringify(corrected.row.draft.models) === JSON.stringify(models), 'unexpected plan after workspace correction')
+  await click(id, `${actions} button.primary`)
+  const deadline = Date.now() + 60_000
+  let db = await readFleetDb(paths)
+  while (Date.now() < deadline && (!db.runs[1] || ['pending', 'starting', 'running'].includes(db.runs[1].status))) {
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 250))
+    db = await readFleetDb(paths)
+  }
+  const done = db.runs[1]
+  check(db.runCount === 2 && done.schedule_id === schedule.id && done.trigger === 'manual' && done.status === 'succeeded' &&
+    done.session_key && done.execution_run_id, `manual execution did not complete: ${JSON.stringify(db.runs)}`)
+  await click(id, '.fleet-list-toolbar-end button:not(:disabled)')
+  const completed = '.fleet-run[data-status="succeeded"]'
+  await waitFor(id, { selector: completed })
+  const info = '.fleet-panel > .notice.info[role="status"]'
+  await waitFor(id, { selector: info })
+  const notice = await textOf(id, info)
+  const status = await textOf(id, `${completed} .fleet-run-status`)
+  check(status && notice.includes(name) && notice.includes(status),
+    `manual notice disagrees with refreshed history: ${notice}`)
+  await click(id, `${completed} .fleet-run-actions button`)
+  await waitFor(id, { selector: '.fleet-session-item-text' })
+  const reply = await textOf(id, '.fleet-session-item-text')
+  check(reply.includes(`Visible reply: ${prompt}`) && !reply.includes('sk-ant-'), 'missing or unsafe assistant reply in Fleet')
+  const inputs = (await readFile(join(paths.root, 'smoke-inputs.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
+  check(inputs.length === 1 && inputs[0].prompt === prompt && inputs[0].cwd === paths.workspace, 'expected exactly one smoke Provider dispatch in the test workspace')
+  return { step: 'manual', scheduleId: schedule.id, failed: failed.id, succeeded: done.id, session: done.session_key, runCount: db.runCount }
 }
 
 async function main() {
@@ -335,23 +421,7 @@ async function main() {
     check(availability?.hasCreate === true, `Fleet page has no create button: ${availability?.pageText ?? ''}`)
     check(availability?.createDisabled === false, `Fleet UI is unavailable: ${availability?.pageText ?? ''}`)
 
-    await click(id, '.fleet-head-actions .btn.primary')
-    await waitFor(id, { selector: '.fleet-editor-modal' })
-    await typeInto(id, '.fleet-editor-section:nth-of-type(1) input[type="text"]', scheduleName)
-    await typeInto(id, '.fleet-editor-form textarea', originalPrompt)
-    await click(id, '.fleet-editor-section:nth-of-type(2) .segmented button', 0)
-    await waitFor(id, { selector: 'input[type="datetime-local"]' })
-    const dateSet = await evalValue(id, nativeInputValueExpression('input[type="datetime-local"]', once.input))
-    check(dateSet?.ok === true && dateSet.value === once.input, `datetime-local value was not accepted: ${JSON.stringify(dateSet)}`)
-    await waitFor(id, { selector: '.fleet-preview-list li' })
-    const previewItems = await evalValue(id, `document.querySelectorAll('.fleet-preview-list li').length`)
-    check(Number(previewItems) >= 1, 'once trigger preview did not render upcoming occurrences')
-    await typeInto(id, WORKSPACE_INPUT, REPOSITORY)
-    await typeInto(id, MODEL_INPUT, 'smoke-model')
-
-    await click(id, '.fleet-editor-actions button[type="submit"]')
-    await waitModalClosed(id, '.fleet-editor-modal')
-    await waitFor(id, { selector: '.fleet-card[data-state="active"]' })
+    await createOnce(id, scheduleName, originalPrompt, once, REPOSITORY)
 
     const liveAfterCreate = await readFleetDb(paths)
     check(liveAfterCreate.rows.filter((row) => row.draft?.name === scheduleName).length === 1, 'schedule.create did not write exactly one row')
@@ -443,6 +513,12 @@ async function main() {
     check(!(await evalValue(id, `Boolean(document.querySelector('.fleet-card'))`)), 'schedule card is still visible after delete')
     steps.push({ step: 'delete', row: deleted ? summarizeScheduleRow(deleted) : null, runCount: afterDeleteDb.runCount })
 
+    if (process.argv.includes('--manual')) {
+      const isolated = assertIsolatedInstance(restarted.data)
+      check(isolated.root === paths.root, 'instance root changed after restart')
+      steps.push(await verifyManualRuns(restarted.data, suffix))
+    }
+
     const result = {
       ok: true,
       instanceId: id,
@@ -451,7 +527,7 @@ async function main() {
       fleetDb: afterDeleteDb.dbPath,
       expectedOnceAt: expectedAt,
       onceInput: once.input,
-      runCount: afterDeleteDb.runCount,
+      runCount: steps.at(-1).runCount,
       steps,
       keptInstance: keepInstance || undefined
     }
@@ -479,9 +555,10 @@ async function main() {
 const isEntry = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 if (isEntry) {
   if (process.argv.includes('--help')) {
-    console.log('Usage: node scripts/fleet-schedule-smoke.mjs [--keep-instance]')
+    console.log('Usage: node scripts/fleet-schedule-smoke.mjs [--manual] [--keep-instance]')
     console.log('Runs an isolated smoke-Provider Electron instance, drives the Fleet UI from the sidebar,')
     console.log('and checks fleet.sqlite side effects for create/pause/edit/resume/restart/delete.')
+    console.log('--manual also checks a workspace rejection, a completed smoke run, history refresh and session readback.')
   } else {
     main().catch((error) => {
       console.error(`Fleet schedule smoke failed: ${error instanceof Error ? error.message : String(error)}`)

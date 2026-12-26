@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { requestHash } from './fleet-store-receipts'
 import type {
   FleetNotification,
   FleetOrigin,
@@ -81,6 +82,7 @@ export function createFakeStore(
   for (const schedule of initial?.schedules ?? []) state.schedules.set(schedule.id, clone(schedule))
   for (const run of initial?.runs ?? []) state.runs.set(run.id, clone(run))
 
+  const stops = new Map<string, string>()
   const store: FleetSchedulerStore = {
     getSchedule(scheduleId) {
       if (state.deleted.has(scheduleId)) return null
@@ -215,11 +217,31 @@ export function createFakeStore(
       const run = state.runs.get(runId)
       return run ? clone(run) : null
     },
+    hasNewerQueuedRun(run) {
+      const latest = store.listRuns({ scheduleId: run.scheduleId, from: run.scheduledFor }).runs.find(
+        (item) => item.queuedFromRunId !== null && item.trigger !== 'manual' &&
+          (item.scheduleRevision ?? 0) >= (run.scheduleRevision ?? 0)
+      )
+      return latest !== undefined && latest.id !== run.id
+    },
     getRunByExecutionRunId(executionRunId) {
       const matches = [...state.runs.values()]
         .filter((run) => run.runId === executionRunId)
         .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
       return matches[0] ? clone(matches[0]) : null
+    },
+    reserveRunStop(input) {
+      const run = store.getRun(input.runId)
+      if (!run || run.scheduleId !== input.scheduleId) throw new FakeStoreError('run_not_found')
+      const hash = requestHash(input)
+      const prior = stops.get(input.clientRequestId)
+      if (prior && prior !== hash) throw new FakeStoreError('idempotency_conflict')
+      if (prior) return { run, replayed: true }
+      stops.set(input.clientRequestId, hash)
+      if (run.status !== 'pending') return { run, replayed: false }
+      return store.updateRunStatus({
+        runId: run.id, status: 'stopped', endedAt: now(), stopReason: input.stopReason, error: null
+      })
     },
     updateRunStatus(input: FleetSchedulerRunStatusUpdate) {
       state.updates.push(clone(input))

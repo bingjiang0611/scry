@@ -5,12 +5,10 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { FleetOrigin, ScheduleDraft } from '../shared/fleet'
 import { nextOccurrence } from '../shared/fleet-clock'
+import { createFleetSchedulerCore } from './fleet-scheduler-core'
+import { createHarness } from './fleet-scheduler-test-harness'
 import { createFleetStore, type FleetDatabase, type FleetStore } from './fleet-store'
-import {
-  createFleetService,
-  type FleetServiceCaller,
-  type FleetServiceScheduler
-} from './fleet-service'
+import { createFleetService, type FleetServiceCaller } from './fleet-service'
 
 const dirs: string[] = []
 const closers: Array<() => void> = []
@@ -68,31 +66,21 @@ function flakyDatabase(native: DatabaseSync): FlakyDatabase {
   }
 }
 
-function setup(db: FleetDatabase): {
-  store: FleetStore
-  service: ReturnType<typeof createFleetService>
-} {
-  const store = createFleetStore(db, 'mac-a', { clock: () => now })
-  const scheduler: FleetServiceScheduler = {
-    async triggerManualRun() {
-      throw new Error('manual run is not used in atomic tests')
-    },
-    async stopRun() {
-      throw new Error('stop is not used in atomic tests')
-    }
-  }
-  const service = createFleetService({ store, clock: { now: () => now }, scheduler })
-  return { store, service }
-}
-
-function openTemp(): { native: DatabaseSync; flaky: FlakyDatabase; store: FleetStore; service: ReturnType<typeof createFleetService> } {
+function openTemp() {
   const dir = mkdtempSync(join(tmpdir(), 'scry-fleet-atomic-'))
   dirs.push(dir)
-  const native = new DatabaseSync(join(dir, 'fleet.db'))
-  closers.push(() => native.close())
-  const flaky = flakyDatabase(native)
-  const { store, service } = setup(flaky.db)
-  return { native, flaky, store, service }
+  const h = createHarness({ now })
+  const clock = { ...h.clock, now: () => now }
+  function open() {
+    const native = new DatabaseSync(join(dir, 'fleet.db'))
+    closers.push(() => { if (native.isOpen) native.close() })
+    const flaky = flakyDatabase(native)
+    const store = createFleetStore(flaky.db, 'mac-a', { clock: clock.now })
+    const scheduler = createFleetSchedulerCore({ ...h.deps, clock, store })
+    const service = createFleetService({ store, scheduler, clock })
+    return { native, flaky, store, service }
+  }
+  return { ...open(), h, open }
 }
 
 function changeCount(native: DatabaseSync, scheduleId: string): number {
@@ -108,6 +96,102 @@ function receiptCount(native: DatabaseSync, requestId: string): number {
     .get(requestId) as { n: number } | undefined
   return Number(row?.n ?? 0)
 }
+
+describe('durable fleet stop requests', () => {
+  function fixture() {
+    const current = openTemp()
+    const { schedule } = current.store.createSchedule({ draft: draft(), origin, permissionCeiling: 'full_access' })
+    const privileged: FleetServiceCaller = { origin, permissionCeiling: 'full_access' }
+    function stopRequest(status: 'running' | 'pending' = 'running') {
+      const { run } = current.store.createRun({
+        scheduleId: schedule.id, trigger: 'manual', scheduledFor: now, status, origin
+      })
+      return {
+        op: 'schedule.stop' as const, scheduleId: schedule.id, runId: run.id,
+        reason: 'cancel', clientRequestId: 'stop-once'
+      }
+    }
+    return { ...current, privileged, stopRequest }
+  }
+
+  it.each(['accepted', 'unknown'] as const)('replays %s stops across retries and restart without stopping twice', async (status) => {
+    const t = fixture()
+    const request = t.stopRequest()
+    t.h.setStop(() => ({ status }))
+    const expected = status === 'accepted' ? { status: 'running', stopReason: 'user' } : { status: 'unknown' }
+    const results = await Promise.all([t.service.request(request, t.privileged), t.service.request(request, t.privileged)])
+    for (const result of results) expect(result.run).toMatchObject(expected)
+    expect(t.h.stopCalls).toHaveLength(1)
+
+    t.native.close()
+    now += 1_000
+    const { service } = t.open()
+    await expect(service.request(request, t.privileged)).resolves.toMatchObject({ run: expected })
+    await expect(service.request(request, caller)).rejects.toMatchObject({ code: 'permission_ceiling_exceeded' })
+    await expect(service.request({ ...request, reason: 'other' }, t.privileged))
+      .rejects.toMatchObject({ code: 'idempotency_conflict' })
+    await expect(service.request(request, { ...t.privileged, origin: { kind: 'agent', sessionKey: 'another' } }))
+      .rejects.toMatchObject({ code: 'idempotency_conflict' })
+    expect(t.h.stopCalls).toHaveLength(1)
+
+    t.h.setStop(() => ({ status: 'stopped' }))
+    const confirmed = await service.request({ ...request, clientRequestId: 'new-stop' }, t.privileged)
+    expect(confirmed.run.status).toBe('stopped')
+    await expect(service.request(request, t.privileged)).resolves.toEqual(confirmed)
+    await expect(service.request({ ...request, reason: 'other' }, t.privileged))
+      .rejects.toMatchObject({ code: 'idempotency_conflict' })
+    expect(t.h.stopCalls).toHaveLength(2)
+  })
+
+  it('never contacts the executor before the stop receipt is durable', async () => {
+    const t = fixture()
+    const request = t.stopRequest()
+    t.flaky.arm('INSERT INTO fleet_idempotency')
+    await expect(t.service.request(request, t.privileged)).rejects.toThrow('injected failure')
+    expect(t.h.stopCalls).toHaveLength(0)
+    await expect(t.service.request(request, t.privileged)).resolves.toMatchObject({ run: { status: 'stopped' } })
+    expect(t.h.stopCalls).toHaveLength(1)
+  })
+
+  it('does not report acceptance or send a second stop if the outcome could not be persisted', async () => {
+    const t = fixture()
+    const request = t.stopRequest()
+    t.flaky.arm('UPDATE fleet_run SET')
+    await expect(t.service.request(request, t.privileged)).rejects.toThrow('injected failure')
+    t.native.close()
+    const { service } = t.open()
+    await expect(service.request(request, t.privileged)).rejects.toMatchObject({ code: 'outcome_unknown' })
+    expect(t.h.stopCalls).toHaveLength(1)
+  })
+
+  it('does not share a stop receipt across paired phones on the same host', async () => {
+    const t = fixture()
+    const request = t.stopRequest()
+    const phone: FleetServiceCaller = {
+      origin: { kind: 'user', surface: 'iphone', machineId: 'mac-a' },
+      permissionCeiling: 'full_access', deviceId: 'one'
+    }
+    t.h.setStop(() => ({ status: 'accepted' }))
+    await t.service.request(request, phone)
+    await expect(t.service.request(request, { ...phone, deviceId: 'two' }))
+      .rejects.toMatchObject({ code: 'idempotency_conflict' })
+    expect(t.h.stopCalls).toHaveLength(1)
+  })
+
+  it('commits a pending cancellation and its receipt together and rejects reuse for a different run', async () => {
+    const t = fixture()
+    const request = t.stopRequest('pending')
+    t.flaky.arm('UPDATE fleet_run SET')
+    await expect(t.service.request(request, t.privileged)).rejects.toThrow('injected failure')
+    expect(receiptCount(t.native, request.clientRequestId)).toBe(0)
+    expect(t.store.getRun(request.runId)?.status).toBe('pending')
+    await expect(t.service.request(request, t.privileged)).resolves.toMatchObject({ run: { status: 'stopped' } })
+    const other = t.stopRequest('pending')
+    await expect(t.service.request(other, t.privileged)).rejects.toMatchObject({ code: 'idempotency_conflict' })
+    expect(t.store.getRun(other.runId)?.status).toBe('pending')
+    expect(t.h.stopCalls).toHaveLength(0)
+  })
+})
 
 describe('fleet service atomic schedule persistence', () => {
   it('writes plan, nextRunAt, receipt and change log in one transaction', async () => {

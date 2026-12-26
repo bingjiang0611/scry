@@ -57,7 +57,10 @@ enum FleetNotificationChannel: String, Codable, Equatable, Sendable, CaseIterabl
 enum FleetRunStatus: String, Codable, Equatable, Sendable {
   case pending, starting, running, succeeded, failed, stopped, skipped, unknown
   var isLive: Bool { self == .pending || self == .starting || self == .running }
+  var isTerminal: Bool { !isLive && self != .unknown }
 }
+
+enum FleetRunAction: Equatable, Sendable { case start, stop }
 
 enum FleetMachineAvailability: String, Codable, Equatable, Sendable {
   case available, busy, offline, unauthorized, unknown
@@ -435,6 +438,17 @@ struct FleetScheduleRun: Decodable, Equatable, Identifiable, Sendable {
   let error: String?
   let clientRequestId: String?
   let origin: FleetOrigin
+
+  // An unknown run can carry the time of the failed check. A stop request
+  // records its reason before the host has confirmed the actual outcome.
+  var confirmedEndedAt: Int64? { status.isTerminal ? endedAt : nil }
+  var confirmedStopReason: String? { status == .stopped ? stopReason : nil }
+  var stopPending: Bool { !status.isTerminal && stopReason != nil }
+
+  func matchesManualStart(scheduleId: String, clientRequestId: String) -> Bool {
+    !id.isEmpty && self.scheduleId == scheduleId && self.clientRequestId == clientRequestId &&
+      trigger == "manual" && origin.kind == "user" && origin.surface == "iphone"
+  }
 
   private enum CodingKeys: String, CodingKey {
     case id, scheduleId, scheduleRevision, trigger, status, scheduledFor, queuedFromRunId, dependencyRunId
@@ -951,7 +965,13 @@ enum FleetDecode {
   static func schedule(_ data: Data) throws -> FleetSchedule { try decode(FleetScheduleEnvelope.self, data).schedule }
   static func deleteResult(_ data: Data) throws -> FleetDeleteResult { try decode(FleetDeleteResult.self, data) }
   static func run(_ data: Data) throws -> FleetScheduleRun { try decode(FleetScheduleRunEnvelope.self, data).run }
-  static func runs(_ data: Data) throws -> FleetScheduleRunPage { try decode(FleetScheduleRunPage.self, data) }
+  static func runs(_ data: Data, scheduleId: String) throws -> FleetScheduleRunPage {
+    let page = try decode(FleetScheduleRunPage.self, data)
+    guard page.runs.allSatisfy({ $0.scheduleId == scheduleId && !$0.id.isEmpty }) else {
+      throw FleetDecodeError.invalidReply("unexpected history target")
+    }
+    return page
+  }
   static func machines(_ data: Data) throws -> [FleetMachineSummary] { try decode(FleetMachinesEnvelope.self, data).machines }
   static func providers(_ data: Data) throws -> FleetProvidersEnvelope { try decode(FleetProvidersEnvelope.self, data) }
   static func selection(_ data: Data) throws -> FleetMachineSelectionResult {

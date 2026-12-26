@@ -186,6 +186,67 @@ describe('fleet scheduler restart recovery', () => {
 describe('fleet scheduler overlap and manual runs', () => {
   const largeInterval = 3_600_000
 
+  it('preserves a pending manual request when releasing the queued schedule run', async () => {
+    const schedule = quietSchedule({ overlap: 'queue_once' })
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [
+        makeRun({ id: 'active', scheduleId: schedule.id, status: 'running' }),
+        makeRun({ id: 'manual', scheduleId: schedule.id, trigger: 'manual', scheduledFor: NOW - 1 }),
+        makeRun({ id: 'queued', scheduleId: schedule.id, queuedFromRunId: 'active' })
+      ]
+    })
+    await h.core.stopRun({ runId: 'active' })
+    expect(h.state.runs.get('manual')?.status).toBe('pending')
+    expect(h.state.runs.get('queued')?.status).toBe('pending')
+    await h.core.recover()
+    expect(h.startCalls.map((request) => request.runId)).toEqual(['manual'])
+    await h.core.stopRun({ runId: 'manual' })
+    expect(h.startCalls.map((request) => request.runId)).toEqual(['manual', 'queued'])
+  })
+
+  it('runs the newest queued occurrence without rewriting stale pending replicas owned by another issuer', async () => {
+    const schedule = quietSchedule({ overlap: 'queue_once', nextRunAt: NOW })
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [
+        makeRun({ id: 'active', scheduleId: schedule.id, status: 'running' }),
+        makeRun({ id: 'replica', scheduleId: schedule.id, queuedFromRunId: 'active', scheduledFor: NOW - 1 })
+      ],
+      claim: true,
+      claimLocalId: 'mac1',
+      claimStatus: (id) => ({ state: { phase: 'starting', executorId: id === 'replica' ? 'mac2' : 'mac1' } })
+    })
+    await h.core.tick()
+    const latest = runs(h).find((run) => run.scheduledFor === NOW && run.queuedFromRunId === 'active')!
+    expect(latest.status).toBe('pending')
+    await h.core.stopRun({ runId: 'active' })
+    await h.core.recover()
+    expect(h.state.runs.get('replica')?.status).toBe('pending')
+    expect(h.startCalls.map((request) => request.runId)).toEqual([latest.id])
+  })
+
+  it.each(['pending', 'succeeded'] as const)('supersedes its own older queue after syncing a newer %s occurrence', async (status) => {
+    const schedule = quietSchedule({ overlap: 'queue_once' })
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [
+        makeRun({ id: 'old', scheduleId: schedule.id, queuedFromRunId: 'active', scheduledFor: NOW - 1 }),
+        makeRun({ id: 'new', scheduleId: schedule.id, queuedFromRunId: 'active', status })
+      ],
+      claim: true,
+      claimLocalId: 'mac1',
+      claimStatus: (id) => ({ state: { phase: 'starting', executorId: id === 'old' ? 'mac1' : 'mac2' } })
+    })
+    await h.core.recover()
+    expect(h.state.runs.get('old')).toMatchObject({ status: 'skipped', error: 'superseded_by_queued' })
+    expect(h.state.runs.get('new')?.status).toBe(status)
+    expect(h.startCalls).toEqual([])
+  })
+
   it('skips a due occurrence while a run is active under skip policy', async () => {
     const h = createHarness({
       now: NOW,

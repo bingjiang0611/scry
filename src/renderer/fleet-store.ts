@@ -34,6 +34,7 @@ export type FleetScheduleFilter = ScheduleStateInput | 'completed' | 'all'
 export type FleetLoadStatus = 'idle' | 'loading' | 'ready' | 'error'
 
 export interface FleetHistoryState {
+  manualRun?: FleetManualRun
   status: FleetLoadStatus
   runs: ScheduleRun[]
   cursor: string | null
@@ -65,6 +66,7 @@ export interface FleetState {
     loadingMore: boolean
   }
   histories: Record<string, FleetHistoryState>
+  manualRun: FleetManualRun | null
   machines: {
     status: FleetLoadStatus
     items: MachineSummary[]
@@ -95,6 +97,9 @@ export interface FleetState {
 }
 
 export type FleetActionResult<T> = { ok: true; value: T } | { ok: false; error: string }
+type ManualIntent = { scheduleId: string; clientRequestId: string }
+type FleetManualRun = ManualIntent & { result: FleetActionResult<ScheduleRun> | null }
+export type FleetManualRunResult = ManualIntent & FleetActionResult<ScheduleRun>
 
 export const FLEET_LOCALE_STORAGE_KEY = 'scry.fleet.locale'
 
@@ -151,6 +156,7 @@ function initialState(): FleetState {
       loadingMore: false
     },
     histories: {},
+    manualRun: null,
     machines: { status: 'idle', items: [], error: null },
     sessions: { status: 'idle', items: [], cursor: null, total: 0, error: null, loadingMore: false },
     sessionDetail: null,
@@ -183,6 +189,7 @@ let notificationListToken = 0
 let sessionDetailSeq = 0
 let fleetEntrySeq = 0
 let historySeq: Record<string, number> = {}
+let storeGeneration = 0
 
 function set(next: Partial<FleetState>): void {
   state = { ...state, ...next }
@@ -239,7 +246,8 @@ export function fleetSessionsSnapshot(): FleetState['sessions'] {
 
 /** Test seam: drop all fleet state and re-read the stored locale. */
 export function resetFleetStore(): void {
-  schedulesSeq = 0
+  storeGeneration += 1
+  schedulesSeq += 1
   sessionsSeq = 0
   // Notification counters stay monotonic so reads from before the reset cannot
   // match a fresh request or pass the watermark.
@@ -509,24 +517,64 @@ export async function deleteFleetSchedule(schedule: Schedule): Promise<FleetActi
   }
 }
 
-export async function runFleetScheduleNow(scheduleId: string): Promise<FleetActionResult<ScheduleRun>> {
+function observeManualRun(attempt: FleetManualRun, runs: ScheduleRun[]) {
+  const prior = attempt.result?.ok ? attempt.result.value : null
+  const matches = runs.filter((run) =>
+    typeof run?.id === 'string' && run.id.trim() && run.scheduleId === attempt.scheduleId && run.trigger === 'manual' &&
+    run.clientRequestId === attempt.clientRequestId && run.origin?.kind === 'user' && run.origin.surface === 'desktop' &&
+    (!prior || (run.id === prior.id && prior.origin.kind === 'user' && run.origin.machineId === prior.origin.machineId))
+  )
+  if (matches.length !== 1) return { attempt, runs }
+  // A terminal run is immutable. A late replica may still return the pre-terminal row.
+  if (prior && ['succeeded', 'failed', 'stopped', 'skipped'].includes(prior.status)) {
+    return { attempt, runs: runs.map((row) => row === matches[0] ? prior : row) }
+  }
+  return { attempt: { ...attempt, result: { ok: true as const, value: matches[0] } }, runs }
+}
+
+function trackManualRun(attempt: FleetManualRun, showNotice: boolean): void {
+  const { scheduleId } = attempt
+  const history = state.histories[scheduleId]
+  set({
+    manualRun: showNotice ? attempt : state.manualRun,
+    histories: history
+      ? { ...state.histories, [scheduleId]: { ...history, manualRun: attempt } }
+      : state.histories
+  })
+}
+
+export async function runFleetScheduleNow(scheduleId: string): Promise<FleetManualRunResult> {
   const key = fleetBusyKeys.run(scheduleId)
+  const intent = { scheduleId, clientRequestId: newClientRequestId('run') }
+  const initial = { ...intent, result: null }
+  const generation = storeGeneration
+  const port = fleetPort()
+  const page = historySeq
+  const sameHost = () => generation === storeGeneration && port === fleetPort()
+  trackManualRun(initial, true)
   setBusy(key, true)
   try {
-    const result = await request({
-      op: 'schedule.run',
-      scheduleId,
-      clientRequestId: newClientRequestId('run')
-    })
-    await refreshFleetSchedules()
-    if (state.histories[scheduleId] && state.histories[scheduleId].status !== 'idle') {
+    let run: ScheduleRun | undefined
+    let error = ''
+    try {
+      run = (await request({ op: 'schedule.run', ...intent })).run
+    } catch (cause) {
+      error = fleetErrorReason(cause)
+    }
+    const foreground = state.manualRun?.scheduleId === scheduleId
+    const tracked = foreground ? state.manualRun : state.histories[scheduleId]?.manualRun
+    const current = tracked?.clientRequestId === intent.clientRequestId
+    const { attempt } = observeManualRun(current ? tracked : initial, run ? [run] : [])
+    const result = attempt.result ?? { ok: false as const, error }
+    if (!sameHost() || page !== historySeq || (tracked && !current)) return { ...intent, ...result }
+    trackManualRun({ ...intent, result }, foreground)
+    if (foreground && result.ok) await refreshFleetSchedules()
+    if (sameHost() && page === historySeq && state.histories[scheduleId]?.manualRun?.clientRequestId === intent.clientRequestId) {
       await refreshFleetHistory(scheduleId)
     }
-    return { ok: true, value: result.run }
-  } catch (error) {
-    return { ok: false, error: fleetErrorReason(error) }
+    return { ...intent, ...result }
   } finally {
-    setBusy(key, false)
+    if (sameHost()) setBusy(key, false)
   }
 }
 
@@ -552,16 +600,33 @@ export async function stopFleetRun(scheduleId: string, runId: string): Promise<F
 }
 
 export function ensureFleetHistory(scheduleId: string): void {
-  const current = state.histories[scheduleId]
-  if (!current || current.status === 'idle') void refreshFleetHistory(scheduleId)
+  if (state.histories[scheduleId]?.status !== 'loading') void refreshFleetHistory(scheduleId)
+}
+
+export function releaseFleetSchedulePage(): void {
+  historySeq = {}
+  set({ histories: {}, manualRun: null })
 }
 
 function writeHistory(scheduleId: string, next: FleetHistoryState): void {
-  set({ histories: { ...state.histories, [scheduleId]: next } })
+  const foreground = state.manualRun?.scheduleId === scheduleId
+  const manual = foreground ? state.manualRun : state.histories[scheduleId]?.manualRun
+  const observed = manual && next.status === 'ready'
+    ? observeManualRun(manual, next.runs)
+    : null
+  const latest = observed?.attempt ?? manual
+  set({
+    histories: {
+      ...state.histories,
+      [scheduleId]: latest ? { ...next, runs: observed?.runs ?? next.runs, manualRun: latest } : next
+    },
+    manualRun: foreground ? latest : state.manualRun
+  })
 }
 
 export async function refreshFleetHistory(scheduleId: string): Promise<FleetActionResult<FleetScheduleRunPage>> {
-  const seq = (historySeq[scheduleId] = (historySeq[scheduleId] ?? 0) + 1)
+  const pageScope = historySeq
+  const seq = (pageScope[scheduleId] = (pageScope[scheduleId] ?? 0) + 1)
   const previous = state.histories[scheduleId] ?? emptyHistory()
   writeHistory(scheduleId, { ...previous, status: 'loading', error: null, loadingMore: false })
   try {
@@ -570,7 +635,7 @@ export async function refreshFleetHistory(scheduleId: string): Promise<FleetActi
       scheduleId,
       limit: FLEET_SCHEDULE_HISTORY_DEFAULT_LIMIT
     })
-    if (historySeq[scheduleId] !== seq) return { ok: true, value: page }
+    if (pageScope !== historySeq || historySeq[scheduleId] !== seq) return { ok: true, value: page }
     writeHistory(scheduleId, {
       status: 'ready',
       runs: page.runs,
@@ -582,7 +647,7 @@ export async function refreshFleetHistory(scheduleId: string): Promise<FleetActi
     return { ok: true, value: page }
   } catch (error) {
     const reason = fleetErrorReason(error)
-    if (historySeq[scheduleId] === seq) {
+    if (pageScope === historySeq && historySeq[scheduleId] === seq) {
       writeHistory(scheduleId, { ...state.histories[scheduleId], status: 'error', error: reason, loadingMore: false })
     }
     return { ok: false, error: reason }
@@ -596,7 +661,8 @@ export async function loadMoreFleetHistory(
   if (!current || !current.cursor || current.loadingMore || current.status === 'loading') {
     return { ok: true, value: null }
   }
-  const seq = historySeq[scheduleId] ?? 0
+  const pageScope = historySeq
+  const seq = pageScope[scheduleId] ?? 0
   writeHistory(scheduleId, { ...current, loadingMore: true, error: null })
   try {
     const page = await request({
@@ -605,7 +671,7 @@ export async function loadMoreFleetHistory(
       cursor: current.cursor,
       limit: FLEET_SCHEDULE_HISTORY_DEFAULT_LIMIT
     })
-    if (historySeq[scheduleId] !== seq) return { ok: true, value: page }
+    if (pageScope !== historySeq || historySeq[scheduleId] !== seq) return { ok: true, value: page }
     const latest = state.histories[scheduleId] ?? current
     const seen = new Set(latest.runs.map((run) => run.id))
     writeHistory(scheduleId, {
@@ -620,7 +686,7 @@ export async function loadMoreFleetHistory(
     return { ok: true, value: page }
   } catch (error) {
     const reason = fleetErrorReason(error)
-    if (historySeq[scheduleId] === seq) {
+    if (pageScope === historySeq && historySeq[scheduleId] === seq) {
       const latest = state.histories[scheduleId] ?? current
       writeHistory(scheduleId, { ...latest, loadingMore: false, error: reason })
     }

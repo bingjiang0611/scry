@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { FleetStoreCore } from './fleet-store-core'
+import type { FleetDatabase } from './fleet-store-schema'
 import { FleetStoreError } from './fleet-store-types'
 
 function canonical(value: unknown): string {
@@ -17,6 +18,13 @@ export function requestHash(value: unknown): string {
 
 function receiptKey(op: string, clientRequestId: string): string {
   return `${op}|${clientRequestId}`
+}
+
+export function hasLocalRunReceipt(db: FleetDatabase, clientRequestId: string | null, runId: string): boolean {
+  if (clientRequestId === null) return false
+  return db.prepare(
+    "SELECT 1 FROM fleet_idempotency WHERE client_request_id = ? AND op = 'run.create' AND subject_id = ?"
+  ).get(receiptKey('run.create', clientRequestId), runId) !== undefined
 }
 
 export type ReceiptLookup<T> = { found: false } | { found: true; value: T }

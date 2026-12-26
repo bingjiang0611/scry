@@ -7,6 +7,7 @@ import type { FleetOrigin, ScheduleDraft, ScheduleTrigger } from '../shared/flee
 import { nextOccurrence } from '../shared/fleet-clock'
 import { createFleetStore, fleetOccurrenceId } from './fleet-store'
 import type { FleetDatabase } from './fleet-store'
+import { requestHash } from './fleet-store-receipts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -552,6 +553,57 @@ describe('fleet store plans', () => {
 })
 
 describe('fleet store runs and occurrences', () => {
+  it('finds a queued replacement even after it settles, ignoring manual, unrelated and prior-plan history', () => {
+    const path = tempDbFile()
+    const handle = storeAt(path)
+    const { schedule } = handle.store.createSchedule({ draft: draft(), origin: originA })
+    const other = handle.store.createSchedule({ draft: draft('Other'), origin: originA })
+    const queued = {
+      trigger: 'scheduled', scheduleId: schedule.id, scheduledFor: 60_000, scheduleRevision: 2,
+      origin: originA, queuedFromRunId: 'running'
+    } as const
+    const { run } = handle.store.createRun(queued)
+    handle.store.createRun({ ...queued, scheduledFor: 61_000, trigger: 'manual', queuedFromRunId: null })
+    handle.store.createRun({ ...queued, scheduledFor: 62_000, scheduleId: other.schedule.id })
+    handle.store.createRun({ ...queued, scheduledFor: 63_000, scheduleRevision: 1, status: 'succeeded' })
+    expect(handle.store.hasNewerQueuedRun(run)).toBe(false)
+    const replacement = handle.store.createRun({ ...queued, scheduledFor: 62_000, scheduleRevision: 3 })
+    expect(handle.store.hasNewerQueuedRun(run)).toBe(true)
+    handle.store.updateRunStatus({ runId: replacement.run.id, status: 'succeeded' })
+    handle.close()
+    const reopened = storeAt(path)
+    expect(reopened.store.hasNewerQueuedRun(run)).toBe(true)
+    expect(reopened.store.hasNewerQueuedRun(replacement.run)).toBe(false)
+    reopened.close()
+  })
+
+  it('recognizes pre-upgrade manual receipts on restart without relaxing caller or scheduled occurrence identity', () => {
+    const path = tempDbFile()
+    clock = 10_000
+    const first = storeAt(path)
+    const { schedule } = first.store.createSchedule({ draft: draft(), origin: originA })
+    const legacyPayload = {
+      scheduleId: schedule.id, scheduleRevision: schedule.revision,
+      trigger: 'manual', scheduledFor: clock, origin: originA
+    } as const
+    const { run } = first.store.createRun({ ...legacyPayload, clientRequestId: 'manual' })
+    first.db.prepare('UPDATE fleet_idempotency SET request_hash = ? WHERE subject_id = ?')
+      .run(requestHash(legacyPayload), run.id)
+    first.close()
+
+    const reopened = storeAt(path)
+    const retry = { ...legacyPayload, scheduledFor: clock + 10, scheduleRevision: 2, clientRequestId: 'manual' }
+    expect(reopened.store.createRun(retry)).toMatchObject({ run, replayed: true, created: false })
+    expect(() => reopened.store.createRun({ ...retry, origin: originB }))
+      .toThrowError(expect.objectContaining({ code: 'idempotency_conflict' }))
+    const scheduled = { ...retry, trigger: 'scheduled', clientRequestId: 'tick' } as const
+    reopened.store.createRun(scheduled)
+    expect(() => reopened.store.createRun({ ...scheduled, scheduledFor: clock + 20 }))
+      .toThrowError(expect.objectContaining({ code: 'idempotency_conflict' }))
+    expect(reopened.store.listRuns({ scheduleId: schedule.id }).total).toBe(2)
+    reopened.close()
+  })
+
   it('rejects reusing an explicit run id for another plan or occurrence and replays the same occurrence', () => {
     const path = tempDbFile()
     const handle = storeAt(path)
@@ -740,19 +792,20 @@ describe('fleet store runs and occurrences', () => {
 
   it('looks up an execution run id exactly beyond the first 1000 listed runs', () => {
     const path = tempDbFile()
-    const handle = storeAt(path)
+    const seed = storeAt(path)
     clock = 1_000
-    handle.store.createSchedule({ draft: draft(), origin: originA, id: 'sched-paged' })
-    handle.store.createRun({
+    seed.store.createSchedule({ draft: draft(), origin: originA, id: 'sched-paged' })
+    seed.store.createRun({
       id: 'run-old',
       scheduleId: 'sched-paged',
       trigger: 'manual',
       scheduledFor: 1,
       origin: originA
     })
-    handle.store.updateRunStatus({ runId: 'run-old', status: 'running', executionRunId: 'exec-old' })
+    seed.store.updateRunStatus({ runId: 'run-old', status: 'running', executionRunId: 'exec-old' })
+    seed.db.exec('BEGIN')
     for (let index = 0; index < 1_000; index++) {
-      handle.store.createRun({
+      seed.store.createRun({
         id: `run-new-${index}`,
         scheduleId: 'sched-paged',
         trigger: 'manual',
@@ -760,7 +813,11 @@ describe('fleet store runs and occurrences', () => {
         origin: originA
       })
     }
+    seed.db.exec('COMMIT')
+    seed.close()
+    const handle = storeAt(path)
     const firstPage = handle.store.listRuns({ limit: 100 })
+    expect(firstPage.total).toBe(1_001)
     expect(firstPage.runs.some((run) => run.id === 'run-old')).toBe(false)
     let cursor = firstPage.nextCursor
     for (let page = 0; page < 9 && cursor !== null; page++) {

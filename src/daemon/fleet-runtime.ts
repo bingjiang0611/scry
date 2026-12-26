@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import { LOCAL_USER_ACTOR } from '../host-runtime/orchestration/types'
-import { sha256Hex } from '../host-runtime/orchestration/canonical-json'
+import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { nextOccurrence, previousOccurrence, validateTrigger } from '../shared/fleet-clock'
 import {
   type FleetNotification,
@@ -26,6 +26,7 @@ import {
 import { FleetMachineError, createFleetMachines, type FleetLocalMachineProbes, type FleetMachineRequest } from './fleet-machine'
 import { createFleetClaims, type FleetClaims } from './fleet-claim'
 import { createFleetStore, fleetOccurrenceId, FLEET_DEFAULT_GROUP_ID, type FleetStore } from './fleet-store'
+import { hasLocalRunReceipt } from './fleet-store-receipts'
 import { createFleetSync } from './fleet-sync'
 import type { FleetSyncRunResult } from './fleet-sync-types'
 import {
@@ -282,6 +283,37 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
     clock: schedulerClock,
     machines: { select: (input) => machines.select(input) },
     launch: launchController,
+    runAuthority(run) {
+      // An unbound starting row names an attempt. A definite refusal can move that same run to another target.
+      const candidateOnly = run.status === 'starting' && run.runId === null && run.sessionKey === null && run.startedAt === null
+      const receipt = run.machineId === null || run.machineId === localId || candidateOnly
+        ? launchController.findReceipt(run.id)
+        : null
+      if (receipt) {
+        if (
+          receipt.scheduleId !== run.scheduleId || receipt.scheduleRevision !== run.scheduleRevision ||
+          receipt.trigger !== run.trigger || canonicalJson(receipt.origin) !== canonicalJson(run.origin) ||
+          (run.origin.kind === 'user' && run.origin.machineId !== undefined && run.origin.machineId !== receipt.issuerPeerId) ||
+          (candidateOnly && store.getRunRecord(run.id)?.updatedByMachine !== receipt.issuerPeerId) ||
+          (run.runId !== null && run.runId !== receipt.executionRunId) ||
+          (run.sessionKey !== null && run.sessionKey !== receipt.sessionKey)
+        ) return { kind: 'observer' }
+        if (receipt.status === 'started' && receipt.executionRunId && receipt.sessionKey && receipt.startedAt !== null) {
+          return {
+            kind: 'executor', machineId: localId, model: receipt.model,
+            executionRunId: receipt.executionRunId, sessionKey: receipt.sessionKey, startedAt: receipt.startedAt
+          }
+        }
+        if (run.status === 'pending') return { kind: 'observer' }
+      }
+      if (run.trigger === 'manual') {
+        return hasLocalRunReceipt(db, run.clientRequestId, run.id) ? { kind: 'issuer' } : { kind: 'observer' }
+      }
+      const state = claims.status(run.id)?.state
+      return state?.executorId === localId &&
+        (state.phase === 'starting' || state.phase === 'started' || state.phase === 'completed')
+        ? { kind: 'issuer' } : { kind: 'observer' }
+    },
     claim: claims,
     ...(options.scheduler?.timer !== undefined ? { timer: options.scheduler.timer } : {}),
     ...(options.deliverNotification !== undefined ? { deliverNotification: options.deliverNotification } : {}),
@@ -561,6 +593,7 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
     }
     const caller: FleetServiceCaller = {
       origin: context.origin,
+      ...(context.authority.deviceId === undefined ? {} : { deviceId: context.authority.deviceId }),
       permissionCeiling: context.authority.permissionMode ?? 'default'
     }
     return await service.request(request, caller)

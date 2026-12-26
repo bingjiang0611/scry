@@ -189,7 +189,7 @@ function makeInstance(
   const activeAgents = new Map<string, { workspaceCwd: string; permissionMode: 'default' | 'auto_accept_edits' | 'auto_review' | 'full_access' }>()
   const callers: FleetRuntimeCallers = {
     iphone: ({ deviceId }) => {
-      if (deviceId !== 'iphone-device-1') return null
+      if (deviceId !== 'iphone-device-1' && deviceId !== 'iphone-device-2') return null
       return createIphoneAuthority({
         deviceId,
         paired: true,
@@ -289,6 +289,235 @@ async function waitForCondition(predicate: () => boolean | Promise<boolean>, tim
 
 
 describe('fleet runtime composition', () => {
+  it.each(['desktop', 'iphone-device-1'])('replays a manual run after time and plan revision change, but rejects a different caller or schedule (%s)', async (source) => {
+    const clock: Clock = { now: 1_710_000_000_000 }
+    const a = makeInstance(makeNetwork([A]), A, clock, [A])
+    const port = source === 'desktop' ? a.runtime.desktopPort : a.runtime.iphonePort({ deviceId: source })
+    const create = (key: string) => port.request({
+      op: 'schedule.create',
+      clientRequestId: key,
+      draft: {
+        name: 'manual retry',
+        prompt: 'check the workspace',
+        trigger: { kind: 'once', at: clock.now + 60_000 },
+        workspace: { kind: 'machine_paths', paths: { [A]: a.workspace } },
+        placement: { mode: 'auto' },
+        models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+        notification: { policy: 'never', channels: [] },
+        overlap: 'skip',
+        dependsOn: []
+      }
+    })
+    const { schedule } = await create('create-1')
+    const request = { op: 'schedule.run', scheduleId: schedule.id, clientRequestId: 'manual-1' } as const
+    const { run } = await port.request(request)
+    expect(run.status).toBe('running')
+    clock.now += 10
+    await expect(port.request(request)).resolves.toEqual({ run })
+    await port.request({
+      op: 'schedule.update', scheduleId: schedule.id, revision: schedule.revision,
+      patch: { name: 'renamed' }, clientRequestId: 'rename'
+    })
+    await expect(port.request(request)).resolves.toEqual({ run })
+    const iphone = a.runtime.iphonePort({ deviceId: 'iphone-device-2' })
+    await expect(iphone.request(request)).rejects.toMatchObject({ code: 'idempotency_conflict' })
+    const other = await create('create-2')
+    await expect(port.request({ ...request, scheduleId: other.schedule.id })).rejects.toMatchObject({ code: 'idempotency_conflict' })
+    expect((await port.request({ op: 'schedule.history', scheduleId: schedule.id })).runs).toEqual([run])
+    recordTerminalWithSink(a.sink, () => clock.now, {
+      runId: run.runId!, step: 'failed', reason: 'provider_exit', evidence: ['provider:test']
+    })
+    clock.now += 6_000
+    await a.runtime.tick()
+    await expect(port.request(request)).resolves.toMatchObject({ run: { id: run.id, status: 'failed' } })
+    expect(a.sink.handle.db.prepare('SELECT COUNT(*) AS count FROM orch_p_session').get()).toEqual({ count: 1 })
+  })
+
+  it('never launches a replicated pending manual run while its issuer is choosing a machine', async () => {
+    const clock: Clock = { now: 1_710_000_000_000 }
+    const network = makeNetwork([A, B])
+    const a = makeInstance(network, A, clock, [A, B])
+    const b = makeInstance(network, B, clock, [A, B])
+    const { schedule } = await a.runtime.desktopPort.request({
+      op: 'schedule.create',
+      clientRequestId: 'create-1',
+      draft: {
+        name: 'manual partition',
+        prompt: 'check the workspace',
+        trigger: { kind: 'once', at: clock.now + 60_000 },
+        workspace: { kind: 'machine_paths', paths: { [A]: a.workspace, [B]: b.workspace } },
+        placement: { mode: 'auto' },
+        models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+        notification: { policy: 'failure', channels: ['desktop'] },
+        overlap: 'skip',
+        dependsOn: []
+      }
+    })
+    const history = () => b.runtime.desktopPort.request({ op: 'schedule.history', scheduleId: schedule.id })
+    const inbound = network.inbound(B)
+    let selecting = false
+    let resume!: () => void
+    const waiting = new Promise<void>((resolve) => { resume = resolve })
+    network.endpoints.get(B)!.handler = async (peer, message) => {
+      if ((message as { op: string }).op === 'machine.status') {
+        selecting = true
+        await waiting
+      }
+      return inbound(peer, message)
+    }
+    const pending = a.runtime.desktopPort.request({
+      op: 'schedule.run', scheduleId: schedule.id, clientRequestId: 'manual-1'
+    })
+    try {
+      await waitForCondition(() => selecting)
+      await b.runtime.sync()
+      expect((await history()).runs).toMatchObject([{ trigger: 'manual', status: 'pending' }])
+      network.setOnline(A, false)
+      await b.runtime.tick()
+    } finally {
+      network.setOnline(A, true)
+      resume()
+    }
+    const { run } = await pending
+    expect(run).toMatchObject({ machineId: A, status: 'running' })
+    expect(a.sink.getSession(run.sessionKey!)).toBeDefined()
+    expect(b.sink.handle.db.prepare('SELECT COUNT(*) AS count FROM orch_p_session').get()).toEqual({ count: 0 })
+    await a.runtime.sync()
+    clock.now += 6_000
+    await b.runtime.tick()
+    expect((await history()).runs).toEqual([run])
+    expect(b.notifications).toEqual([])
+  })
+
+  it.each([
+    ['pending', 'stop'], ['starting', 'stop'],
+    ['pending', 'recheck'], ['starting', 'recheck'],
+    ['pending', 'conflicting revision'], ['starting', 'conflicting session'],
+    ['previous candidate', 'stop'], ['previous candidate', 'recheck'],
+    ['previous candidate', 'conflicting execution'], ['previous candidate', 'conflicting session'],
+    ['previous candidate', 'conflicting start'], ['previous candidate', 'conflicting issuer']
+  ] as const)('uses local execution evidence after the issuer drops with a %s replica (%s)', async (phase, action) => {
+    const clock: Clock = { now: 1_710_000_000_000 }
+    const voters = phase === 'previous candidate' ? [A, B, C] : [A, B]
+    const network = makeNetwork(voters)
+    const a = makeInstance(network, A, clock, voters)
+    const b = makeInstance(network, B, clock, voters)
+    const c = phase === 'previous candidate' ? makeInstance(network, C, clock, voters) : null
+    const { schedule } = await a.runtime.desktopPort.request({
+      op: 'schedule.create',
+      clientRequestId: 'create-remote',
+      draft: {
+        name: 'remote handoff',
+        prompt: 'check the workspace',
+        trigger: { kind: 'once', at: clock.now + 60_000 },
+        workspace: { kind: 'machine_paths', paths: { [B]: b.workspace, ...(c ? { [C]: c.workspace } : {}) } },
+        placement: c ? { mode: 'prefer', machineIds: [C] } : { mode: 'fixed', machineIds: [B] },
+        models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+        notification: { policy: 'failure', channels: ['desktop'] },
+        overlap: 'skip',
+        dependsOn: []
+      }
+    })
+    await a.runtime.sync()
+    const scheduleId = schedule.id
+    if (c) {
+      network.setOnline(C, false)
+      await a.runtime.desktopPort.request({
+        op: 'schedule.update', scheduleId, revision: schedule.revision,
+        patch: { prompt: 'check the updated workspace' }, clientRequestId: 'replan'
+      })
+      await a.runtime.sync()
+      network.setOnline(C, true)
+    }
+    const history = () => b.runtime.desktopPort.request({ op: 'schedule.history', scheduleId })
+    const candidate = c ? C : B
+    const inbound = network.inbound(candidate)
+    const syncBefore = phase === 'pending' ? 'machine.status' : 'runtime.launch.start'
+    let snapshot: ScheduleRun[] = []
+    let refusal: unknown
+    network.endpoints.get(candidate)!.handler = async (peer, message) => {
+      if ((message as { op: string }).op !== syncBefore) return inbound(peer, message)
+      // Let C reject the old plan before B's sync can supply the missing revision.
+      if (c) refusal = await inbound(peer, message)
+      await b.runtime.sync()
+      snapshot = (await history()).runs
+      return c ? refusal : inbound(peer, message)
+    }
+    const { run } = await a.runtime.desktopPort.request({ op: 'schedule.run', scheduleId, clientRequestId: 'manual' })
+    expect(snapshot).toMatchObject([{
+      id: run.id, status: c ? 'starting' : phase, machineId: phase === 'pending' ? null : candidate,
+      sessionKey: null, runId: null, startedAt: null
+    }])
+    if (c) {
+      expect(refusal).toMatchObject({ ok: false, error: { code: 'plan_revision_mismatch' } })
+      expect(snapshot[0]?.machineReason).toBe('preferred')
+      expect(run.machineReason).toBe('fallback')
+      expect(c.sink.handle.db.prepare('SELECT COUNT(*) AS count FROM orch_p_session').get()).toEqual({ count: 0 })
+    }
+    expect(run).toMatchObject({ machineId: B, status: 'running', runId: expect.any(String), sessionKey: expect.any(String) })
+    network.setOnline(A, false)
+    const execution = { id: run.id, machineId: B, sessionKey: run.sessionKey, runId: run.runId, startedAt: run.startedAt, model: run.model }
+    const payload = { runId: run.runId!, step: 'admitted_and_dispatched' as const, evidence: ['test:dispatch'] }
+    expect(b.sink.execute({
+      type: 'run.effect_result', commandId: `effect:test-dispatch:${run.runId}`,
+      actor: `effect:p4-${run.runId}`, scope: 'system', at: clock.now,
+      payload, payloadSha256: sha256Hex(canonicalJson(payload))
+    }).kind).toBe('accepted')
+    clock.now += 6_000
+    if (action !== 'stop' && action !== 'recheck') {
+      if (action === 'conflicting revision') {
+        b.db.prepare('UPDATE fleet_run SET schedule_revision = schedule_revision + 1 WHERE id = ?').run(run.id)
+      } else if (action === 'conflicting execution') {
+        b.db.prepare('UPDATE fleet_run SET execution_run_id = ? WHERE id = ?').run('another-execution', run.id)
+      } else if (action === 'conflicting start') {
+        b.db.prepare('UPDATE fleet_run SET started_at = ? WHERE id = ?').run(clock.now - 500, run.id)
+      } else if (action === 'conflicting issuer') {
+        b.db.prepare('UPDATE fleet_runtime_launch SET issuer_peer_id = ? WHERE run_id = ?').run(C, run.id)
+      } else {
+        b.db.prepare('UPDATE fleet_run SET session_key = ? WHERE id = ?').run('different-session', run.id)
+      }
+      const before = await history()
+      await b.runtime.tick()
+      await expect(b.runtime.desktopPort.request({
+        op: 'schedule.stop', scheduleId, runId: run.id, clientRequestId: 'stop'
+      })).rejects.toMatchObject({ code: 'issuer_not_authorized' })
+      expect(await history()).toEqual(before)
+      expect(b.sink.getRun(run.runId!)?.stopState).not.toBe('requested')
+      return
+    }
+    if (action === 'stop') {
+      const stop = { op: 'schedule.stop', scheduleId, runId: run.id, clientRequestId: 'stop' } as const
+      const port = c ? b.runtime.iphonePort({ deviceId: 'iphone-device-1' }) : b.runtime.desktopPort
+      if (c) {
+        const stale = await c.runtime.desktopPort.request({ op: 'schedule.history', scheduleId })
+        expect(stale.runs).toMatchObject([{ id: run.id, machineId: C, status: 'starting' }])
+        await expect(c.runtime.desktopPort.request(stop)).rejects.toMatchObject({ code: 'issuer_not_authorized' })
+        b.iphonePaired.revoked = true
+        await expect(port.request(stop)).rejects.toMatchObject({ code: 'unauthorized' })
+        b.iphonePaired.revoked = false
+        expect(b.sink.getRun(run.runId!)?.stopState).not.toBe('requested')
+      }
+      const result = await port.request(stop)
+      expect(result.run).toMatchObject({ ...execution, status: 'running', stopReason: 'user', endedAt: null })
+      expect(b.sink.getRun(run.runId!)?.stopState).toBe('requested')
+      await expect(port.request(stop)).resolves.toEqual(result)
+    }
+    recordTerminalWithSink(b.sink, () => clock.now, {
+      runId: run.runId!, step: action === 'stop' ? 'interrupted' : 'failed',
+      reason: action === 'stop' ? 'stop_requested' : 'provider_exit', evidence: ['provider:test']
+    })
+    clock.now += 6_000
+    await b.runtime.tick()
+    const final = { ...execution, status: action === 'stop' ? 'stopped' : 'failed' }
+    expect((await history()).runs).toMatchObject([final])
+    if (c) expect((await history()).runs[0]?.machineReason).toBeNull()
+    expect(b.sink.handle.db.prepare('SELECT COUNT(*) AS count FROM orch_p_session').get()).toEqual({ count: 1 })
+    expect(b.notifications).toHaveLength(action === 'stop' ? 0 : 1)
+    network.setOnline(A, true)
+    await a.runtime.sync()
+    expect((await a.runtime.desktopPort.request({ op: 'schedule.history', scheduleId })).runs).toMatchObject([final])
+  })
+
   it('schedules through the public port, elects an issuer, runs on another machine, and exposes schedule-scoped session views', async () => {
     const clock: Clock = { now: 1_710_000_000_000 }
     const dueAt = clock.now + 10_000
@@ -939,7 +1168,7 @@ describe('fleet runtime composition', () => {
       placement: { mode: 'prefer', machineIds: [B] },
       strict: true,
       models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
-      notification: { policy: 'never', channels: [] },
+      notification: { policy: 'failure', channels: ['desktop'] },
       overlap: 'skip',
       dependsOn: []
     }
@@ -975,6 +1204,29 @@ describe('fleet runtime composition', () => {
       scheduleId: created.schedule.id
     } as never) as { runs: ScheduleRun[] }
     expect(historyB.runs.map((item) => item.id)).toEqual([run.id])
+    clock.now += 6_000
+    await c.runtime.tick()
+    const historyC = () => c.runtime.desktopPort.request({ op: 'schedule.history', scheduleId: created.schedule.id })
+    expect((await historyC()).runs).toEqual([run])
+    await expect(c.runtime.desktopPort.request({
+      op: 'schedule.stop', scheduleId: created.schedule.id, runId: run.id, clientRequestId: 'observer-stop'
+    })).rejects.toMatchObject({ code: 'issuer_not_authorized' })
+    expect((await historyC()).runs).toEqual([run])
+    expect(c.notifications).toEqual([])
+    await c.runtime.sync()
+    expect((await a.runtime.desktopPort.request({ op: 'schedule.history', scheduleId: created.schedule.id })).runs).toEqual([run])
+    expect(b.sink.getRun(run.runId!)?.stopState).not.toBe('requested')
+
+    network.setOnline(A, false)
+    recordTerminalWithSink(b.sink, () => clock.now, {
+      runId: run.runId!, step: 'failed', reason: 'provider_exit', evidence: ['provider:test']
+    })
+    await b.runtime.tick()
+    await b.runtime.sync()
+    await c.runtime.tick()
+    expect((await historyC()).runs).toMatchObject([{ id: run.id, status: 'failed' }])
+    expect(b.notifications).toMatchObject([{ runId: run.id, severity: 'failure' }])
+    expect(c.notifications).toEqual([])
   })
 
   it('blocks a new synced plan whose voter snapshot contains an unauthorized voter', async () => {
@@ -1680,6 +1932,59 @@ describe('fleet runtime composition', () => {
       .resolves.toMatchObject({ ok: false, error: { code: 'workspace_not_allowed' } })
     await expect(inboundB(A, read('map-3', 'mine-session', 'github.com/example/other')))
       .resolves.toMatchObject({ ok: false, error: { code: 'workspace_not_allowed' } })
+  })
+
+  it.each(['interval', 'once', 'edited'] as const)('releases queue_once only across its own schedule advancement (%s)', async (scenario) => {
+    const clock: Clock = { now: 1_710_000_000_000 }
+    const a = makeInstance(makeNetwork([A]), A, clock, [A])
+    const port = a.runtime.desktopPort
+    const due = clock.now + 10_000
+    const { schedule } = await port.request({
+      op: 'schedule.create',
+      clientRequestId: 'queued',
+      draft: {
+        name: 'queue once',
+        prompt: 'inspect the project',
+        trigger: scenario === 'once' ? { kind: 'once', at: due } : { kind: 'interval', everyMs: 60_000, anchorAt: due },
+        workspace: { kind: 'machine_paths', paths: { [A]: a.workspace } },
+        placement: { mode: 'auto' },
+        models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+        notification: { policy: 'never', channels: [] },
+        overlap: 'queue_once',
+        dependsOn: []
+      }
+    })
+    const scheduleId = schedule.id
+    const { run: first } = await port.request({ op: 'schedule.run', clientRequestId: 'start', scheduleId })
+    expect(first.status).toBe('running')
+    clock.now = due
+    await a.runtime.tick()
+    const history = async () => (await port.request({ op: 'schedule.history', scheduleId })).runs
+    const queued = (await history()).find((run) => run.queuedFromRunId === first.id)!
+    expect(queued).toMatchObject({ status: 'pending', scheduledFor: due })
+    if (scenario === 'edited') {
+      const { schedule: latest } = await port.request({ op: 'schedule.get', scheduleId })
+      await port.request({
+        op: 'schedule.update', scheduleId, revision: latest.revision,
+        patch: { prompt: 'a different task' }, clientRequestId: 'change'
+      })
+    }
+    recordTerminalWithSink(a.sink, () => clock.now, {
+      runId: first.runId!, step: 'failed', reason: 'provider_exit', evidence: ['provider:test']
+    })
+    clock.now += 6_000
+    await a.runtime.tick()
+    await a.runtime.tick()
+    const released = (await history()).find((run) => run.id === queued.id)!
+    if (scenario === 'edited') {
+      expect(released).toMatchObject({ status: 'failed', error: 'plan_revision_mismatch', sessionKey: null })
+    } else {
+      expect(released).toMatchObject({ status: 'running', sessionKey: expect.any(String) })
+      expect(released.sessionKey).not.toBe(first.sessionKey)
+      expect(a.sink.getRun(released.runId!)).toBeDefined()
+    }
+    expect(a.sink.handle.db.prepare('SELECT COUNT(*) AS count FROM orch_p_session').get())
+      .toEqual({ count: scenario === 'edited' ? 1 : 2 })
   })
 
   it('starts and stops cleanly, closing the transport handler', async () => {

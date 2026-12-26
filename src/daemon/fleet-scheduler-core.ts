@@ -8,7 +8,11 @@ import type {
   ScheduleRunStopReason
 } from '../shared/fleet'
 import { resolveDependencyTrigger, type FleetDependencyHistory } from './fleet-scheduler-dependencies'
+import type { FleetRunStopRequest } from './fleet-store-types'
+import type { FleetServiceManualRunInput } from './fleet-service'
+import { FleetRouterError } from './fleet-router'
 import type {
+  FleetRunAuthority,
   FleetSchedulerClaimDecision,
   FleetSchedulerClaimPlan,
   FleetSchedulerClock,
@@ -32,7 +36,14 @@ import {
   sessionWorkspaceForAttempt,
   shouldAutoNotify
 } from './fleet-scheduler-run-helpers'
-import { DEFAULT_LATE_TOLERANCE_MS, decideScheduleTick, nextOccurrenceAfter, nextRunAtFromNow } from './fleet-scheduler-tick'
+import { DEFAULT_LATE_TOLERANCE_MS, decideScheduleTick, nextRunAtFromNow } from './fleet-scheduler-tick'
+
+type StopRunInput = FleetRunStopRequest | {
+  runId: string
+  reason?: string
+  stopReason?: ScheduleRunStopReason
+  clientRequestId?: never
+}
 
 export interface FleetSchedulerCore {
   /** Load persisted schedules/runs, recheck executions, dispatch pending runs. */
@@ -43,14 +54,14 @@ export interface FleetSchedulerCore {
   recheck(): Promise<void>
   start(): Promise<void>
   stop(): Promise<void>
-  /** Stop one run (user stop or schedule lifecycle). Idempotent for terminal runs. */
-  stopRun(input: { runId: string; reason?: string; stopReason?: ScheduleRunStopReason }): Promise<ScheduleRun>
+  /** Client stops reserve a durable attempt. Internal lifecycle stops may omit the request key. */
+  stopRun(input: StopRunInput): Promise<ScheduleRun>
   /** Stop all active runs of a schedule (pause/delete); pending queued runs are stopped too. */
   stopScheduleRuns(scheduleId: string, stopReason: ScheduleRunStopReason, reason?: string): Promise<ScheduleRun[]>
   /** Agent notification bound to one trusted run; exactly once per run, policy-gated. */
   notifyFromRun(runId: string, summary: FleetSchedulerNotifySummary): Promise<FleetNotification | null>
   /** Immediate manual run; request adapter passes trusted origin + clientRequestId. */
-  triggerManualRun(input: { scheduleId: string; origin: FleetOrigin; clientRequestId: string }): Promise<ScheduleRun>
+  triggerManualRun(input: FleetServiceManualRunInput): Promise<ScheduleRun>
 }
 
 interface ScheduleLookup {
@@ -333,14 +344,12 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     await tail.catch(() => undefined)
   }
 
-  function localClaimAllowsDispatch(run: ScheduleRun): boolean {
+  function localClaimAllowsDispatch(run: ScheduleRun, authority = deps.runAuthority(run)): boolean {
+    if (authority.kind !== 'issuer') return false
     const claim = deps.claim
-    if (!claim || run.trigger === 'manual') return true
-    if (typeof claim.status !== 'function' || claim.localId === undefined) return true
-    const view = claim.status(run.id)
-    const phase = view?.state?.phase
-    const executorId = view?.state?.executorId ?? null
-    return phase === 'starting' && executorId === claim.localId
+    if (run.trigger === 'manual' || !claim?.status || claim.localId === undefined) return true
+    const state = claim.status(run.id)?.state
+    return state?.phase === 'starting' && state.executorId === claim.localId
   }
 
   async function claimOccurrence(lookup: ScheduleLookup, occurrenceId: string): Promise<ClaimAcquisition> {
@@ -577,6 +586,10 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       ...(outcome.error !== undefined ? { error: outcome.error } : {})
     }
     const updated = store.updateRunStatus(update).run
+    return afterRunOutcome(updated, options)
+  }
+
+  async function afterRunOutcome(updated: ScheduleRun, options: { claim?: boolean } = {}): Promise<ScheduleRun> {
     const lookup = lookupSchedule(updated.scheduleId)
     if (options.claim !== false) await claimRecordCompleted(updated)
     if (isTerminalStatus(updated.status) || updated.status === 'unknown') {
@@ -627,15 +640,8 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     )
   }
 
-  async function supersedeQueuedRun(run: ScheduleRun): Promise<void> {
-    if (isTerminalStatus(run.status)) return
-    const updated = store.updateRunStatus({
-      runId: run.id,
-      status: 'skipped',
-      endedAt: now(),
-      error: 'superseded_by_queued'
-    }).run
-    await claimRecordCompleted(updated)
+  function waitingInQueue(run: ScheduleRun): boolean {
+    return run.status === 'pending' && run.trigger !== 'manual' && run.queuedFromRunId !== null
   }
 
   async function triggerDependents(succeededRun: ScheduleRun): Promise<void> {
@@ -833,13 +839,12 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       return store.getRun(input.occurrenceId)
     }
     if (active.length > 0 && schedule.overlap === 'queue_once') {
-      for (const queued of active) {
-        if (queued.status === 'pending' && queued.queuedFromRunId !== null) await supersedeQueuedRun(queued)
-      }
-      // Anchor to the executing/uncertain owner, never to a queued run superseded above.
-      const anchor = active.find((run) => run.status !== 'pending') ?? active[0]
-      const created = createOccurrenceRun(input, { status: 'pending', queuedFromRunId: anchor.id })
-      return created.run
+      const anchor = active.find((run) => run.status !== 'pending') ?? active.find((run) => !waitingInQueue(run))
+      const queuedFromRunId = anchor?.id ?? active[0].queuedFromRunId
+      const created = createOccurrenceRun(input, { status: 'pending', queuedFromRunId })
+      // Persist the replacement before retiring the prior queue entry, including after a crash.
+      await releaseQueued(schedule.id)
+      return store.getRun(created.run.id)
     }
     const created = createOccurrenceRun(input, { status: 'pending' })
     if (created.run.status === 'pending') {
@@ -855,6 +860,17 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     const current = store.getRun(runId)
     if (!current) return null
     if (current.status !== 'pending') return current
+    const authority = deps.runAuthority(current)
+    if (authority.kind === 'executor') return recheckRun(current, authority)
+    if (!localClaimAllowsDispatch(current, authority)) return current
+    const queued = waitingInQueue(current)
+    if (queued && store.hasNewerQueuedRun(current)) {
+      const skipped = store.updateRunStatus({
+        runId: current.id, status: 'skipped', endedAt: now(), error: 'superseded_by_queued'
+      }).run
+      await claimRecordCompleted(skipped)
+      return skipped
+    }
     const lookup = lookupSchedule(current.scheduleId)
     if (!lookup || lookup.deleted) {
       return applyRunOutcome(current.id, {
@@ -872,13 +888,10 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
         error: null
       })
     }
-    if (current.queuedFromRunId !== null) {
-      const active = listRunsPaged({ scheduleId: current.scheduleId, status: [...UNRESOLVED_RUN_STATUSES] }).filter(
-        (run) => run.id !== current.id
-      )
-      if (active.length > 0) return current
+    if (queued) {
+      const active = listRunsPaged({ scheduleId: current.scheduleId, status: [...UNRESOLVED_RUN_STATUSES] })
+      if (active.some((run) => !waitingInQueue(run))) return current
     }
-    if (!localClaimAllowsDispatch(current)) return current
     const lateMs = (options.acceptedAt ?? now()) - current.scheduledFor
     if (current.trigger === 'scheduled' && current.queuedFromRunId === null && lateMs > lateToleranceMs) {
       // A fresh run accepted by a due tick uses its acceptance time, so a clock crossing during
@@ -992,31 +1005,9 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
   }
 
   async function releaseQueued(scheduleId: string): Promise<void> {
-    const pending = listRunsPaged({ scheduleId, status: ['pending'] }).filter(
-      (run) => run.scheduleId === scheduleId && run.status === 'pending'
-    )
-    if (pending.length === 0) return
-    // Only a terminal status releases queued work; an unknown owner may still be executing.
-    const active = listRunsPaged({ scheduleId, status: [...UNRESOLVED_RUN_STATUSES] }).filter(
-      (run) => run.scheduleId === scheduleId && run.status !== 'pending'
-    )
-    if (active.length > 0) return
-    const lookup = lookupSchedule(scheduleId)
-    if (!lookup || lookup.deleted || lookup.schedule.state === 'paused') {
-      for (const run of pending) {
-        if (run.trigger === 'manual' && lookup && !lookup.deleted) {
-          await dispatchPendingRun(run.id)
-          continue
-        }
-        const stopReason = !lookup || lookup.deleted ? 'schedule_deleted' : 'schedule_paused'
-        await applyRunOutcome(run.id, { status: 'stopped', endedAt: now(), stopReason, error: null })
-      }
-      return
+    for (const run of listRunsPaged({ scheduleId, status: ['pending'] })) {
+      if (waitingInQueue(run)) await dispatchPendingRun(run.id)
     }
-    pending.sort((a, b) => b.scheduledFor - a.scheduledFor || b.createdAt - a.createdAt)
-    const [next, ...rest] = pending
-    for (const run of rest) await supersedeQueuedRun(run)
-    await dispatchPendingRun(next.id)
   }
 
   async function safeRecheck(run: ScheduleRun): Promise<FleetSchedulerRecheckResult> {
@@ -1093,8 +1084,23 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     })
   }
 
-  async function recheckRun(run: ScheduleRun): Promise<void> {
-    await applyRecheckOutcome(run, await safeRecheck(run))
+  function needsExecutionBinding(run: ScheduleRun): boolean {
+    return run.status === 'pending' || run.status === 'starting' || run.machineId === null ||
+      run.runId === null || run.sessionKey === null || run.startedAt === null || run.model === null
+  }
+
+  async function recheckRun(run: ScheduleRun, authority: FleetRunAuthority): Promise<ScheduleRun | null> {
+    if (authority.kind === 'observer') return run
+    if (authority.kind === 'executor' && needsExecutionBinding(run)) {
+      // Fence dispatch and pending-only cancellation before checking the execution's current state.
+      run = store.updateRunStatus({
+        runId: run.id, status: run.status === 'pending' ? 'starting' : run.status,
+        machineId: authority.machineId, model: authority.model,
+        machineReason: run.machineId === authority.machineId ? run.machineReason : null,
+        sessionKey: authority.sessionKey, executionRunId: authority.executionRunId, startedAt: authority.startedAt
+      }).run
+    }
+    return applyRecheckOutcome(run, await safeRecheck(run))
   }
 
   async function processRuns(forceRecheck: boolean): Promise<void> {
@@ -1115,7 +1121,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       if (!run) continue
       if (run.status !== 'starting' && run.status !== 'running' && run.status !== 'unknown') continue
       try {
-        await recheckRun(run)
+        await recheckRun(run, deps.runAuthority(run))
       } catch (error) {
         report(error, `recheck:${run.id}`)
       }
@@ -1171,7 +1177,6 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
   async function handleDueOccurrence(
     schedule: Schedule,
     scheduledFor: number,
-    next: number | null,
     at: number
   ): Promise<void> {
     const lookup = lookupSchedule(schedule.id)
@@ -1184,14 +1189,17 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     })
     const occurrenceId = ensured.occurrence.occurrenceId
     const origin = scheduleOrigin(schedule.id, occurrenceId)
-    const advance = () =>
-      advanceScheduleRun(schedule.id, {
+    const advance = () => {
+      // Skip intervening past slots, including time spent claiming or launching. Keep a distinct slot due exactly now.
+      const after = Math.max(scheduledFor, Math.max(at, now()) - 1)
+      return advanceScheduleRun(schedule.id, {
         snapshot: schedule,
         revision: schedule.revision,
-        next,
-        recomputeNext: (fresh) => nextOccurrenceAfter(clock, fresh, scheduledFor),
+        next: clock.nextOccurrence(schedule.trigger, after),
+        recomputeNext: (fresh) => clock.nextOccurrence(fresh.trigger, after),
         origin
       })
+    }
     if (ensured.occurrence.runId !== null) {
       const existing = store.getRun(ensured.occurrence.runId)
       if (existing && existing.status === 'pending') await dispatchPendingRun(existing.id)
@@ -1339,8 +1347,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       await handleMissedOccurrence(current, decision, at)
       return
     }
-    const next = nextOccurrenceAfter(clock, current, decision.scheduledFor)
-    await handleDueOccurrence(current, decision.scheduledFor, next, at)
+    await handleDueOccurrence(current, decision.scheduledFor, at)
   }
 
   async function processSchedules(at: number): Promise<void> {
@@ -1391,11 +1398,34 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     await processSchedules(now())
   }
 
-  async function stopRunInternal(
-    input: { runId: string; reason?: string; stopReason?: ScheduleRunStopReason }
-  ): Promise<ScheduleRun> {
-    const run = store.getRun(input.runId)
+  async function stopRunInternal(input: StopRunInput): Promise<ScheduleRun> {
+    let run = store.getRun(input.runId)
     if (!run) throw new Error(`run_not_found:${input.runId}`)
+    if (!isTerminalStatus(run.status)) {
+      const authority = deps.runAuthority(run)
+      if (authority.kind === 'observer') {
+        throw new FleetRouterError('issuer_not_authorized', 'Only the issuing or executing machine can stop this run')
+      }
+      if (authority.kind === 'executor' && needsExecutionBinding(run)) {
+        run = await recheckRun(run, authority)
+        if (!run || run.status === 'pending' || run.runId !== authority.executionRunId || run.sessionKey !== authority.sessionKey) {
+          throw new FleetRouterError('outcome_unknown', 'Could not confirm execution', { outcomeUnknown: true })
+        }
+      }
+    }
+    if (input.clientRequestId !== undefined) {
+      const reserved = store.reserveRunStop(input)
+      if (reserved.replayed) {
+        const current = reserved.run
+        if (!isTerminalStatus(current.status) && current.status !== 'unknown' && current.stopReason !== input.stopReason) {
+          throw new FleetRouterError('outcome_unknown', 'Stop was not confirmed. Check the run history before retrying.', {
+            outcomeUnknown: true
+          })
+        }
+        return current
+      }
+      if (run.status === 'pending') return afterRunOutcome(reserved.run)
+    }
     if (isTerminalStatus(run.status)) return run
     const stopReason = input.stopReason ?? 'user'
     if (run.status === 'pending') {
@@ -1475,20 +1505,14 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     return stopped
   }
 
-  async function triggerManualRunInternal(input: {
-    scheduleId: string
-    origin: FleetOrigin
-    clientRequestId: string
-  }): Promise<ScheduleRun> {
+  async function triggerManualRunInternal(input: FleetServiceManualRunInput): Promise<ScheduleRun> {
     const schedule = store.getSchedule(input.scheduleId)
     if (!schedule) throw new Error(`schedule_not_found:${input.scheduleId}`)
     const created = store.createRun({
-      scheduleId: schedule.id,
+      ...input,
       scheduleRevision: schedule.revision,
       trigger: 'manual',
-      scheduledFor: now(),
-      origin: input.origin,
-      clientRequestId: input.clientRequestId
+      scheduledFor: now()
     })
     if (created.run.status === 'pending') {
       return (await dispatchPendingRun(created.run.id)) ?? created.run

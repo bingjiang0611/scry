@@ -12,6 +12,7 @@ import {
 import {
   FleetStoreError,
   type FleetRunStatusUpdate,
+  type FleetRunStopRequest,
   type FleetRunUpdateResult
 } from './fleet-store-types'
 
@@ -29,6 +30,24 @@ const TRANSITIONS: Readonly<Record<ScheduleRunStatus, readonly ScheduleRunStatus
 function nullableText(value: string | null | undefined, fallback: unknown): string | null {
   if (value === undefined) return fallback === null || fallback === undefined ? null : String(fallback)
   return value
+}
+
+export function reserveRunStop(core: FleetStoreCore, input: FleetRunStopRequest): FleetRunUpdateResult {
+  const hash = requestHash(input)
+  return core.tx(() => {
+    const row = resolveCanonicalRunRow(core, input.runId)
+    if (!row || row.schedule_id !== input.scheduleId) throw new FleetStoreError('run_not_found')
+    const run = scheduleRunFromRow(row)
+    const replay = readReceipt(core, 'schedule.stop', input.clientRequestId, hash)
+    if (replay.found) return { run, replayed: true }
+    // A receipt reserves one attempt, never a terminal outcome. A pending run can be stopped
+    // locally in this same transaction, before recovery has a chance to launch it.
+    writeReceipt(core, 'schedule.stop', input.clientRequestId, run.id, hash, { runId: run.id })
+    if (run.status !== 'pending') return { run, replayed: false }
+    return updateRunStatus(core, {
+      runId: run.id, status: 'stopped', endedAt: core.now(), stopReason: input.stopReason, error: null
+    })
+  })
 }
 
 export function updateRunStatus(core: FleetStoreCore, input: FleetRunStatusUpdate): FleetRunUpdateResult {

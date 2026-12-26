@@ -202,26 +202,20 @@ export function listOccurrences(core: FleetStoreCore, scheduleId: string): Fleet
 export function createRun(core: FleetStoreCore, input: FleetRunCreateInput): FleetRunMutationResult {
   validFor(input.scheduledFor, 'scheduled_for')
   const status: ScheduleRunStatus = input.status ?? 'pending'
-  const hash = requestHash({
-    scheduleId: input.scheduleId,
-    scheduleRevision: input.scheduleRevision,
-    trigger: input.trigger,
-    scheduledFor: input.scheduledFor,
-    occurrenceId: input.occurrenceId,
-    status: input.status,
-    queuedFromRunId: input.queuedFromRunId,
-    dependencyRunId: input.dependencyRunId,
-    machineId: input.machineId,
-    machineReason: input.machineReason,
-    sessionKey: input.sessionKey,
-    executionRunId: input.executionRunId,
-    model: input.model,
-    createdAt: input.createdAt,
-    origin: input.origin,
-    id: input.id
-  })
+  // A manual caller requests the schedule by id. Time and revision are resolved by the scheduler.
+  const { clientRequestId, scheduledFor, scheduleRevision, ...intent } = input
+  const hash = requestHash(input.trigger === 'manual' ? intent : { ...intent, scheduledFor, scheduleRevision })
   return core.tx(() => {
-    const replay = readReceipt<ScheduleRun>(core, 'run.create', input.clientRequestId, hash)
+    const replay = readReceipt<ScheduleRun>(core, 'run.create', clientRequestId, hash, (id) => {
+      if (input.trigger !== 'manual' || !id) return undefined
+      const original = getRun(core, id)
+      if (!original) return undefined
+      return requestHash({
+        ...intent,
+        scheduledFor: original.scheduledFor,
+        scheduleRevision: scheduleRevision === undefined ? undefined : original.scheduleRevision
+      })
+    })
     if (replay.found) {
       const row = resolveCanonicalRunRow(core, replay.value.id)
       const occurrence = row?.occurrence_id ? readOccurrence(core, String(row.occurrence_id)) : null
@@ -356,6 +350,17 @@ export function getRunBySessionKey(core: FleetStoreCore, sessionKey: string): Sc
 export function getRunRecord(core: FleetStoreCore, runId: string): FleetRunSyncRecord | null {
   const row = resolveCanonicalRunRow(core, runId)
   return row ? runSyncRecordFromRow(row) : null
+}
+
+// A replica can learn about the replacement only after it already finished.
+export function hasNewerQueuedRun(core: FleetStoreCore, run: ScheduleRun): boolean {
+  const latest = core.db.prepare(
+    `SELECT id FROM fleet_run
+     WHERE schedule_id = ? AND scheduled_for >= ? AND COALESCE(schedule_revision, 0) >= ?
+       AND canonical_run_id IS NULL AND queued_from_run_id IS NOT NULL AND trigger <> 'manual'
+     ORDER BY scheduled_for DESC, created_at DESC, id ASC LIMIT 1`
+  ).get(run.scheduleId, run.scheduledFor, run.scheduleRevision ?? 0) as { id: string } | undefined
+  return latest !== undefined && latest.id !== run.id
 }
 
 export function listRuns(core: FleetStoreCore, query: FleetRunQuery = {}): FleetRunPage {

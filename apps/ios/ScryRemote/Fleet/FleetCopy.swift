@@ -79,6 +79,7 @@ struct FleetFailure: Equatable, Sendable {
   var isIndeterminateForWrite: Bool {
     switch kind {
     case .offline, .invalidReply, .cancelled: return true
+    case .host(code: "outcome_unknown"): return true
     default: return false
     }
   }
@@ -117,12 +118,11 @@ enum FleetCopy {
   static let resultSession = "结果会话"
   static let stopRun = "停止"
   static let stopRunTitle = "停止这次运行？"
-  static let stopRunBody = "主机会请求停止这次运行的 Provider 进程；是否已停止以主机返回的状态为准。"
+  static let stopRunBody = "主机会请求停止这次运行。请在运行历史中确认结果。"
   static let deleteScheduleTitle = "删除定时任务？"
-  static let deleteScheduleBody = "主机会停止并删除此计划，已产生的运行历史与结果会话仍按主机的策略保留。"
+  static let deleteScheduleBody = "删除后不再安排新运行。已启动的任务会继续运行，如需停止请先在运行历史中操作。"
   static let deleteConfirm = "删除计划"
-  static let runSubmitted = "已提交立即运行"
-  static let stopRequested = "已请求停止"
+  static let stopRequested = "已请求停止，尚未确认"
   static let markLoadedRead = "将已加载的通知标为已读"
   static let markRead = "标为已读"
   static let unreadBadge = "未读"
@@ -307,6 +307,10 @@ enum FleetCopy {
 
   static func hostError(_ code: String) -> String {
     switch code {
+    case "outcome_unknown":
+      return writeUnknown
+    case "issuer_not_authorized":
+      return "请在发起或执行这次运行的 Mac 上操作。"
     case "unknown_op", "fleet_unsupported":
       return unsupportedTitle + "。" + unsupportedDetail
     case "protocol_upgrade_host":
@@ -474,6 +478,24 @@ enum FleetPresentation {
     case .stopped: return "已停止"
     case .skipped: return "已跳过"
     case .unknown: return "结果未知"
+    }
+  }
+
+  static func runNotice(_ run: FleetScheduleRun, action: FleetRunAction,
+                        scheduleName: String?) -> (title: String, detail: String?) {
+    let name = scheduleName.map { "「\($0)」" } ?? "本次任务"
+    if !run.status.isTerminal && (action == .stop || run.stopPending) {
+      return ("\(name)\(FleetCopy.stopRequested)", "请刷新运行历史核对结果。")
+    }
+    switch run.status {
+    case .pending: return ("\(name)等待运行", nil)
+    case .starting: return ("\(name)正在启动", nil)
+    case .running: return ("\(name)正在运行", nil)
+    case .succeeded: return ("\(name)运行成功", nil)
+    case .failed: return ("\(name)运行失败", "请在运行历史中查看失败原因。")
+    case .stopped: return ("\(name)已停止", nil)
+    case .skipped: return ("\(name)已跳过", "请在运行历史中查看详情。")
+    case .unknown: return ("\(name)运行结果未知", "请先刷新运行历史，避免重复执行。")
     }
   }
 

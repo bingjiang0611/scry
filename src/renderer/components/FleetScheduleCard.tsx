@@ -1,8 +1,8 @@
-import { useId } from 'react'
+import { useEffect, useId } from 'react'
 import type { Schedule, ScheduleRun } from '@shared/fleet'
 import type { FleetCopy } from '../constants/fleet-copy'
 import type { FleetHistoryState } from '../fleet-store'
-import { fleetBusyKeys } from '../fleet-store'
+import { ensureFleetHistory, fleetBusyKeys } from '../fleet-store'
 import {
   describeModelsValue,
   describePlacementValue,
@@ -191,11 +191,13 @@ export function FleetScheduleHistory({
   const state = history ?? { status: 'idle' as const, runs: [], cursor: null, total: 0, error: null, loadingMore: false }
   const errorText = state.error ? state.error : copy.errors.unknown
   const tz = triggerTimeZone(schedule.trigger)
+  useEffect(() => { ensureFleetHistory(schedule.id) }, [schedule.id])
   return (
-    <section className="fleet-history-section" aria-label={copy.history.title}>
+    <section className="fleet-history-section" aria-label={copy.history.title} aria-busy={state.status === 'loading' || undefined}>
       <header className="fleet-history-head">
         <h4>{copy.history.title}</h4>
         {state.status === 'ready' && <span className="fleet-hint">{copy.history.total(state.total)}</span>}
+        {state.status === 'loading' && state.runs.length > 0 && <span className="fleet-hint">{copy.common.refreshing}</span>}
       </header>
       {(state.status === 'idle' || (state.status === 'loading' && state.runs.length === 0)) && (
         <DelayedSkeletonRows loading rows={2} label={copy.history.loading} />
@@ -305,9 +307,10 @@ function FleetRunRow({
             : copy.history.machineUnknown}
         </span>
         {run.startedAt !== null && <span>{copy.history.startedAt(formatDateTime(run.startedAt, copy))}</span>}
-        {run.endedAt !== null && <span>{copy.history.endedAt(formatDateTime(run.endedAt, copy))}</span>}
+        {!active && run.status !== 'unknown' && run.endedAt !== null && <span>{copy.history.endedAt(formatDateTime(run.endedAt, copy))}</span>}
         {modelText && <span>{copy.history.model(modelText)}</span>}
-        {run.stopReason && <span>{copy.history.stopReasonText(copy.history.stopReasons[run.stopReason])}</span>}
+        {run.stopReason && run.status === 'stopped' && <span>{copy.history.stopReasonText(copy.history.stopReasons[run.stopReason])}</span>}
+        {run.stopReason && (active || run.status === 'unknown') && <span>{copy.history.stopRequested}</span>}
         {run.queuedFromRunId && <span>{copy.history.queuedFrom(run.queuedFromRunId)}</span>}
         {run.dependencyRunId && <span>{copy.history.dependencyRun(run.dependencyRunId)}</span>}
       </div>

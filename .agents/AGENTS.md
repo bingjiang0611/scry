@@ -62,13 +62,13 @@ Scry **不是安全沙箱**：它做授权、指纹校验、观测与治理，�
 <!-- review-kit:pre-commit-self-review -->
 ## 提交前自审与 PR 审查跟进
 
-即使未触发 `review-kit` skill，每次改代码都必须按以下顺序走完闭环，再向用户汇报完成（命令兜底与标注细则见 [review-kit](skills/review-kit/SKILL.md)）：
+即使未触发 `review-kit` skill，每次改代码、提交与开 PR / MR 也必须直接按以下闭环执行：
 
-1. **先本地验证**：改动后先跑本次相关的本地检查（typecheck / 受影响单测等）；失败先修复，不进入自审。纯文档改动按 [纯文档或 Agent 配置](../docs/agent/verification.md#纯文档或-agent-配置) 只做 `git diff --check` 与引用核对。
-2. **完整跑完 `review-kit auto`**：代码改动在本地验证通过后执行 `review-kit auto --repo . --source agent`，必须等它完整结束，不得因等待久或工具默认超时提前杀掉（quick 单次模型调用默认上限 300 秒，standard 约 600 秒；长时间运行改用后台任务继续等结果）。处理 `important` 问题后重跑受影响验证与自审。**自审通过前不得向用户汇报完成。**
-3. **提交推送并创建 PR**：自审无未处理 `important` 后，在未合入的任务分支只提交本任务改动并推送，创建或更新该分支的非 Draft PR（已有 PR 时直接推送新提交）。已合入 main 的分支不能再承接新任务；有后续改动时从最新 `main` 新建任务分支并开新的 PR。
-4. **监听 PR 审查**：非 Draft PR 开出、草稿 PR 转为 Ready for Review、或非 Draft PR 推新提交后，运行 `review-kit wait-pr --repo .`（无本机 CLI 时按 skill 用 `gh pr view` 轮询，最多 15 分钟；超时如实汇报，不得当作审过）；草稿阶段默认不审，不用等。
-5. **核实修复、回填标注（最多 3 轮）**：逐条回代码核实，成立的修复并重验、重跑自审后推到同分支，不成立的写清代码依据；在 PR 回复 `<!-- review-kit:labels commit=<完整SHA> -->` 标注每条去向（`fixed` / `wrong` / `intentional` / `harmless` / `harmful`，除 `fixed` 外写理由）。推修复触发的新评论回到第 4 步，最多 3 轮；第 3 轮后仍有 `important` 停下向用户汇报。**PR 审查跟进结束（或确认 `wait-pr` 超时，或 PR 审查跟进不适用：没有 PR / 仍为草稿）后才向用户汇报最终结果。**
+1. **先按项目约定本地验证**：运行项目约定的本地验证（`review-kit verify` 或项目规范检查）（已在 `.review/workflow.json` 配置 3 项检查），失败先修；纯文档改动做 `git diff --check` 与引用核对（规则、工作流、Hook、Skill、CI 不按普通文档豁免）。
+2. **完整跑完 `review-kit auto`**：按风险自动选型，必须等待执行结束，不得因等待久或工具默认超时提前终止（长耗时改用后台任务继续等待）；处理 `important` 后重跑验证与自审。自审通过前不得向用户汇报完成（提交前必须先用 review-kit 自审：运行 `review-kit auto --repo . --source agent`）。
+3. **门禁通过后按仓库规范交付**：在任务分支仅提交本任务改动；已有开放 PR/MR 更新同分支；需要新 PR/MR 且原分支已合入基线时，从最新基线新建任务分支。不因本模板额外授予 push、开 PR/MR、评论、approve 或 merge 权限。
+4. **跟进远端审查（如适用）**：非 Draft PR 新建、转 Ready 或推送新 SHA 后运行 `review-kit wait-change --repo .`（GitHub 兼容 `review-kit wait-pr`；本机无 `review-kit` 时按 `.agents/skills/review-kit/SKILL.md` 用 `gh` 兜底），最多等 15 分钟；Draft 阶段默认不审；超时如实汇报，不得当作审过。开 PR 或往 PR 推送新提交后，按 review-kit 的“跟进 PR 审查”一步等 review-kit 的审查评论，处理每条发现并在 PR 回复标注。
+5. **逐条核实修复、回填标注（最多 3 轮）**：成立的修复并重验、重审后推到同分支，不成立的写清代码依据；回复 `<!-- review-kit:labels commit=<完整SHA> -->` 标注每条去向（`fixed` / `wrong` / `intentional` / `harmless` / `harmful`，除 `fixed` 外必须写理由）；最多循环 3 轮，第 3 轮后仍有 `important` 停下汇报。远端审查跟进结束（或确认超时、或不适用）前不得宣称完成。
 
-最终汇报简述“本地自查/快审结论、关键依据、PR 链接（如有）、回填结论（如有）与未验证项/阻碍”；没有 PR 时省略 PR 链接与回填结论，仍为草稿时保留 PR 链接、只省略回填结论。
+**最终汇报**：简述本地验证与自审结论、关键依据、PR/MR 链接（如有）、回填结论（如有）与未验证项/阻碍。
 <!-- /review-kit:pre-commit-self-review -->

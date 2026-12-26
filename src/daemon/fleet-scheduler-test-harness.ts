@@ -256,6 +256,7 @@ export function createHarness(options: SchedulerHarnessOptions = {}): SchedulerH
     clock,
     machines,
     launch,
+    runAuthority: () => ({ kind: 'issuer' }),
     ...(claim !== undefined ? { claim } : {}),
     timer,
     async deliverNotification(notification) {

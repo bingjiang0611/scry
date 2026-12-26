@@ -15,6 +15,7 @@ import {
   consumeFleetEntry,
   createFleetSchedule,
   deleteFleetSchedule,
+  ensureFleetHistory,
   ensureFleetLoaded,
   fleetSnapshot,
   loadMoreFleetHistory,
@@ -30,6 +31,7 @@ import {
   refreshFleetSchedules,
   refreshFleetSessions,
   refreshFleetUnreadBadge,
+  releaseFleetSchedulePage,
   requestFleetEntry,
   resetFleetStore,
   runFleetScheduleNow,
@@ -445,7 +447,10 @@ describe('fleet schedule actions', () => {
 
   it('runs a schedule now and refreshes schedule list and open history', async () => {
     const schedule = scheduleFixture()
-    const manualRun = runFixture({ id: 'run_manual', trigger: 'manual', status: 'running', endedAt: null })
+    let manualRun = runFixture({
+      id: 'run_manual', trigger: 'manual', status: 'running', endedAt: null,
+      origin: { kind: 'user', surface: 'desktop', machineId: 'mac1' }
+    })
     request.mockImplementation(async (payload) => {
       switch (payload.op) {
         case 'schedule.list':
@@ -453,6 +458,7 @@ describe('fleet schedule actions', () => {
         case 'schedule.history':
           return { runs: [manualRun], nextCursor: null, total: 1 }
         case 'schedule.run':
+          manualRun = { ...manualRun, clientRequestId: payload.clientRequestId }
           return { run: manualRun }
         default:
           throw new Error(`unexpected ${payload.op}`)
@@ -493,6 +499,164 @@ describe('fleet schedule actions', () => {
     expect(fleetSnapshot().histories.sch_1.runs[0].status).toBe('stopped')
   })
 
+  it('keeps an exact terminal observation when the launch reply and a stale snapshot arrive later', async () => {
+    const delayed = deferred()
+    request.mockReturnValueOnce(delayed.promise)
+    const action = runFleetScheduleNow('sch_1')
+    const { clientRequestId } = payloads('schedule.run')[0]
+    const completed = runFixture({
+      clientRequestId, trigger: 'manual', origin: { kind: 'user', surface: 'desktop', machineId: 'mac1' }
+    })
+    const starting = { ...completed, status: 'starting', endedAt: null }
+    request.mockResolvedValueOnce({ runs: [completed], total: 1, nextCursor: null })
+      .mockResolvedValueOnce({ schedules: [scheduleFixture()], total: 1, nextCursor: null })
+      .mockResolvedValueOnce({ runs: [starting], total: 1, nextCursor: null })
+    await refreshFleetHistory('sch_1')
+    delayed.resolve({ run: starting })
+    await action
+    expect(fleetSnapshot().manualRun?.result).toEqual({ ok: true, value: completed })
+    expect(fleetSnapshot().histories.sch_1.runs).toEqual([completed])
+  })
+
+  it('refreshes the first open history even when a different plan owns the notice', async () => {
+    const older = deferred()
+    request.mockResolvedValueOnce({ runs: [], total: 0, nextCursor: null })
+    await refreshFleetHistory('sch_1')
+    request.mockReturnValueOnce(older.promise)
+    const first = runFleetScheduleNow('sch_1')
+    const previous = payloads('schedule.run')[0]
+    request.mockRejectedValueOnce(new Error('unconfirmed'))
+    const latest = await runFleetScheduleNow('sch_2')
+    const run = runFixture({
+      trigger: 'manual', origin: { kind: 'user', surface: 'desktop' }, clientRequestId: previous.clientRequestId,
+      status: 'running', endedAt: null
+    })
+    request.mockResolvedValueOnce({ runs: [run], total: 1, nextCursor: null })
+    older.resolve({ run })
+    await first
+    expect(fleetSnapshot().manualRun).toEqual({
+      scheduleId: 'sch_2', clientRequestId: latest.clientRequestId, result: { ok: false, error: 'unconfirmed' }
+    })
+    expect(fleetSnapshot().histories.sch_1.runs).toEqual([run])
+    expect(payloads('schedule.history').map((query) => query.scheduleId)).toEqual(['sch_1', 'sch_1'])
+  })
+
+  it('preserves confirmed results per open plan when another plan is run and a replica is behind', async () => {
+    const firstReply = deferred()
+    const secondReply = deferred()
+    request.mockResolvedValueOnce({ runs: [], total: 0, nextCursor: null })
+      .mockResolvedValueOnce({ runs: [], total: 0, nextCursor: null })
+      .mockReturnValueOnce(firstReply.promise)
+      .mockReturnValueOnce(secondReply.promise)
+    await refreshFleetHistory('sch_1')
+    await refreshFleetHistory('sch_2')
+    const first = runFleetScheduleNow('sch_1')
+    const second = runFleetScheduleNow('sch_2')
+    const [a, b] = payloads('schedule.run').map(({ scheduleId, clientRequestId }) => runFixture({
+      id: 'run_' + scheduleId, scheduleId, clientRequestId, trigger: 'manual',
+      origin: { kind: 'user', surface: 'desktop', machineId: 'mac1' }
+    }))
+    const stale = { ...a, status: 'starting', endedAt: null }
+    request.mockResolvedValueOnce({ runs: [a], total: 1, nextCursor: null })
+    await refreshFleetHistory('sch_1')
+    request.mockImplementation(async (query) => {
+      if (query.op === 'schedule.list') return { schedules: [scheduleFixture(), scheduleFixture({ id: 'sch_2' })], total: 2, nextCursor: null }
+      if (query.op !== 'schedule.history') throw new Error(`unexpected ${query.op}`)
+      return { runs: [query.scheduleId === 'sch_1' ? stale : b], total: 1, nextCursor: null }
+    })
+    firstReply.resolve({ run: stale })
+    await first
+    expect(fleetSnapshot().manualRun?.scheduleId).toBe('sch_2')
+    expect(fleetSnapshot().histories.sch_1.runs).toEqual([a])
+    secondReply.resolve({ run: b })
+    await second
+    await refreshFleetHistory('sch_1')
+    expect(fleetSnapshot().histories.sch_1.runs).toEqual([a])
+    expect(fleetSnapshot().histories.sch_2.runs).toEqual([b])
+    expect(fleetSnapshot().manualRun?.result).toEqual({ ok: true, value: b })
+  })
+
+  it('rejects late history from a previous store when the new host reuses a schedule id', async () => {
+    const oldRead = deferred()
+    request.mockReturnValueOnce(oldRead.promise)
+    const prior = refreshFleetHistory('sch_1')
+    installWindow()
+    resetFleetStore()
+    request.mockResolvedValueOnce({ runs: [], total: 0, nextCursor: null })
+    await refreshFleetHistory('sch_1')
+    oldRead.resolve({ runs: [runFixture()], total: 1, nextCursor: null })
+    await prior
+    expect(fleetSnapshot().histories.sch_1.runs).toEqual([])
+  })
+
+  it('does not refresh a new host or release its busy button when an older launch settles', async () => {
+    const previous = deferred()
+    request.mockReturnValueOnce(previous.promise)
+    const oldRun = runFleetScheduleNow('sch_1')
+    const oldId = payloads('schedule.run')[0].clientRequestId
+    installWindow()
+    resetFleetStore()
+    const next = deferred()
+    request.mockResolvedValueOnce({ runs: [], total: 0, nextCursor: null })
+      .mockReturnValueOnce(next.promise)
+    await refreshFleetHistory('sch_1')
+    const newRun = runFleetScheduleNow('sch_1')
+    previous.resolve({ run: runFixture({
+      trigger: 'manual', origin: { kind: 'user', surface: 'desktop' }, clientRequestId: oldId
+    }) })
+    await oldRun
+    expect(fleetSnapshot().busy['run:sch_1']).toBe(true)
+    expect(fleetSnapshot().histories.sch_1.runs).toEqual([])
+    expect(payloads('schedule.history')).toHaveLength(1)
+    next.reject(new Error('new host offline'))
+    await newRun
+    expect(fleetSnapshot().busy['run:sch_1']).toBeUndefined()
+  })
+
+  it('discards the previous page and ignores its pending launch and pagination after reopening', async () => {
+    const more = deferred()
+    const launch = deferred()
+    request.mockResolvedValueOnce({ runs: [runFixture()], total: 2, nextCursor: 'more' })
+      .mockReturnValueOnce(more.promise)
+      .mockReturnValueOnce(launch.promise)
+      .mockResolvedValueOnce({ runs: [], total: 0, nextCursor: null })
+    await refreshFleetHistory('sch_1')
+    const oldPage = loadMoreFleetHistory('sch_1')
+    const oldRun = runFleetScheduleNow('sch_1')
+    const { clientRequestId } = payloads('schedule.run')[0]
+    releaseFleetSchedulePage()
+    expect(fleetSnapshot().histories).toEqual({})
+    expect(fleetSnapshot().manualRun).toBeNull()
+    await refreshFleetHistory('sch_1')
+
+    more.resolve({ runs: [runFixture({ id: 'older' })], total: 2, nextCursor: null })
+    launch.resolve({ run: runFixture({ trigger: 'manual', origin: { kind: 'user', surface: 'desktop' }, clientRequestId }) })
+    await Promise.all([oldPage, oldRun])
+    expect(fleetSnapshot().histories.sch_1.runs).toEqual([])
+    expect(fleetSnapshot().manualRun).toBeNull()
+    expect(fleetSnapshot().busy['run:sch_1']).toBeUndefined()
+    expect(ops()).toEqual(['schedule.history', 'schedule.history', 'schedule.run', 'schedule.history'])
+  })
+
+  it('checks an open history after an earlier run loses its reply without dispatching it twice', async () => {
+    const delayed = deferred()
+    request.mockResolvedValueOnce({ runs: [], total: 0, nextCursor: null })
+      .mockReturnValueOnce(delayed.promise)
+      .mockRejectedValueOnce(new Error('second reply lost'))
+    await refreshFleetHistory('sch_1')
+    const first = runFleetScheduleNow('sch_1')
+    const second = await runFleetScheduleNow('sch_2')
+    const match = runFixture({
+      trigger: 'manual', origin: { kind: 'user', surface: 'desktop' }, clientRequestId: payloads('schedule.run')[0].clientRequestId
+    })
+    request.mockResolvedValueOnce({ runs: [match], total: 1, nextCursor: null })
+    delayed.reject(new Error('first reply lost'))
+    await first
+    expect(fleetSnapshot().manualRun?.clientRequestId).toBe(second.clientRequestId)
+    expect(fleetSnapshot().histories.sch_1.runs).toEqual([match])
+    expect(ops()).toEqual(['schedule.history', 'schedule.run', 'schedule.run', 'schedule.history'])
+  })
+
   it('ignores stale history responses and pages older runs', async () => {
     const runOld = runFixture({ id: 'run_old' })
     const runNew = runFixture({ id: 'run_new' })
@@ -524,6 +688,23 @@ describe('fleet schedule actions', () => {
     expect(fleetSnapshot().histories.sch_1.status).toBe('error')
     expect(fleetSnapshot().histories.sch_1.runs.map((item) => item.id)).toEqual(['run_1'])
     expect(fleetSnapshot().histories.sch_1.error).toBe('history offline')
+  })
+
+  it('rechecks a previously opened history without duplicating an in-flight read', async () => {
+    const running = runFixture({ status: 'running', endedAt: null })
+    const finished = runFixture({ status: 'succeeded' })
+    const read = deferred()
+    request.mockResolvedValueOnce({ runs: [running], nextCursor: null, total: 1 })
+      .mockReturnValueOnce(read.promise)
+    await refreshFleetHistory(running.scheduleId)
+
+    ensureFleetHistory(running.scheduleId)
+    ensureFleetHistory(running.scheduleId)
+    expect(fleetSnapshot().histories[running.scheduleId]).toMatchObject({ status: 'loading', runs: [running] })
+    expect(payloads('schedule.history')).toHaveLength(2)
+    read.resolve({ runs: [finished], nextCursor: null, total: 1 })
+    await flush()
+    expect(fleetSnapshot().histories[running.scheduleId]).toMatchObject({ status: 'ready', runs: [finished] })
   })
 })
 

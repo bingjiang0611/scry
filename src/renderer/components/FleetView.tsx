@@ -6,7 +6,6 @@ import { useFleet } from '../hooks/useFleet'
 import {
   createFleetSchedule,
   deleteFleetSchedule,
-  ensureFleetHistory,
   consumeFleetEntry,
   ensureFleetLoaded,
   ensureFleetSchedules,
@@ -16,6 +15,7 @@ import {
   openFleetSession,
   refreshFleetHistory,
   refreshFleetSchedules,
+  releaseFleetSchedulePage,
   runFleetScheduleNow,
   setFleetLocale,
   setFleetScheduleFilter,
@@ -42,7 +42,7 @@ import { FieldMessage } from './primitives/FieldMessage'
 import { Icon } from './primitives/Icon'
 import { ModalCloseButton } from './primitives/ModalCloseButton'
 import { ModalFrame, requestModalClose } from './ModalFrame'
-import { Notice } from './primitives/Notice'
+import { Notice, type NoticeTone } from './primitives/Notice'
 import { Segmented } from './primitives/Segmented'
 import { DelayedSkeletonRows } from './primitives/Skeleton'
 import { Tabs } from './primitives/Tabs'
@@ -253,6 +253,52 @@ export function FleetView({ initialTab = 'schedules' }: { initialTab?: FleetTab 
   )
 }
 
+type ScheduleNotice =
+  | { tone: NoticeTone; text: string }
+  | { manualName: string }
+
+export function FleetScheduleNotice({
+  notice,
+  manualRun,
+  copy,
+  onClose
+}: {
+  notice: ScheduleNotice
+  manualRun: FleetState['manualRun']
+  copy: FleetCopy
+  onClose: () => void
+}): JSX.Element | null {
+  let tone: NoticeTone
+  let text: string
+  if ('manualName' in notice) {
+    const name = notice.manualName
+    const manual = manualRun?.result
+    if (!manual) return null
+    const run = manual.ok ? manual.value : null
+    if (!run || run.status === 'unknown') {
+      tone = 'warn'
+      text = copy.card.runUnconfirmed(name)
+    } else {
+      tone = run.status === 'failed' ? 'bad' : run.status === 'skipped' ? 'warn' : 'info'
+      text = copy.card.runResult(name, copy.history.statuses[run.status])
+    }
+    const reason = manual.ok ? manual.value.error : manual.error
+    if (reason) text += ` ${copy.history.error(reason)}`
+  } else {
+    ({ tone, text } = notice)
+  }
+  return (
+    <Notice
+      tone={tone}
+      size="sm"
+      role={tone === 'info' ? 'status' : 'alert'}
+      action={<Button size="sm" onClick={onClose}>{copy.common.close}</Button>}
+    >
+      {text}
+    </Notice>
+  )
+}
+
 function FleetScheduleList({
   copy,
   state,
@@ -273,21 +319,23 @@ function FleetScheduleList({
   onOpenSession: (sessionKey: string, machineId: string | null) => void
 }): JSX.Element {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
-  const [notice, setNotice] = useState<{ tone: 'info' | 'bad'; text: string } | null>(null)
+  const [notice, setNotice] = useState<ScheduleNotice | null>(null)
   const schedulesState = state.schedules
   const creating = Boolean(state.busy[fleetBusyKeys.create])
   const schedules = schedulesState.items
   const loading = schedulesState.status === 'loading'
   const error = reasonText(schedulesState.error, copy)
 
-  useEffect(() => { ensureFleetSchedules() }, [])
+  useEffect(() => {
+    ensureFleetSchedules()
+    return releaseFleetSchedulePage
+  }, [])
 
   useEffect(() => {
     if (!focusScheduleId) return
     const exists = schedules.some((schedule) => schedule.id === focusScheduleId)
     if (exists) {
       setExpanded((current) => new Set(current).add(focusScheduleId))
-      ensureFleetHistory(focusScheduleId)
       const frame = window.requestAnimationFrame(() => {
         const node = [...document.querySelectorAll<HTMLElement>('[data-schedule-id]')].find(
           (element) => element.dataset.scheduleId === focusScheduleId
@@ -305,22 +353,24 @@ function FleetScheduleList({
     setExpanded((current) => {
       const next = new Set(current)
       if (next.has(scheduleId)) next.delete(scheduleId)
-      else {
-        next.add(scheduleId)
-        ensureFleetHistory(scheduleId)
-      }
+      else next.add(scheduleId)
       return next
     })
+  }
+
+  const refresh = (): void => {
+    void refreshFleetSchedules()
+    const manual = notice && 'manualName' in notice ? state.manualRun : null
+    for (const { id } of schedules) {
+      if (expanded.has(id) || manual?.scheduleId === id) void refreshFleetHistory(id)
+    }
   }
 
   const reportFailure = (text: string): void => setNotice({ tone: 'bad', text })
 
   const runNow = (schedule: Schedule): void => {
-    setNotice(null)
-    void runFleetScheduleNow(schedule.id).then((result) => {
-      if (!result.ok) reportFailure(copy.card.actionFailed(reasonText(result.error, copy)))
-      else setNotice({ tone: 'info', text: copy.card.runCreated(schedule.name) })
-    })
+    setNotice({ manualName: schedule.name })
+    void runFleetScheduleNow(schedule.id)
   }
 
   const toggleState = (schedule: Schedule, next: 'active' | 'paused'): void => {
@@ -372,7 +422,7 @@ function FleetScheduleList({
             size="sm"
             disabled={loading}
             aria-busy={loading || undefined}
-            onClick={() => { void refreshFleetSchedules() }}
+            onClick={refresh}
           >
             <Icon name="refresh" /> {loading ? copy.common.refreshing : copy.common.refresh}
           </Button>
@@ -380,14 +430,7 @@ function FleetScheduleList({
       </div>
 
       {notice && (
-        <Notice
-          tone={notice.tone}
-          size="sm"
-          role={notice.tone === 'bad' ? 'alert' : 'status'}
-          action={<Button size="sm" onClick={() => setNotice(null)}>{copy.common.close}</Button>}
-        >
-          {notice.text}
-        </Notice>
+        <FleetScheduleNotice notice={notice} manualRun={state.manualRun} copy={copy} onClose={() => setNotice(null)} />
       )}
 
       {schedulesState.status === 'error' && schedules.length === 0 && (
@@ -397,14 +440,14 @@ function FleetScheduleList({
           announcement="alert"
           title={copy.list.readFailedTitle}
           description={copy.list.readFailedDetail(error)}
-          actions={[{ label: copy.common.retry, icon: 'refresh', onClick: () => { void refreshFleetSchedules() } }]}
+          actions={[{ label: copy.common.retry, icon: 'refresh', onClick: refresh }]}
         />
       )}
       {schedulesState.status === 'error' && schedules.length > 0 && (
         <Notice
           tone="bad"
           role="alert"
-          action={<Button size="sm" onClick={() => { void refreshFleetSchedules() }}>{copy.common.retry}</Button>}
+          action={<Button size="sm" onClick={refresh}>{copy.common.retry}</Button>}
         >
           {copy.list.readFailedDetail(error)}
         </Notice>
