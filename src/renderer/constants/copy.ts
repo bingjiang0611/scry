@@ -337,7 +337,7 @@ export const ARCHIVED_SESSIONS_COPY = {
   localTitle: '本机已存档会话',
   viewConversation: '查看对话',
   viewConversationLabel: (title: string) => title ? `查看对话：${title}` : '查看未命名对话',
-  deleteAllLocal: '删除全部旧版存档会话',
+  deleteAllLocal: '删除全部旧版存档会话（仅本机）',
   localEmpty: '没有本机已存档会话',
   readFailed: '没能读取本机存档',
   conversationsReadFailed: '统一对话存档目录读取失败，未显示统一对话',
@@ -347,7 +347,7 @@ export const ARCHIVED_SESSIONS_COPY = {
   clearSearch: '清除搜索',
   clearFilters: '清除筛选',
   loading: '正在读取已存档会话…',
-  deleting: '正在永久删除已存档会话',
+  deleting: '正在永久删除本机旧版存档会话',
   deleteUnavailable: '本地会话数据不可用，恢复后可重试'
 } as const
 

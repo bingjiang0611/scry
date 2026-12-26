@@ -131,6 +131,7 @@ export class FleetTransport {
   readonly #registry: FleetHostRegistry
   readonly #peers: Map<string, FleetStoredPeer>
   readonly #runtime = new Map<string, PeerRuntime>()
+  readonly #initialConnections = new Set<string>()
   readonly #connectMs: number
   readonly #callMs: number
   readonly #reconnectMinMs: number
@@ -336,6 +337,10 @@ export class FleetTransport {
     this.#handler = handler
   }
 
+  initialConnectionPending(peerId: string): boolean {
+    return !this.#closed && this.#initialConnections.has(peerId)
+  }
+
   async start(): Promise<void> {
     if (this.#closed) throw coded('fleet_closed')
     const now = this.#now()
@@ -343,7 +348,8 @@ export class FleetTransport {
       if (peer.pending && peer.pending.expiresAt > now) this.#schedulePairingPoll(peer.id)
       else if (peer.certificatePEM && peer.certificateExpiresAt !== undefined && peer.certificateExpiresAt > now &&
                peer.autoConnect && peer.identityPublicKeySHA256 === this.#identity.publicKeySHA256) {
-        void this.#ensureConnected(peer.id).catch(() => {})
+        this.#initialConnections.add(peer.id)
+        void this.#ensureConnected(peer.id).catch(() => {}).finally(() => this.#initialConnections.delete(peer.id))
       }
     }
   }

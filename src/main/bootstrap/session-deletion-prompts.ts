@@ -27,7 +27,7 @@ export function sessionDeletionPrompt(sideChatCount = 0) {
 
 export function archivedDeletionPrompt(count: number) {
   return {
-    message: `永久删除全部 ${count} 个已存档会话？`, button: `删除全部 ${count} 个`,
+    message: `永久删除本机全部 ${count} 个旧版存档会话？`, button: `删除全部 ${count} 个`,
     detail: '将删除 Scry 的 catalog、archive、附件、SQLite 和 usage 记录，以及这些会话各自的侧边会话。工作区文件与 Provider 原生 transcript/history 会保留。'
   }
 }

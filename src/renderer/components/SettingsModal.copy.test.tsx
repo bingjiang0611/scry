@@ -39,6 +39,8 @@ describe('Settings copy density', () => {
     expect(html).toContain('data-open-archived-conversation="first"')
     expect(html).toContain('data-open-archived-conversation="second"')
     expect(html.match(/aria-label="取消存档：同名对话"/g) ?? []).toHaveLength(2)
+    expect(html).toContain('删除全部旧版存档会话（仅本机）')
+    expect(html).toContain('class="arch-danger" disabled=""')
     expect(html).not.toContain('aria-label="永久删除：同名对话"')
     expect(html).not.toContain('确认删除 Scry 副本')
   })

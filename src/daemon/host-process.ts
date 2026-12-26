@@ -494,13 +494,12 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   // The local socket shares the controller. Only start() binds network
   // listeners, including SSH ports saved by a previously enabled host.
   if (enabled) await service.start()
-  if (fleetRuntime?.start) {
-    try { await fleetRuntime.start() } catch (error) { log(`fleet.start_failed reason=${String((error as Error)?.message ?? error).slice(0, 120)}`) }
-  }
-  // Paired-machine connections start only with the remote host; with remote off,
-  // single-machine scheduling keeps running and the transport stays local.
+  // Begin bounded peer dials before recovery inspects availability. Local-only hosts never dial.
   if (enabled && fleetTransport) {
     try { await fleetTransport.start() } catch (error) { log(`fleet.transport_start_failed reason=${String((error as Error)?.message ?? error).slice(0, 120)}`) }
+  }
+  if (fleetRuntime?.start) {
+    try { await fleetRuntime.start() } catch (error) { log(`fleet.start_failed reason=${String((error as Error)?.message ?? error).slice(0, 120)}`) }
   }
   const identity = buildIdentity(options.appVersion)
   authority.startImport()
