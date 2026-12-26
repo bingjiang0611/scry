@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import * as abi from './abi.mjs'
+import { warmDeps, restoreDeps } from './deps.mjs'
 import * as app from './app.mjs'
 import * as daemon from './daemon.mjs'
 import * as ui from './ui.mjs'
@@ -12,30 +13,11 @@ import * as verify from './verify.mjs'
 import { runDoctor } from './doctor.mjs'
 import { seedInstance, seedPresets } from './seed.mjs'
 import { offlineLifecycle } from './offline.mjs'
-import { commandSchema } from './cli-args.mjs'
+import { commandSchema, str, int, flag, path, json, oneOf, group, cmd } from './cli-args.mjs'
 import { DevCliError, EXIT_CONFLICT, EXIT_ERROR, EXIT_NOT_FOUND, EXIT_ENV_NOT_READY, EXIT_GUARDRAIL, EXIT_AWAITING_INPUT, EXIT_UNKNOWN_TIMEOUT } from './protocol.mjs'
 
-/** @typedef {import('./cli-args.mjs').Field} Field */
 /** @typedef {import('./cli-args.mjs').Command} Command */
 /** @typedef {import('./cli-args.mjs').Handler} Handler */
-
-/** @param {string} description @param {Partial<Field>} [options] @returns {Field} */
-const str = (description, options) => ({ type: 'string', description, ...options })
-/** @param {string} description @param {Partial<Field>} [options] @returns {Field} */
-const int = (description, options) => ({ type: 'integer', description, minimum: 0, ...options })
-/** @param {string} description @param {boolean} [value] @returns {Field} */
-const flag = (description, value = false) => ({ type: 'boolean', description, default: value })
-/** @param {string} description @param {Partial<Field>} [options] @returns {Field} */
-const path = (description, options) => str(description, { path: true, ...options })
-/** @param {string} description @param {Partial<Field>} [options] @returns {Field} */
-const json = (description, options) => ({ type: 'json', description, ...options })
-/** @param {string} description @param {readonly string[]} choices @param {string} [value] */
-const oneOf = (description, choices, value) => str(description, { enum: choices, default: value })
-/** @param {string} description @param {Record<string, Command>} children @returns {Command} */
-const group = (description, children) => ({ description, children })
-/** @param {string} description @param {Handler} run @param {Record<string, Field>} [args]
- * @param {Record<string, Field>} [options] @param {Command['stream']} [stream] @returns {Command} */
-const cmd = (description, run, args = {}, options = {}, stream) => ({ description, run, args, options, stream })
 
 const id = { id: str('Managed instance ID or alias') }
 const optionalId = { id: { ...id.id, optional: true } }
@@ -103,6 +85,10 @@ export const exitCodes = {
 
 /** @type {Command} */
 export const commands = group('Scry development and isolated instance diagnostics', {
+  deps: group('Reuse dependencies between Scry worktrees', {
+    warm: cmd('Build a clean template with npm ci (runs install scripts) and install Electron', warmDeps),
+    restore: cmd('Restore a matching template into this checkout without replacing node_modules', restoreDeps)
+  }),
   doctor: cmd('Check local build, ABI, environment and instances', runDoctor, {}, {
     fix: flag('Prepare the build/runtime and prune verified dead registrations'), hooks: flag('Include Git hooks in --fix'),
     abi: { ...oneOf('ABI probes to run', ['all', 'both', 'node', 'electron'], 'all'), key: 'abiTarget' },
