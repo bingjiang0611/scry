@@ -16,6 +16,8 @@
 
 ## 怎么验证
 
+- 设置刷新失败时，当前任务和历史会话应给出「重试」。核对当前工作区的设置读取成功前，不能按旧数据恢复默认值，也不能清掉有效选项。用 `catalog-refresh.py --require-isolation` 覆盖 Pi、Rotom 和 Codex。用 `ComposerDeadEndUITests/testFailedRotomControlsRetryKeepsDraftAndRequiresPermission` 验证点重试后草稿保留，只有明确选择完全访问后发送按钮才可用。
+
 - 单测：`npx vitest run src/renderer/rotom-provider.test.tsx src/renderer/remote-controls.test.ts src/renderer/remote-prompt-queue.test.ts src/renderer/remote-run-controls.test.ts src/renderer/remote-workbench.test.ts src/renderer/remote-trace.projection.test.ts src/main/remote/desktop-client-session.test.ts src/main/remote/desktop-client-queue.test.ts src/main/remote/desktop-client-receipts.test.ts src/daemon/host-process-remote-session-actions.test.ts`
 - 受控 UI：`npm run build && node scripts/desktop-remote-ui-smoke.mjs`，加 `--session-parity-only`、`--composer-history-only`、`--remote-settings-only`、`--session-lifecycle-only`、`--unknown-receipt-only`。
 - 本机 host 链路：`npm run build && node scripts/desktop-remote-host-smoke.mjs --dev`；完整跨 SSH 需两台已授权机器，未跑就写未验证。
