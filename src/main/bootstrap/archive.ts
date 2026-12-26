@@ -1,11 +1,17 @@
 import { createHash } from 'node:crypto'
+import type { BigIntStats } from 'node:fs'
+import { link, lstat, mkdir, mkdtemp, readdir, rename, rm, rmdir, unlink } from 'node:fs/promises'
+import { join, relative } from 'node:path'
 import {
-  deleteTranscriptCopies,
+  readTraceArchiveAsync,
   upsertTraceArchiveTurnAsync,
   type TraceArchiveTurn
 } from '../transcript-archive'
+import { traceArchiveMetadataDir, traceArchiveTurnDir, trustedOwnedParent } from '../transcript-archive-paths'
+import { markTraceArchiveCatalogIndexDirty } from '../transcript-archive-catalog'
+import { externalizeTraceDiffPatches } from '../trace-diff-content'
 import { restoreTraceArchiveTurn } from '../session-history'
-import { prepareRunAttachments, storeAttachmentReference, deleteRunAttachments } from '../attachment-store'
+import { attachmentRunDir, prepareRunAttachments, storeAttachmentReference } from '../attachment-store'
 import { isDiffPreviewStage, type TraceEvent } from '../../shared/trace'
 import type { AgentInputAttachment, RuntimeProvider } from '../../shared/runtime'
 import type { ProviderId } from '../../shared/provider'
@@ -35,6 +41,52 @@ export interface ArchiveTraceTurnArgs {
   beforePersist?: () => Promise<void>
 }
 
+/** Publish the canonical turn directory last. Auxiliary files are linked without replacement;
+ * a rollback owns only the exact files it linked, never a whole session or another writer's data. */
+async function publishForkArchive(userDataDir: string, stage: string, turns: string, auxiliary: string[]): Promise<void> {
+  const owned: Array<{ path: string; stat: BigIntStats }> = []
+  const reserve = async (dir: string) => {
+    const path = join(userDataDir, relative(stage, dir))
+    trustedOwnedParent(userDataDir, path, true)
+    await mkdir(path, { mode: 0o700 })
+    owned.push({ path, stat: await lstat(path, { bigint: true }) })
+    return path
+  }
+  try {
+    const destination = await reserve(turns)
+    for (const dir of auxiliary) {
+      const target = await reserve(dir)
+      for (const file of await readdir(dir)) {
+        const source = join(dir, file)
+        const path = join(target, file)
+        const stat = await lstat(source, { bigint: true })
+        if (!stat.isFile()) throw new Error('分支归档包含无效文件')
+        await link(source, path)
+        owned.push({ path, stat })
+      }
+    }
+    // A competing writer that populated the reservation makes rename fail on macOS and Linux.
+    await rename(turns, destination)
+  } catch (error) {
+    const failures: unknown[] = []
+    for (const { path, stat } of owned.reverse()) {
+      try {
+        trustedOwnedParent(userDataDir, path, false)
+        const current = await lstat(path, { bigint: true })
+        if (current.dev !== stat.dev || current.ino !== stat.ino) continue
+        if (stat.isDirectory()) await rmdir(path)
+        else if (current.mtimeNs === stat.mtimeNs && current.size === stat.size) await unlink(path)
+      } catch (cleanup) {
+        const code = (cleanup as NodeJS.ErrnoException).code
+        if (code !== 'ENOENT' && code !== 'ENOTEMPTY') failures.push(cleanup)
+      }
+    }
+    if (failures.length) throw new AggregateError([error, ...failures], '分支归档写入和清理均失败')
+    throw new Error('无法发布分支归档，目标已存在或写入失败', { cause: error })
+  }
+  markTraceArchiveCatalogIndexDirty(userDataDir)
+}
+
 export async function cloneForkArchiveTurns(args: {
   turns: TraceArchiveTurn[]
   targetSessionId: string
@@ -43,46 +95,36 @@ export async function cloneForkArchiveTurns(args: {
   cwd: string
 }): Promise<void> {
   const userDataDir = storageUserDataDir()
-  const clonedRunIds: string[] = []
+  const { cwd, targetSessionId: sessionId, providerId } = args
+  const target = { cwd, sessionId, providerId }
+  if (await readTraceArchiveAsync({ ...target, userDataDir }, undefined, true)) throw new Error('分支目标归档已存在')
+  const stage = await mkdtemp(join(userDataDir, '.fork-archive-'))
+  const auxiliary: string[] = []
   try {
     for (const source of args.turns) {
       const runId = `fork-${createHash('sha256')
         .update(`${args.targetSessionId}\0${source.runId}`)
         .digest('hex')
         .slice(0, 24)}`
-      clonedRunIds.push(runId)
       const restored = restoreTraceArchiveTurn(source, { userDataDir })
-      const attachments = prepareRunAttachments(userDataDir, runId, restored.attachments ?? [], {
-        providerId: args.providerId,
-        cwd: args.cwd,
-        sessionId: args.targetSessionId
+      if ((restored.attachments?.length ?? 0) < (source.attachments?.length ?? 0)) throw new Error('分支归档的附件不完整')
+      const attachments = prepareRunAttachments(stage, runId, restored.attachments ?? [], target)
+      if (attachments.length) auxiliary.push(attachmentRunDir(stage, runId)!)
+      // Diff bodies are shared by the workspace. Their references must outlive the staging root.
+      const { turn } = await externalizeTraceDiffPatches(userDataDir, cwd, {
+        ...source, runId, attachments, items: source.items.map(event => ({ ...event, runId }))
       })
       const ok = await upsertTraceArchiveTurnAsync({
-        cwd: args.cwd,
-        sessionId: args.targetSessionId,
-        providerId: args.providerId,
-        runtimeProvider: args.runtimeProvider,
-        userDataDir,
-        turn: {
-          // A copied prefix retains its original Profile evidence; legacy
-          // unknown provenance must not be relabeled from the fork target.
-          ...source,
-          runId,
-          attachments,
-          items: source.items.map((event) => ({ ...event, runId }))
-        }
+        ...target, runtimeProvider: args.runtimeProvider, userDataDir: stage, turn
       })
       if (!ok) throw new Error('Scry 无法复制分支前缀归档')
     }
-  } catch (error) {
-    deleteTranscriptCopies({
-      cwd: args.cwd,
-      sessionId: args.targetSessionId,
-      userDataDir,
-      providerId: args.providerId
-    })
-    for (const runId of clonedRunIds) deleteRunAttachments(userDataDir, runId)
-    throw error
+    const turns = traceArchiveTurnDir(stage, cwd, sessionId, providerId)
+    auxiliary.push(traceArchiveMetadataDir(stage, cwd, sessionId, providerId))
+    if ((await readdir(turns)).length !== args.turns.length) throw new Error('分支归档缺少轮次')
+    await publishForkArchive(userDataDir, stage, turns, auxiliary)
+  } finally {
+    await rm(stage, { recursive: true, force: true })
   }
 }
 

@@ -12,6 +12,9 @@ describe('归档列表的 Provider 筛选菜单', () => {
     expect(providerFilterLabel('claude')).toBe('Claude Code')
     expect(providerFilterLabel('opencode')).toBe('OpenCode')
     expect(providerFilterLabel('legacy_unknown')).toBe('Provider 未知')
+    expect(providerFilterLabel('rotom')).toBe('Rotom')
+    expect(providerFilterLabel('pi:rotom')).toBe('pi:rotom')
+    expect(providerFilterLabel('constructor')).toBe('constructor')
   })
 
   it('原生选择框只标记当前筛选值', () => {

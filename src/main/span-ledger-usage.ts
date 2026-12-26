@@ -1,5 +1,6 @@
 import type { UsageAnalytics, UsageAnalyticsAggregate, UsageAnalyticsRangeDays } from '../shared/trace'
 import type { BillingConfidence, BillingCostSource, BillingProvider } from '../shared/billing'
+import type { ProviderId } from '../shared/provider'
 import { usageIdentity, type UsageAgentId } from '../shared/usage-identity'
 import { estimatedCostFromPrice, priceForRow, type ModelPrice } from '../shared/model-price'
 import { tokenCacheAccounting, uncachedInputTokens } from '../shared/token-accounting'
@@ -55,6 +56,7 @@ export const USAGE_ANALYTICS_TOKENS_SQL = `SELECT
   reasoning_tokens reasoningTokens, run_id runId,
   json_extract(u.metadata_json,'$.runtimeProvider') runtimeProvider,
   json_extract(u.metadata_json,'$.upstreamProvider') upstreamProvider,
+  json_extract(u.metadata_json,'$.providerId') providerId,
   (u.usage_kind='model' AND u.cost IS NULL AND u.run_id IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM usage_ledger b
     WHERE b.session_id=u.session_id AND b.run_id=u.run_id AND b.provider=u.provider
@@ -62,7 +64,7 @@ export const USAGE_ANALYTICS_TOKENS_SQL = `SELECT
       AND (b.model IS NULL OR b.model=u.model)
   )) officialCostEligible
   FROM usage_ledger u
-  WHERE session_id IS NOT NULL AND bucket_start>=? AND bucket_start<?
+  WHERE u.session_id IS NOT NULL AND u.bucket_start>=? AND u.bucket_start<?
     AND (u.usage_kind!='credits' OR NOT EXISTS (
       SELECT 1 FROM usage_ledger b WHERE b.session_id=u.session_id AND b.run_id=u.run_id
         AND b.provider=u.provider AND b.usage_kind!='credits'
@@ -73,7 +75,8 @@ export const USAGE_ANALYTICS_COSTS_SQL = `SELECT
   u.input_tokens inputTokens, u.output_tokens outputTokens, u.cache_read_tokens cacheReadTokens,
   u.cache_write_tokens cacheWriteTokens, u.reasoning_tokens reasoningTokens,
   json_extract(u.metadata_json,'$.runtimeProvider') runtimeProvider,
-  json_extract(u.metadata_json,'$.upstreamProvider') upstreamProvider
+  json_extract(u.metadata_json,'$.upstreamProvider') upstreamProvider,
+  json_extract(u.metadata_json,'$.providerId') providerId
   FROM usage_ledger u
   WHERE u.bucket_start>=? AND u.bucket_start<?
     AND ${canonicalSessionUsdCostWhere('u')}
@@ -83,6 +86,7 @@ export interface UsageAnalyticsTokenRow {
   officialCostEligible?: number
   tsStart: number
   provider: BillingProvider
+  providerId?: ProviderId | null
   runtimeProvider?: string | null
   upstreamProvider?: string | null
   model: string | null
@@ -97,6 +101,7 @@ export interface UsageAnalyticsTokenRow {
 export interface UsageAnalyticsCostRow {
   tsStart: number
   provider: BillingProvider
+  providerId?: ProviderId | null
   runtimeProvider?: string | null
   upstreamProvider?: string | null
   model: string | null
@@ -253,11 +258,11 @@ export function buildUsageAnalytics(args: {
 }): UsageAnalytics {
   const bounds = usageAnalyticsBounds(args.nowMs, args.rangeDays)
   const total = emptyUsageAccumulator()
-  const providers = new Map<BillingProvider, UsageAccumulator>()
+  const providers = new Map<string, { provider: BillingProvider; agent: UsageAgentId; gateway?: string; value: UsageAccumulator }>()
   const agents = new Map<UsageAgentId, UsageAccumulator>()
   const models = new Map<string, { provider: BillingProvider; agent: UsageAgentId; gateway?: string; model: string | null; value: UsageAccumulator }>()
   const days = new Map<string, UsageAccumulator>()
-  const daily = new Map<string, { day: string; provider: BillingProvider; value: UsageAccumulator }>()
+  const daily = new Map<string, { day: string; provider: BillingProvider; agent: UsageAgentId; gateway?: string; value: UsageAccumulator }>()
   const dailyAgent = new Map<string, { day: string; agent: UsageAgentId; value: UsageAccumulator }>()
   const targetFor = <K>(map: Map<K, UsageAccumulator>, key: K): UsageAccumulator => {
     const current = map.get(key)
@@ -267,7 +272,7 @@ export function buildUsageAnalytics(args: {
     return created
   }
   // 行按 Agent → 模型分组；网关只作副标题，不参与分组身份之外的判断。
-  const modelTarget = (row: { provider: BillingProvider; runtimeProvider?: string | null; upstreamProvider?: string | null; model: string | null }): UsageAccumulator => {
+  const modelTarget = (row: { provider: BillingProvider; providerId?: ProviderId | null; runtimeProvider?: string | null; upstreamProvider?: string | null; model: string | null }): UsageAccumulator => {
     const normalizedModel = row.model?.trim() || null
     const identity = usageIdentity(row)
     const key = `${identity.agent}\0${identity.gateway ?? ''}\0${normalizedModel ?? ''}`
@@ -292,12 +297,33 @@ export function buildUsageAnalytics(args: {
     dailyAgent.set(key, { day, agent, value })
     return value
   }
-  const dailyTarget = (day: string, provider: BillingProvider): UsageAccumulator => {
-    const key = `${day}\0${provider}`
+  const providerTarget = (
+    provider: BillingProvider,
+    identity: { agent: UsageAgentId; gateway?: string }
+  ): UsageAccumulator => {
+    const key = `${provider}\0${identity.agent}\0${identity.gateway ?? ''}`
+    const current = providers.get(key)
+    if (current) return current.value
+    const value = emptyUsageAccumulator()
+    providers.set(key, {
+      provider, agent: identity.agent,
+      ...(identity.gateway ? { gateway: identity.gateway } : {}), value
+    })
+    return value
+  }
+  const dailyProviderTarget = (
+    day: string,
+    provider: BillingProvider,
+    identity: { agent: UsageAgentId; gateway?: string }
+  ): UsageAccumulator => {
+    const key = `${day}\0${provider}\0${identity.agent}\0${identity.gateway ?? ''}`
     const current = daily.get(key)
     if (current) return current.value
     const value = emptyUsageAccumulator()
-    daily.set(key, { day, provider, value })
+    daily.set(key, {
+      day, provider, agent: identity.agent,
+      ...(identity.gateway ? { gateway: identity.gateway } : {}), value
+    })
     return value
   }
 
@@ -314,11 +340,11 @@ export function buildUsageAnalytics(args: {
     const day = localDay(row.tsStart)
     const identity = usageIdentity(row)
     addUsageTokenRow(total, row)
-    addUsageTokenRow(targetFor(providers, row.provider), row)
+    addUsageTokenRow(providerTarget(row.provider, identity), row)
     addUsageTokenRow(agentTarget(identity.agent), row)
     addUsageTokenRow(modelTarget(row), row)
     addUsageTokenRow(targetFor(days, day), row)
-    addUsageTokenRow(dailyTarget(day, row.provider), row)
+    addUsageTokenRow(dailyProviderTarget(day, row.provider, identity), row)
     addUsageTokenRow(dailyAgentTarget(day, identity.agent), row)
   }
   // Estimate at read time so existing history benefits without rewriting ledger evidence.
@@ -341,11 +367,11 @@ export function buildUsageAnalytics(args: {
     const day = localDay(row.tsStart)
     const identity = usageIdentity(row)
     addUsageCostRow(total, row)
-    addUsageCostRow(targetFor(providers, row.provider), row)
+    addUsageCostRow(providerTarget(row.provider, identity), row)
     addUsageCostRow(agentTarget(identity.agent), row)
     addUsageCostRow(modelTarget(row), row)
     addUsageCostRow(targetFor(days, day), row)
-    addUsageCostRow(dailyTarget(day, row.provider), row)
+    addUsageCostRow(dailyProviderTarget(day, row.provider, identity), row)
     addUsageCostRow(dailyAgentTarget(day, identity.agent), row)
   }
 
@@ -360,14 +386,22 @@ export function buildUsageAnalytics(args: {
     totals: usageAggregate(total),
     byDay: bounds.days.map((day) => ({ day, ...usageAggregate(days.get(day) ?? emptyUsageAccumulator()) })),
     dailyByProvider: [...daily.values()]
-      .sort((a, b) => a.day.localeCompare(b.day) || a.provider.localeCompare(b.provider))
-      .map((row) => ({ day: row.day, provider: row.provider, ...usageIdentity(row), ...usageAggregate(row.value) })),
+      .sort((a, b) => a.day.localeCompare(b.day) || a.provider.localeCompare(b.provider)
+        || a.agent.localeCompare(b.agent) || (a.gateway ?? '').localeCompare(b.gateway ?? ''))
+      .map((row) => ({
+        day: row.day, provider: row.provider, agent: row.agent,
+        ...(row.gateway ? { gateway: row.gateway } : {}), ...usageAggregate(row.value)
+      })),
     dailyByAgent: [...dailyAgent.values()]
       .sort((a, b) => a.day.localeCompare(b.day) || a.agent.localeCompare(b.agent))
       .map((row) => ({ day: row.day, agent: row.agent, ...usageAggregate(row.value) })),
-    byProvider: [...providers.entries()]
-      .sort((a, b) => rank(b[1]) - rank(a[1]))
-      .map(([provider, value]) => ({ provider, model: null, ...usageIdentity({ provider }), ...usageAggregate(value) })),
+    byProvider: [...providers.values()]
+      .sort((a, b) => rank(b.value) - rank(a.value) || a.provider.localeCompare(b.provider)
+        || a.agent.localeCompare(b.agent) || (a.gateway ?? '').localeCompare(b.gateway ?? ''))
+      .map((row) => ({
+        provider: row.provider, model: null, agent: row.agent,
+        ...(row.gateway ? { gateway: row.gateway } : {}), ...usageAggregate(row.value)
+      })),
     byAgent: [...agents.entries()]
       .sort((a, b) => rank(b[1]) - rank(a[1]))
       .map(([agent, value]) => ({ agent, ...usageAggregate(value) })),

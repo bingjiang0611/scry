@@ -46,11 +46,11 @@ extension RemoteRunStore {
       G0Transport.RunProviderRef(id: "codex", label: "Codex", available: true, modelId: "example-model-a",
         models: [G0Transport.RunModelOption(id: "example-model-a", label: "示例模型 A", isDefault: true, efforts: efforts)],
         efforts: efforts, permissions: permissions),
-      G0Transport.RunProviderRef(id: "pi", label: "Pi · Rotom", available: true, agentProfileId: "pi:rotom",
+      G0Transport.RunProviderRef(id: "rotom", label: "Rotom", available: true, agentProfileId: "rotom:default",
         modelId: "example-model-b", models: [
           G0Transport.RunModelOption(id: "example-model-b", providerId: "openai", label: "示例模型 B", isDefault: true, efforts: efforts),
           G0Transport.RunModelOption(id: "example-model-c", providerId: "anthropic", label: "示例模型 C", efforts: efforts)
-        ], efforts: efforts, permissions: permissions),
+        ], efforts: efforts, permissions: [.init(id: "full_access", label: "本机完全访问")]),
       G0Transport.RunProviderRef(id: "qoder", label: "Qoder", available: true, modelId: "example-model-d",
         models: [G0Transport.RunModelOption(id: "example-model-d", label: "示例模型 D", isDefault: true)], permissions: permissions),
       G0Transport.RunProviderRef(id: "opencode", label: "OpenCode", available: true, modelId: nil,
@@ -90,7 +90,10 @@ extension RemoteRunStore {
       G0Transport.RunSessionRef(sessionId: "mock-rate-1", externalSessionId: "codex-rate-1", providerId: "codex", cwd: roots[1].path,
         label: "优化首页滚动性能并补充回归测试", ts: now - 24 * 3_600_000, lastRunOutcome: "interrupted"),
       G0Transport.RunSessionRef(sessionId: "mock-atlas-1", externalSessionId: "opencode-atlas-1", providerId: "opencode", cwd: roots[2].path,
-        label: "实现登录错误态与离线重试体验", ts: now - 3 * 86_400_000)
+        label: "实现登录错误态与离线重试体验", ts: now - 3 * 86_400_000),
+      G0Transport.RunSessionRef(sessionId: "mock-rotom-1", externalSessionId: "rotom-default-1", providerId: "rotom",
+        agentProfileId: "rotom:default", cwd: roots[0].path,
+        label: "排查 Rotom 后台任务归并", ts: now - 9 * 60_000)
     ])
     if ProcessInfo.processInfo.arguments.contains("-uiMockFirstRefreshFailure") {
       catalog = .failed(ConnectionCopy.fixtureTransportFailure)

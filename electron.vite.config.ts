@@ -7,6 +7,7 @@ import { performanceBuildId } from './src/main/performance-build-id'
 // The App's version as app.getVersion() reports it (package.json), baked into the main
 // bundle so the supervisor can take it from its own build (build-identity.ts).
 const appVersion = (JSON.parse(readFileSync(resolve('package.json'), 'utf8')) as { version: string }).version
+const production = process.env.NODE_ENV === 'production'
 
 // externalizeDepsPlugin：把 dependencies（尤其 @anthropic-ai/claude-agent-sdk）排除出 main bundle，
 // 保留在 node_modules 里——SDK 的 query() 底层要 spawn 它自带的 cli.js，被 bundle 进去就 spawn 不了。
@@ -17,7 +18,16 @@ export default defineConfig({
       __SCRY_APP_VERSION__: JSON.stringify(appVersion)
     },
     plugins: [externalizeDepsPlugin()],
+    // Compact the main and daemon bundles without renaming symbols in crash reports.
+    esbuild: production ? {
+      minifyWhitespace: true,
+      minifyIdentifiers: false,
+      minifySyntax: false,
+      lineLimit: 160,
+      legalComments: 'inline'
+    } : undefined,
     build: {
+      minify: production ? 'esbuild' : false,
       rollupOptions: { input: {
         index: resolve('src/main/index.ts'),
         // The daemon runs on the same Electron binary with ELECTRON_RUN_AS_NODE=1,

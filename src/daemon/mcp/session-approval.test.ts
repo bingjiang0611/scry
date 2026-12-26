@@ -37,7 +37,7 @@ let sink: EventSink
 let service: DaemonInjectionService
 let now: number
 let rpc: (name: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>
-const admin = createSessionMessagingAdmin({ sink: () => sink, now: () => now })
+const admin = createSessionMessagingAdmin({ authority: () => ({ sink, prepareTrustGate: () => {} }), now: () => now })
 let pumps = 0
 const ops = sessionMessagingLocalOps({ sessionMessaging: admin, pumpOrchestration: () => { pumps++ } } as unknown as DaemonLocalGroupDeps) as Record<string, (arg: unknown) => Promise<unknown>>
 const pair = { callerSessionKey: 'x', targetSessionKey: 'y' }
@@ -60,7 +60,7 @@ beforeEach(async () => {
   for (const sessionKey of ['x', 'y', 'z']) exec('session.create', sessionKey, { ...common, sessionKey })
   exec('run.submit', 'start', { ...common, sessionKey: 'x', runId: 'rx', claimMode: 'immediate', dispatchImmediately: true })
   service = await startDaemonInjectionService({
-    authority: () => ({ sink, pump: () => { pumps++ }, subscribeHub: { commitSeq: 0, waitForWake: async () => undefined } })
+    authority: () => ({ sink, prepareTrustGate: () => {}, pump: () => { pumps++ }, subscribeHub: { commitSeq: 0, waitForWake: async () => undefined } })
   })
   const endpoint = (await service.ensure({ providerId: 'codex', providerSessionKey: 'px', sessionKey: 'x' }))!
   rpc = (name, args) => call(endpoint.url!, endpoint.credential, name, args)
@@ -251,7 +251,7 @@ it('disabling a managed caller revokes the credential registered under its atten
     sessionKey: conversationAttentionKey(id), projectionKeys: [id] }))!
   const list = () => call(endpoint.url, endpoint.credential, 'scry_session_list', {})
   expect(await list()).toMatchObject({ requests: [] })
-  const control = createSessionMessagingAdmin({ sink: () => sink, releaseSession: service.releaseSession })
+  const control = createSessionMessagingAdmin({ authority: () => ({ sink, prepareTrustGate: () => {} }), releaseSession: service.releaseSession })
   expect(await control.setEnabled({ sessionKey: id, enabled: false })).toMatchObject({ revokedCredentials: 1 })
   expect((await fetch(endpoint.url, { method: 'POST', headers: { Authorization: 'Bearer ' + endpoint.credential,
     'Content-Type': 'application/json' }, body: '{}' })).status).toBe(401)

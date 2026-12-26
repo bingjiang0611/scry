@@ -2,6 +2,9 @@ import type { ConversationSummary } from '@shared/conversation-api'
 import { conversationAttentionKey, sessionAttentionKey } from '@shared/session-attention'
 import type { ProjectMeta, SessionMeta } from './env'
 import { activityGroupOf } from './sidebar-activity'
+import { uiProviderLabel } from './constants/provider-copy'
+import { conversationTaskId, conversationTitle } from './collaboration-model'
+import { hideFilesystemPaths, visibleTitle } from './task-title'
 
 /**
  * Background notices: a short note in the sidebar when a session the user is not looking
@@ -21,6 +24,10 @@ export interface BackgroundNotice {
   kind: BackgroundNoticeKind
   title: string
   projectName: string
+  /** Provider/source attribution; the notice never relies on a bare path alone. */
+  attribution?: string
+  /** Real task identity when the host reported one; never inferred from a path or name. */
+  taskId?: string
   target: BackgroundNoticeTarget
 }
 
@@ -78,7 +85,12 @@ export function resolveNotice(
         (conversation.fork !== undefined && conversation.fork.status !== 'accepted') ||
         (!active && conversation.blockedReason !== undefined)
       const kind = noticeKind({ active, blocked, outcome: conversation.lastRunOutcome })
-      return kind && { key, kind, title: conversation.title, projectName: project.name, target: { kind: 'conversation', conversation } }
+      const title = conversationTitle(conversation, '未命名会话', { hidePaths: true })
+      const taskId = conversationTaskId(conversation)
+      return kind && {
+        key, kind, title, projectName: hideFilesystemPaths(project.name),
+        attribution: '会话', ...(taskId ? { taskId } : {}), target: { kind: 'conversation', conversation }
+      }
     }
     for (const session of project.sessions) {
       if (session.archivedAt) continue
@@ -88,7 +100,13 @@ export function resolveNotice(
       if (sessionKey !== key) continue
       const kind = noticeKind({ active: Boolean(session.runId && runningRunIds.has(session.runId)), blocked: waiting(session.runId),
         outcome: session.lastRunOutcome })
-      return kind && { key, kind, title: session.preview, projectName: project.name, target: { kind: 'session', cwd, session } }
+      const title = visibleTitle(session.preview) ?? '未命名会话'
+      const provider = String(session.providerId)
+      const providerLabel = provider === 'legacy_unknown' ? '历史 Provider' : uiProviderLabel(provider)
+      return kind && {
+        key, kind, title: hideFilesystemPaths(title), projectName: hideFilesystemPaths(project.name),
+        attribution: providerLabel, target: { kind: 'session', cwd, session }
+      }
     }
   }
   return undefined

@@ -1,3 +1,4 @@
+import type { TrustedRunAuthority } from '../trusted-run'
 import { randomUUID } from 'node:crypto'
 import type { EventSink } from '../../host-runtime/orchestration/event-sink'
 import type { SubscribeHub } from '../../host-runtime/orchestration/subscribe-hub'
@@ -5,6 +6,13 @@ import type { AgentPermissionMode, AgentSteerResult } from '../../shared/runtime
 import { messageHistory } from '../message-approval'
 import { workspaceKeyForCwd } from '../workspace-key'
 import { sendSessionMessage } from '../session-messaging'
+import {
+  acceptSessionDelegate,
+  completeDelegation,
+  delegationAcceptanceSeq,
+  delegationReservation,
+  type SessionDelegateDeps
+} from '../session-delegation'
 import { createCapabilitiesToolGroup } from './groups/capabilities'
 import type { FleetPortForCaller } from './groups/fleet'
 import { createSessionToolGroup } from './groups/session'
@@ -13,11 +21,26 @@ import { createSessionToolSource } from './groups/session-source'
 import type { SessionInterruptReply } from './groups/session-ports'
 import type { ToolGroupRegistry } from './tool-group'
 import type { AgentCallerIdentity } from '../../shared/session-messaging'
+import type { ConversationStore } from '../../main/conversation-store'
 import { SESSION_MESSAGING_LIMITS } from '../../shared/session-messaging-limits'
 import { deliveryGateReads } from '../../host-runtime/orchestration/session-messaging-gate'
 import { stopRunWithSink } from '../../host-runtime/orchestration/authority-commands'
 import type { AgentCommandIdentity } from '../../host-runtime/orchestration/types'
 import { isTerminalRunLifecycle } from '../../host-runtime/orchestration/run-transitions'
+import {
+  awaitDelegation,
+  interruptDelegationTask,
+  readDelegationTask,
+  releaseDelegationWaiter,
+  reserveDelegationWaiter,
+  syncDelegationDeliveriesForParent,
+  waitDelegationTask
+} from '../session-delegation-delivery'
+import {
+  SESSION_DELEGATE_WAIT_HEADROOM_MS,
+  SESSION_GROUP_TIMEOUT_MS,
+  SESSION_WAIT_DEFAULT_TIMEOUT_MS
+} from './groups/session-tool-limits'
 
 /**
  * W32-C: the session group only exists once the daemon has an orchestration authority, because
@@ -35,6 +58,13 @@ export interface SessionMessagingAuthority {
   liveRun?: (runId: string) => SessionRunSteerPort | undefined
   /** The daemon's own stop request, the one a user stop uses. */
   requestRunStop?: (runId: string) => boolean
+  /** Scheme C: host conversation storage and Provider-catalog target resolver. */
+  conversationStore?: () => ConversationStore
+  resolveDelegateTarget?: SessionDelegateDeps['resolveTarget']
+  /** Captures the repository MCP trust snapshot before a delegated first turn can dispatch. */
+  prepareTrustGate?: TrustedRunAuthority['prepareTrustGate']
+  /** Budget for `mode: 'wait'` before the accepted task turns into an asynchronous wake. */
+  delegationWaitTimeoutMs?: number
 }
 
 /** What a live run can do about a message arriving mid-turn. */
@@ -89,11 +119,155 @@ function sessionMessageCommands(authority: () => SessionMessagingAuthority | und
   const permissionModeOf = (runId: string): AgentPermissionMode =>
     sinkOf().getRun(runId)?.permissionMode ?? 'default'
   return {
-    send: ({ caller, request }) =>
-      sendSessionMessage(
+    delegate: async ({ caller, request, signal }) => {
+      const startedAt = Date.now()
+      if (signal?.aborted) {
+        return { status: 'rejected', code: 'invalid_request', message: '调用已中断，未接受委派' }
+      }
+      const current = live()
+      const prepareTrustGate = current.prepareTrustGate
+      if (!prepareTrustGate) {
+        return { status: 'rejected', code: 'orchestration_unavailable', message: 'MCP 可信快照准备不可用，已拒绝委派' }
+      }
+      const accepted = await acceptSessionDelegate({ caller, request, ...(signal ? { signal } : {}) }, {
+        sink: current.sink,
+        now: () => Date.now(),
+        pump: () => current.pump?.(),
+        workspaceKeyFor: workspaceKeyForCwd,
+        prepareTrustGate,
+        ...(current.resolveDelegateTarget ? { resolveTarget: current.resolveDelegateTarget } : {}),
+        ...(current.conversationStore ? { conversationStore: current.conversationStore } : {})
+      })
+      if (accepted.status !== 'accepted') return accepted
+      const waitMode = request.mode === 'wait'
+      let reservation: ReturnType<typeof reserveDelegationWaiter> | undefined
+      const releaseReservation = (): void => {
+        if (!reservation) return
+        releaseDelegationWaiter(current.sink, reservation)
+        reservation = undefined
+      }
+      const syncDeliveriesSafely = (): void => {
+        try {
+          syncDelegationDeliveriesForParent(current.sink, accepted.parentRunId, {
+            ...(current.pump ? { pump: current.pump } : {})
+          })
+        } catch { /* the committed outbox still retries delivery */ }
+      }
+      let response = accepted
+      try {
+        // Reserve before the creation pump can settle a fast child: a wait caller must receive the
+        // result directly instead of racing an asynchronous wake into existence.
+        if (waitMode) {
+          reservation = reserveDelegationWaiter(current.sink, accepted.taskId, accepted.parentRunId, accepted.parentRunId)
+        }
+        const { delegationId } = delegationReservation(caller.sessionKey, request.clientRequestId)
+        let completed: Awaited<ReturnType<typeof completeDelegation>> | undefined
+        let completionError: unknown
+        try {
+          completed = await completeDelegation(current.sink, delegationId, {
+            expectedAcceptanceSeq: accepted.seq,
+            pump: () => current.pump?.(),
+            workspaceKeyFor: workspaceKeyForCwd,
+            prepareTrustGate,
+            ...(current.conversationStore ? { conversationStore: current.conversationStore } : {})
+          })
+        } catch (error) {
+          completionError = error
+        }
+        // Deleting and re-accepting the same request reuses its task ID. Only the acceptance
+        // sequence identifies which creation and eventual wake this caller is waiting for.
+        const expired = () => ({ ...accepted, stage: 'failed' as const, failureReason: '原委派记录已失效，无法继续跟踪此任务' })
+        if (completed?.outcome === 'failed' && !completed.delegation) return expired()
+        let delegation = completed?.delegation
+        try {
+          const latest = current.sink.getDelegation(delegationId)
+          if (!latest || delegationAcceptanceSeq(current.sink, latest) !== accepted.seq) return expired()
+          delegation = latest
+        } catch { /* a temporary read error cannot invalidate the last confirmed stage */ }
+        if (delegation && delegation.stage !== 'accepted') {
+          response = {
+            ...accepted,
+            stage: delegation.stage,
+            ...(delegation.failureReason ? { failureReason: delegation.failureReason } : {})
+          }
+        }
+        if (!waitMode || response.stage === 'failed') return response
+        if (response.stage === 'accepted') {
+          // A transient creation retry leaves the accepted task without a run to wait on. Release
+          // the reserved waiter before handing off to async delivery so a recovered child's
+          // result still queues a wake instead of being suppressed by a stale waiter.
+          releaseReservation()
+          syncDeliveriesSafely()
+          return {
+            ...response,
+            wait: { stage: 'accepted', timedOut: false, next: 'async', reason: 'creation_pending' }
+          }
+        }
+        if (completionError) {
+          releaseReservation()
+          syncDeliveriesSafely()
+          return {
+            ...response,
+            waitError: {
+              code: 'orchestration_unavailable',
+              message: completionError instanceof Error ? completionError.message : 'delegation_completion_unavailable'
+            }
+          }
+        }
+        // The wait lane registers its own waiter synchronously before its first await, so release
+        // this reservation first: a timeout or abort sync can then queue the wake instead of
+        // having it suppressed by a reservation that is dropped only after the wait returns.
+        releaseReservation()
+        const configuredTimeoutMs = current.delegationWaitTimeoutMs ?? SESSION_WAIT_DEFAULT_TIMEOUT_MS
+        const remainingTimeoutMs = SESSION_GROUP_TIMEOUT_MS - (Date.now() - startedAt) - SESSION_DELEGATE_WAIT_HEADROOM_MS
+        const timeoutMs = Math.max(1, Math.min(configuredTimeoutMs, remainingTimeoutMs))
+        let waited: Awaited<ReturnType<typeof awaitDelegation>>
+        try {
+          waited = await awaitDelegation(current.sink, {
+            caller,
+            taskId: accepted.taskId,
+            timeoutMs,
+            ...(signal ? { signal } : {}),
+            waitForChange: (budget, abort) => current.subscribeHub.waitForWake(budget, abort),
+            ...(current.pump ? { pump: current.pump } : {})
+          })
+        } catch (error) {
+          return {
+            ...response,
+            waitError: {
+              code: 'orchestration_unavailable',
+              message: error instanceof Error ? error.message : 'delegation_wait_unavailable'
+            }
+          }
+        }
+        if ('error' in waited) return { ...response, waitError: waited.error }
+        return { ...response, wait: waited }
+      } catch (error) {
+        return {
+          ...response,
+          ...(waitMode
+            ? {
+                waitError: {
+                  code: 'orchestration_unavailable',
+                  message: error instanceof Error ? error.message : 'delegation_post_accept_failed'
+                }
+              }
+            : {})
+        }
+      } finally {
+        releaseReservation()
+      }
+    },
+    send: async ({ caller, request }) => {
+      const current = live()
+      if (!current.prepareTrustGate) {
+        return { status: 'rejected', code: 'orchestration_unavailable', message: '无法核对会话的运行授权' }
+      }
+      return sendSessionMessage(
         { caller, request },
         {
-          sink: sinkOf(),
+          sink: current.sink,
+          prepareTrustGate: current.prepareTrustGate,
           now: () => Date.now(),
           newRunId: () => randomUUID(),
           pump: () => live().pump?.(),
@@ -109,8 +283,53 @@ function sessionMessageCommands(authority: () => SessionMessagingAuthority | und
           stop: (runId) => live().requestRunStop?.(runId) ?? false,
           canStop: (runId) => startsChainThatReaches(sinkOf(), runId, caller.runId)
         }
-      ),
-    interrupt: async (input) => interruptWithRunControl(live(), input)
+      )
+    },
+    readTask: async ({ caller, taskId, maxCharsPerItem, textOffset, signal }) => {
+      const current = live()
+      return readDelegationTask(current.sink, {
+        caller,
+        taskId,
+        maxCharsPerItem,
+        ...(textOffset !== undefined ? { textOffset } : {}),
+        ...(signal ? { signal } : {}),
+        ...(current.pump ? { pump: current.pump } : {})
+      })
+    },
+    waitTask: async ({ caller, taskId, timeoutMs, signal }) => {
+      const current = live()
+      return waitDelegationTask(current.sink, {
+        caller,
+        taskId,
+        timeoutMs,
+        ...(signal ? { signal } : {}),
+        waitForChange: (budget, abort) => current.subscribeHub.waitForWake(budget, abort),
+        ...(current.pump ? { pump: current.pump } : {})
+      })
+    },
+    interrupt: async (input) => {
+      if ('taskId' in input) {
+        const current = live()
+        const reply = interruptDelegationTask(current.sink, {
+          caller: input.caller,
+          taskId: input.taskId,
+          requestRunStop: (runId) => current.requestRunStop?.(runId) ?? false,
+          ...(current.pump ? { pump: current.pump } : {})
+        })
+        if (!reply.ok) return { status: 'rejected', code: reply.code, message: reply.message }
+        return {
+          status: 'accepted',
+          result: {
+            runId: reply.outcome.runId,
+            status: reply.outcome.status,
+            seq: reply.outcome.seq,
+            ...(reply.outcome.cancelledRunIds ? { cancelledRunIds: reply.outcome.cancelledRunIds } : {}),
+            ...(reply.outcome.wakeCancelled ? { wakeCancelled: reply.outcome.wakeCancelled } : {})
+          }
+        }
+      }
+      return interruptWithRunControl(live(), input)
+    }
   }
 }
 
@@ -230,7 +449,11 @@ function interruptWithRunControl(
 /** What the daemon must hand over for an agent to reach the same run-control a user does. */
 export interface DaemonRunControlSource {
   pump?: () => void
-  orchestration: () => { sink: EventSink; subscribeHub: Pick<SubscribeHub, 'commitSeq' | 'waitForWake'> } | undefined
+  orchestration: () => {
+    sink: EventSink
+    subscribeHub: Pick<SubscribeHub, 'commitSeq' | 'waitForWake'>
+    prepareTrustGate?: TrustedRunAuthority['prepareTrustGate']
+  } | undefined
   runs: () => {
     get(runId: string): {
       state: { items: readonly unknown[] }
@@ -238,6 +461,9 @@ export interface DaemonRunControlSource {
     } | undefined
   }
   requestRunStop: (runId: string) => boolean
+  /** Scheme C: delegated children are created in the host's own conversation storage. */
+  conversationStore?: () => ConversationStore
+  resolveDelegateTarget?: SessionDelegateDeps['resolveTarget']
 }
 
 /**
@@ -267,7 +493,10 @@ export function sessionAuthorityFrom(source: DaemonRunControlSource): () => Sess
         }
       },
       pump: () => source.pump?.(),
-      requestRunStop: (runId) => source.requestRunStop(liveId(runId))
+      requestRunStop: (runId) => source.requestRunStop(liveId(runId)),
+      ...(orchestration.prepareTrustGate ? { prepareTrustGate: orchestration.prepareTrustGate } : {}),
+      ...(source.conversationStore ? { conversationStore: source.conversationStore } : {}),
+      ...(source.resolveDelegateTarget ? { resolveDelegateTarget: source.resolveDelegateTarget } : {})
     }
   }
 }

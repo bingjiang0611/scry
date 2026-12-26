@@ -31,6 +31,10 @@
   --glyph-color: #f4f6fa;
 }
 
+.provider-glyph[data-provider='rotom'] {
+  --glyph-color: var(--provider-rotom);
+}
+
 :root[data-theme='light'] .provider-glyph[data-provider='claude'] {
   --glyph-color: #b75f43;
 }

@@ -12,6 +12,8 @@ export interface ConversationRunMarker {
   runId: string
   /** Authoritative turn ordinal from ConversationStore when available. */
   ordinal?: number
+  /** Verified legacy Pi profile this turn migrates to Rotom; absent for ordinary runs. */
+  legacyRotomFrom?: string
 }
 
 // Generic over the launch payload (the daemon's ManagedConversationStart), so the ledger
@@ -48,6 +50,11 @@ export function conversationRoutingDetail(request: AgentStartRequest, managed: C
     providerId: request.providerId,
     ...(request.agentProfileId ? { agentProfileId: request.agentProfileId } : {}),
     ...(request.prompt ? { prompt: request.prompt } : {}),
+    ...(request.model?.id ? { modelId: request.model.id } : {}),
+    ...(request.model?.providerId ? { modelProviderId: request.model.providerId } : {}),
+    ...(request.effort ? { effort: request.effort } : {}),
+    ...(request.permissionMode ? { permissionMode: request.permissionMode } : {}),
+    ...(request.runtimeProvider ? { runtimeProvider: request.runtimeProvider } : {}),
     conversation
   })
 }
@@ -124,14 +131,27 @@ export class ManagedLaunches<M extends ConversationRunMarker = ConversationRunMa
  */
 export function claimConversationLaunch<M extends ConversationRunMarker>(
   take: ((runId: string) => ManagedLaunch<M> | undefined) | undefined,
-  routing: { cwd: string; providerId: string; agentProfileId?: string; conversation?: ConversationRunMarker }
+  routing: {
+    cwd: string
+    providerId: string
+    agentProfileId?: string
+    modelId?: string
+    modelProviderId?: string
+    effort?: string
+    permissionMode?: AgentStartRequest['permissionMode']
+    runtimeProvider?: string
+    conversation?: ConversationRunMarker
+  }
 ): ManagedLaunch<M> {
   const marker = routing.conversation!
   const launch = take?.(marker.runId)
   if (!launch) throw new Error('conversation_start_unavailable')
   const { request, managedConversation } = launch
   if ((request.cwd ?? '') !== routing.cwd || request.providerId !== routing.providerId ||
-    (request.agentProfileId ?? undefined) !== routing.agentProfileId || managedConversation.conversationId !== marker.conversationId) {
+    (request.agentProfileId ?? undefined) !== routing.agentProfileId || managedConversation.conversationId !== marker.conversationId ||
+    request.model?.id !== routing.modelId || request.model?.providerId !== routing.modelProviderId ||
+    request.effort !== routing.effort || request.permissionMode !== routing.permissionMode ||
+    request.runtimeProvider !== routing.runtimeProvider) {
     const error = new Error('conversation_start_mismatch')
     launch.failed(error)
     throw error

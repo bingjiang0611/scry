@@ -1,10 +1,14 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import 'reflect-metadata'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { canonicalJson, sha256Hex } from '../../host-runtime/orchestration/canonical-json'
 import { conversationAttentionKey } from '../../shared/session-attention'
-import { EventSink } from '../../host-runtime/orchestration/event-sink'
+import { RunRegistry } from '../../main/run-registry'
+import { ConversationStore } from '../../main/conversation-store'
+import { attachDaemonOrchestrationAuthority, type DaemonOrchestrationAuthority } from '../orchestration-authority'
+import type { EventSink } from '../../host-runtime/orchestration/event-sink'
 import { startDaemonInjectionService, type DaemonInjectionService } from './injection-service'
 import type { SessionMessagingAuthority } from './session-messaging-wiring'
 
@@ -55,20 +59,26 @@ async function callRaw(url: string, credential: string, name: string): Promise<{
   return JSON.parse(body) as { result?: unknown; error?: unknown }
 }
 
-const hub = { commitSeq: 0, waitForWake: async () => undefined }
+let authority: DaemonOrchestrationAuthority
 
-beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), 'scry-injection-groups-'))
-  sink = EventSink.open({ userDataDir: dir, authorizedActors: [PEER] })
-  exec('session.create', 'sess-a', { sessionKey: 'sess-a', provider: 'codex', profile: null, cwd: '/w' })
-  exec('session.create', 'sess-b', { sessionKey: 'sess-b', provider: 'codex', profile: null, cwd: '/w' })
+beforeAll(async () => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'scry-injection-groups-')))
+  const store = new ConversationStore(dir)
+  authority = await attachDaemonOrchestrationAuthority({
+    userDataDir: dir, env: {}, conversationStore: () => store, runs: new RunRegistry(),
+    requestRunStop: () => false, log: () => undefined, maintenanceIntervalMs: null
+  })
+  sink = authority.sink
+  sink.authorizeActor(PEER)
+  exec('session.create', 'sess-a', { sessionKey: 'sess-a', provider: 'codex', profile: null, cwd: dir })
+  exec('session.create', 'sess-b', { sessionKey: 'sess-b', provider: 'codex', profile: null, cwd: dir })
   exec('session_message.grant', 'g-ab', { callerSessionKey: 'sess-a', targetSessionKey: 'sess-b' })
   exec('run.submit', 'submit-a', {
     runId: 'run-a',
     sessionKey: 'sess-a',
     provider: 'codex',
     profile: null,
-    cwd: '/w',
+    cwd: dir,
     claimMode: 'immediate',
     promptPreview: 'hi'
   })
@@ -76,13 +86,13 @@ beforeAll(() => {
 
 afterAll(async () => {
   await Promise.all(services.splice(0).map((service) => service.shutdown()))
-  sink?.close()
+  await authority?.close()
   rmSync(dir, { recursive: true, force: true })
 })
 
 describe('the injection service registers the session group', () => {
   it('does not advertise or grant publication to an unmanaged session', async () => {
-    const service = await startDaemonInjectionService({ userDataDir: dir, authority: () => ({ sink, subscribeHub: hub }) })
+    const service = await startDaemonInjectionService({ userDataDir: dir, authority: () => authority })
     services.push(service)
     const injection = await service.ensure({ sessionKey: 'sess-a', providerSessionKey: 'native', providerId: 'codex' })
     const capabilities = await call(injection!.url!, injection!.credential, 'scry_capabilities', {})
@@ -95,13 +105,13 @@ describe('the injection service registers the session group', () => {
   it('grants dingtalk.read by default and drops it after an explicit opt-out', async () => {
     const keys = ['sess-dingtalk-default', 'sess-dingtalk-off', 'sess-dingtalk-on']
     for (const key of keys) {
-      exec('session.create', `create-${key}`, { sessionKey: key, provider: 'codex', profile: null, cwd: '/w' })
+      exec('session.create', `create-${key}`, { sessionKey: key, provider: 'codex', profile: null, cwd: dir })
       exec('run.submit', `submit-${key}`, {
-        runId: `run-${key}`, sessionKey: key, provider: 'codex', profile: null, cwd: '/w',
+        runId: `run-${key}`, sessionKey: key, provider: 'codex', profile: null, cwd: dir,
         claimMode: 'immediate', promptPreview: 'dingtalk'
       })
     }
-    const service = await startDaemonInjectionService({ userDataDir: dir, authority: () => ({ sink, subscribeHub: hub }) })
+    const service = await startDaemonInjectionService({ userDataDir: dir, authority: () => authority })
     services.push(service)
     try {
       const fallback = await service.ensure({ sessionKey: 'sess-dingtalk-default', providerSessionKey: 'psess-dingtalk-default', providerId: 'codex' })
@@ -122,12 +132,12 @@ describe('the injection service registers the session group', () => {
 
   it('advertises and dispatches scry_artifact_publish for a managed conversation session', async () => {
     const managedKey = conversationAttentionKey('conversation-artifact')
-    exec('session.create', 'managed-session', { sessionKey: managedKey, provider: 'codex', profile: null, cwd: '/w' })
+    exec('session.create', 'managed-session', { sessionKey: managedKey, provider: 'codex', profile: null, cwd: dir })
     exec('run.submit', 'managed-run', {
-      runId: 'run-managed', sessionKey: managedKey, provider: 'codex', profile: null, cwd: '/w',
+      runId: 'run-managed', sessionKey: managedKey, provider: 'codex', profile: null, cwd: dir,
       claimMode: 'immediate', promptPreview: 'design'
     })
-    const service = await startDaemonInjectionService({ userDataDir: dir, authority: () => ({ sink, subscribeHub: hub }) })
+    const service = await startDaemonInjectionService({ userDataDir: dir, authority: () => authority })
     services.push(service)
     const injection = await service.ensure({
       sessionKey: managedKey, projectionKeys: ['conversation-artifact'],
@@ -139,8 +149,20 @@ describe('the injection service registers the session group', () => {
     expect(published, JSON.stringify(published)).toMatchObject({ code: 'invalid_request' })
   })
 
+  it('refuses sends without a trust snapshot even when the group can serve reads', async () => {
+    const service = await startDaemonInjectionService({ authority: () => ({ sink, subscribeHub: authority.subscribeHub }) })
+    services.push(service)
+    const injection = await service.ensure({ sessionKey: 'sess-a', providerSessionKey: 'psess-no-gate', providerId: 'codex' })
+    const pending = sink.listOutbox()
+    const refused = await call(injection!.url!, injection!.credential, 'scry_session_send', {
+      sessionKey: 'sess-b', message: 'not authorized', clientRequestId: 'req-no-gate'
+    })
+    expect(refused).toMatchObject({ code: 'orchestration_unavailable' })
+    expect(sink.listOutbox()).toEqual(pending)
+  })
+
   it('serves the session tools and sends once the authority is there', async () => {
-    const service = await startDaemonInjectionService({ authority: (): SessionMessagingAuthority => ({ sink, subscribeHub: hub }) })
+    const service = await startDaemonInjectionService({ authority: () => authority })
     services.push(service)
     const injection = await service.ensure({ sessionKey: 'sess-a', providerSessionKey: 'psess-a', providerId: 'codex' })
     expect(injection?.url).toBeTruthy()
@@ -152,6 +174,8 @@ describe('the injection service registers the session group', () => {
       clientRequestId: 'req-1'
     })
     expect(sent, JSON.stringify(sent)).toMatchObject({ status: 'accepted', hop: 1, grantId: 'grant:g-ab' })
+    const baseline = sink.getMeta(`mcp-trust-baseline:${sent.runId}`)
+    expect(JSON.parse(baseline ?? 'null')).toMatchObject({ available: true, cwd: dir, providerId: 'codex' })
   })
 
   it('waits for an authority that arrives late, inside the ceiling', async () => {
@@ -159,7 +183,7 @@ describe('the injection service registers the session group', () => {
     // real wait can reach it. Wall-clock delays let other async work hide the behaviour.
     let probes = 0
     const service = await startDaemonInjectionService({
-      authority: () => (++probes >= 3 ? { sink, subscribeHub: hub } : undefined),
+      authority: () => (++probes >= 3 ? authority : undefined),
       authorityWaitMs: 500
     })
     services.push(service)
@@ -178,7 +202,7 @@ describe('the injection service registers the session group', () => {
     // must serve the tools: a throw here would reach the run as "no injection at all".
     let probes = 0
     const service = await startDaemonInjectionService({
-      authority: () => (++probes >= 3 ? { sink, subscribeHub: hub } : undefined),
+      authority: () => (++probes >= 3 ? authority : undefined),
       authorityWaitMs: 500
     })
     services.push(service)
@@ -200,7 +224,7 @@ describe('the injection service registers the session group', () => {
     const first = await service.ensure({ sessionKey: 'sess-a', providerSessionKey: 'psess-early', providerId: 'codex' })
     const refused = await callRaw(first!.url!, first!.credential, 'scry_session_send')
     expect(refused.error, JSON.stringify(refused)).toBeTruthy()
-    ready = { sink, subscribeHub: hub }
+    ready = authority
     const second = await service.ensure({ sessionKey: 'sess-a', providerSessionKey: 'psess-second', providerId: 'codex' })
     const sent = await call(second!.url!, second!.credential, 'scry_session_send', {
       sessionKey: 'sess-b',

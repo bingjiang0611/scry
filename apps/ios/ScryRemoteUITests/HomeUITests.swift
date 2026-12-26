@@ -467,6 +467,37 @@ final class SheetUITests: XCTestCase {
     XCTAssertEqual(app.staticTexts["fixture-effort"].label, "最大")
   }
 
+  func testRotomKeepsItsModelsAndRequiresAnExplicitPermission() {
+    launch("home", extra: ["-uiRefreshFeedback"])
+    let input = app.descendants(matching: .any)["message-input"].firstMatch
+    input.tap()
+    input.typeText("Rotom draft")
+    app.buttons["收起键盘"].tap()
+    option("Agent：").tap()
+    let rotom = option("Rotom")
+    XCTAssertTrue(rotom.waitForExistence(timeout: 5))
+    XCTAssertTrue(rotom.label.contains("rotom:default"))
+    rotom.tap()
+    let access = app.buttons["permission-recovery-button"]
+    XCTAssertTrue(access.waitForExistence(timeout: 5))
+    XCTAssertEqual(app.buttons.matching(identifier: "permission-recovery-button").count, 1)
+    XCTAssertTrue(access.label.contains("本机完全访问"))
+    XCTAssertFalse(app.buttons["send-button"].isEnabled)
+    XCTAssertFalse(app.buttons["使用默认设置"].exists)
+    access.tap()
+    XCTAssertTrue(app.buttons["permission-control"].label.contains("本机完全访问"))
+    XCTAssertTrue(app.buttons["send-button"].isEnabled)
+    openModel()
+    let picker = app.buttons["model-picker"]
+    picker.tap()
+    XCTAssertTrue(option("示例模型 C").waitForExistence(timeout: 5))
+    XCTAssertFalse(option("示例模型 A").exists)
+    option("示例模型 C").tap()
+    XCTAssertTrue(picker.label.contains("示例模型 C"))
+    app.otherElements["PopoverDismissRegion"].coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.2)).tap()
+    XCTAssertEqual(input.value as? String, "Rotom draft")
+  }
+
   func testProviderWithoutEffortsDoesNotInventASegment() {
     launch("home", extra: ["-uiRefreshFeedback"])
     option("Agent：").tap()

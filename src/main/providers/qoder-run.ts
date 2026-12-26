@@ -167,9 +167,6 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
     const mcp = qoderMcpLaunch(request.mcpExecution, request.orchestration)
     mcpLaunch = mcp
     recordRunStage(request.runId, 'qoderConfigWritten')
-    // The CLI consumes this stream as soon as the transport starts, so the
-    // attempt observation must precede query(), not the transcript read.
-    history.attempting(outgoingText)
     // R3: everything the SDK keeps from the opening turn must be read through the session's slot, or
     // the second turn's permission questions are answered by the finished first turn. Without a pool
     // the run still owns a slot: one process, one turn, the same indirection.
@@ -287,6 +284,13 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
         stopped: true, status: 'interrupted', mcp: undefined }
     }
     if (lease) {
+      // Waiting for the session and starting its daemon have not sent a prompt yet.
+      try {
+        history.attempting(outgoingText)
+      } catch (error) {
+        await lease.release()
+        throw error
+      }
       liveLease = lease
       turnSlot = lease.turn
       lease.turn.current = bindings
@@ -306,7 +310,10 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
       // C2: the kept session takes mid-turn input, so steer is native here rather than a restart.
       request.emit(qoderSteerCapability(request.runId, lease.key, newId(), new Date().toISOString()))
     } else {
-      const prompt = livePrompt(outgoingText, submittedUserUuid, () => recordRunStage(request.runId, 'qoderPromptSent'))
+      const prompt = livePrompt(outgoingText, submittedUserUuid, () => {
+        history.attempting(outgoingText)
+        recordRunStage(request.runId, 'qoderPromptSent')
+      })
       releaseProviderPrompt = prompt.release
       q = await openQuery(prompt.stream)
       if (!q) {

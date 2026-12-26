@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3'
-import { ORCHESTRATION_MIGRATIONS, ORCHESTRATION_PROJECTION_SCHEMA_VERSION } from './schema'
+import {
+  normalizeManagedWakeCancelReason,
+  ORCH_WAKE_CANCEL_REASON_SQL_FUNCTION,
+  ORCHESTRATION_MIGRATIONS,
+  ORCHESTRATION_PROJECTION_SCHEMA_VERSION
+} from './schema'
 import { OrchestrationStoreError } from './types'
 
 export interface MigrateOrchestrationOptions {
@@ -22,6 +27,12 @@ export function migrateOrchestrationDatabase(
       `Orchestration database schema version ${version} is newer than supported version ${migrations.length}`
     )
   }
+
+  db.function(
+    ORCH_WAKE_CANCEL_REASON_SQL_FUNCTION,
+    { deterministic: true },
+    (reason: unknown) => normalizeManagedWakeCancelReason(reason)
+  )
 
   while (version < migrations.length) {
     const nextVersion = version + 1

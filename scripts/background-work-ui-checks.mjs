@@ -90,7 +90,12 @@ export async function exercise() {
   check(piDone.querySelector('.background-work-name').textContent === 'worker', 'Pi child identity changed after turn completion')
   check(piDone.querySelector('.background-work-state').textContent === '等待结果', 'Pi child task no longer reports its observed waiting state')
   check(!piDone.querySelector('button'), 'Pi task exposed a stop control after the main turn completed')
-  return { compactDisclosure: true, viewport: [innerWidth, innerHeight], waitingWithoutSkeleton: true, stopAcknowledgmentNotTerminal: true, targetedStop: true, quietNotFailure: true, resumeAndArchive: true, unknownVersion: true, piWaitAndResume: true }
+  click('#rotom-run')
+  await wait(() => status() === '等待子 Agent')
+  check(document.querySelector('.background-work-provider').textContent === 'Rotom', 'Rotom Provider attribution missing')
+  check(document.querySelector('.background-work-state').textContent === '运行中', 'Running Rotom subtask is not reported as running')
+  check(!document.querySelector('.background-work-panel').innerText.includes('等待结果'), 'Running subtask was shown as waiting for a result')
+  return { compactDisclosure: true, viewport: [innerWidth, innerHeight], waitingWithoutSkeleton: true, stopAcknowledgmentNotTerminal: true, targetedStop: true, quietNotFailure: true, resumeAndArchive: true, unknownVersion: true, piWaitAndResume: true, rotomRunning: true }
 }
 
 export async function exerciseCompactCard(win) {

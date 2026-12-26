@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
+import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { listPendingUsageLimits } from '../host-runtime/orchestration/usage-limit-store'
 import { createAuthorityRunTerminalHandler } from './orchestration-run-terminal'
 import { createUsageLimitScheduler } from './usage-limit-scheduler'
@@ -21,32 +22,46 @@ function harness() {
   const userData = mkdtempSync(join(tmpdir(), 'scry-usage-terminal-'))
   dirs.push(userData)
   const sink = EventSink.open({ userDataDir: userData })
-  sink.execute({
-    type: 'session.create', commandId: 'create-1', actor: 'system', scope: 'system', at: 1,
-    payload: { sessionKey: 'native-1', provider: 'codex', profile: null, cwd: '/w' }
-  } as never)
-  const run = submitAgentWake(sink, {
-    taskId: 'task-1', sessionKey: 'native-1', provider: 'codex', profile: null, cwd: '/w', prompt: '继续'
-  }, 10)
-  const armed: number[] = []
-  const scheduler = createUsageLimitScheduler({
-    db: () => sink.handle.db, sink: () => sink, settings: () => ({ autoResume: true }),
-    now: () => now, schedule: (_fn, ms) => { armed.push(ms); return {} }
-  })
-  const terminalWriteback: string[] = []
-  const handler = createAuthorityRunTerminalHandler({
-    engine: {
-      recordProgress: vi.fn(),
-      recordTerminal: (input: { runId: string }) => { terminalWriteback.push(input.runId) }
-    },
-    liveRunMeta: () => undefined,
-    resolveCanonical: (runId) => runId,
-    schedule: () => {},
-    evidenceFor: () => ['provider'],
-    releaseRun: () => {},
-    onProviderFailure: createQuotaFailureHook(() => sink, () => scheduler, () => now)
-  })
-  return { sink, runId: run.runId!, armed, scheduler, handler, terminalWriteback }
+  try {
+    const payload = { sessionKey: 'native-1', provider: 'codex', profile: null, cwd: '/w' }
+    const created = sink.execute({
+      type: 'session.create', commandId: 'create-1', actor: 'system', scope: 'system', at: 1,
+      payload, payloadSha256: sha256Hex(canonicalJson(payload))
+    })
+    expect(created.kind).toBe('accepted')
+    expect(sink.getSession('native-1')).toMatchObject({
+      sessionKey: 'native-1', provider: 'codex', profile: null, cwd: '/w'
+    })
+    const run = submitAgentWake(sink, {
+      taskId: 'task-1', sessionKey: 'native-1', provider: 'codex', profile: null, cwd: '/w', prompt: '继续'
+    }, 10)
+    expect(run.status).toBe('recorded')
+    expect(sink.getRun(run.runId!)).toMatchObject({
+      runId: run.runId, sessionKey: 'native-1', provider: 'codex', profile: null, cwd: '/w'
+    })
+    const armed: number[] = []
+    const scheduler = createUsageLimitScheduler({
+      db: () => sink.handle.db, sink: () => sink, settings: () => ({ autoResume: true }),
+      now: () => now, schedule: (_fn, ms) => { armed.push(ms); return {} }
+    })
+    const terminalWriteback: string[] = []
+    const handler = createAuthorityRunTerminalHandler({
+      engine: {
+        recordProgress: vi.fn(),
+        recordTerminal: (input: { runId: string }) => { terminalWriteback.push(input.runId) }
+      },
+      liveRunMeta: () => undefined,
+      resolveCanonical: (runId) => runId,
+      schedule: () => {},
+      evidenceFor: () => ['provider'],
+      releaseRun: () => {},
+      onProviderFailure: createQuotaFailureHook(() => sink, () => scheduler, () => now)
+    })
+    return { sink, runId: run.runId!, armed, scheduler, handler, terminalWriteback }
+  } catch (error) {
+    sink.close()
+    throw error
+  }
 }
 
 // C4: the daemon path end to end — a failed run whose text is a quota writes the pending resume and
@@ -112,6 +127,7 @@ describe('terminal writeback hook', () => {
       expect(asked).toEqual(['terminal', `writeback:${h.runId}`])
     } finally {
       h.scheduler.stop()
+      h.sink.close()
     }
   })
 })

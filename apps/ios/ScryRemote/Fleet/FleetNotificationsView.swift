@@ -33,7 +33,7 @@ struct FleetNotificationsView: View {
           FleetNoticeBanner(store: store)
           FleetProvenanceLine(host: hostLabel)
           controls
-          if case let .loaded(_) = store.notifications {
+          if case .loaded = store.notifications {
             Text(store.confirmedUnread.map(FleetCopy.unreadSummary) ?? FleetCopy.unreadUnavailable)
               .font(Typography.meta).foregroundStyle(Palette.dim)
               .padding(.horizontal, 16)

@@ -5,7 +5,7 @@ import {
   updateComposerDraft, type ComposerDraft, type ComposerPendingSubmission
 } from './composer-drafts'
 import {
-  DURABLE_WRITE_FAILED, clearPendingSubmission, dispatchedDraft, runSubmission, settleOwnedPending
+  DURABLE_WRITE_FAILED, clearPendingSubmission, continuePendingSubmission, dispatchedDraft, runSubmission, settleOwnedPending
 } from './composer-pending'
 
 afterEach(() => vi.useRealTimers())
@@ -223,5 +223,28 @@ describe('preview URL lifetime', () => {
       draft => ({ ...draft, attachments: [] })).drafts)
     expect(revoke).toHaveBeenCalledTimes(1)
     expect(revoke).toHaveBeenCalledWith('blob:shared.png')
+  })
+
+  it('continues an unknown Rotom submission with its registered profile instead of refusing the Provider', async () => {
+    const pending = {
+      ...pendingReceipt('cmd-rotom-12345678'),
+      target: { providerId: 'rotom', agentProfileId: 'rotom:default', permissionMode: 'full_access' },
+      expectedContinuationKey: 'identity:rotom:rotom:default'
+    }
+    const drafts = store(new Map([['draft', { input: '', attachments: [], pending }]]))
+    const persistence = persistComposerDraftStore(drafts, () => true)
+    const send = vi.fn(async (_request: ConversationSendRequest) => ({
+      status: 'accepted' as const, runId: 'run-rotom', disposition: 'created' as const
+    }))
+    try {
+      const result = await continuePendingSubmission({ draftStore: drafts, draftKey: 'draft', send })
+      expect(result).toMatchObject({ status: 'sent', commandId: 'cmd-rotom-12345678' })
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(send.mock.calls[0]![0]).toMatchObject({
+        providerId: 'rotom', agentProfileId: 'rotom:default', permissionMode: 'full_access'
+      })
+    } finally {
+      persistence.dispose()
+    }
   })
 })

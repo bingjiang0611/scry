@@ -55,7 +55,9 @@ export const sessionMessagingLocalOps: DaemonLocalOpGroup = (deps) => {
 
     'sessionMessaging:revoke': (async (...args: unknown[]) => {
       const input = objectArg(args)
-      return admin().revoke(string(input, 'grantId'))
+      const result = admin().revoke(string(input, 'grantId'))
+      if (result.revoked) deps.pumpOrchestration?.()
+      return result
     }) as LocalOpHandler,
 
     'sessionMessaging:setEnabled': (async (...args: unknown[]) => {
@@ -65,7 +67,9 @@ export const sessionMessagingLocalOps: DaemonLocalOpGroup = (deps) => {
         sessionKey: string(input, 'sessionKey'),
         enabled: input.enabled
       }
-      return await admin().setEnabled(change)
+      const result = await admin().setEnabled(change)
+      deps.pumpOrchestration?.()
+      return result
     }) as LocalOpHandler,
 
     'sessionMessaging:stopAll': (async (...args: unknown[]) => {

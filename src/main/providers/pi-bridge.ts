@@ -25,6 +25,7 @@ export interface PiBridgeCapabilities {
   inspect: boolean
   resultDelivery: boolean
   stop: boolean
+  stopAttempt?: boolean
   status: boolean
   liveness: boolean
   hostDelivery?: boolean
@@ -66,13 +67,14 @@ function isCapabilities(value: unknown): PiBridgeCapabilities | undefined {
   return {
     snapshot: flag('snapshot'), inspect: flag('inspect'), resultDelivery: flag('resultDelivery'),
     stop: flag('stop'), status: flag('status'), liveness: flag('liveness'),
-    ...(flag('hostDelivery') ? { hostDelivery: true } : {})
+    ...(flag('stop') && flag('stopAttempt') ? { stopAttempt: true } : {}),
+    ...(typeof raw.hostDelivery === 'boolean' ? { hostDelivery: raw.hostDelivery } : {})
   }
 }
 
 function sameCapabilities(a: PiBridgeCapabilities, b: PiBridgeCapabilities): boolean {
   return a.snapshot === b.snapshot && a.inspect === b.inspect && a.resultDelivery === b.resultDelivery &&
-    a.stop === b.stop && a.status === b.status && a.liveness === b.liveness &&
+    a.stop === b.stop && a.stopAttempt === b.stopAttempt && a.status === b.status && a.liveness === b.liveness &&
     a.hostDelivery === b.hostDelivery
 }
 
@@ -239,7 +241,10 @@ export class PiBridgeChannel {
   request(op: 'ping' | 'probeIdle' | 'readTasks' | 'inspect' | 'stop', params: Record<string, unknown>, timeoutMs = PI_BRIDGE_PROBE_TIMEOUT_MS): Promise<PiBridgeReply> {
     if (this.#closed) return Promise.resolve({ ok: false, error: { code: 'closed', message: 'bridge channel closed' } })
     const requestId = randomBytes(16).toString('hex')
-    const body = JSON.stringify({ v: 1, requestId, op, params })
+    const body = JSON.stringify({
+      v: 1, requestId, op, params,
+      ...(op === 'stop' ? { instanceId: this.#instanceId, sessionId: this.#sessionId } : {})
+    })
     const target = join(this.#dir, `req-${requestId}.json`)
     const temporary = join(this.#dir, `.tmp-${requestId}`)
     return new Promise((resolve) => {

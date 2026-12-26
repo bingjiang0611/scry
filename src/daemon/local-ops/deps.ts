@@ -57,6 +57,7 @@ export interface DaemonLocalEndpointDeps {
   subscribe?: NonNullable<import('../../main/remote/host-local-ops').LocalEndpointHandlers['subscribe']>
   /** D1: the projection read, plus the one session lookup, so the App can show the host's queue. */
   orchestrationReader?: () => import('../../host-runtime/orchestration/native-session-lookup').SessionReader | undefined
+  runAdmission?: () => import('../trusted-run').TrustedRunAuthority | undefined
   /** C4: the explicit "继续" is an outbox write, so its handler needs the dispatcher's pump. */
   pumpOrchestration?: () => void
   /** D1: hold a queued entry, ask the live run, then apply its answer — two host transactions. */
@@ -86,6 +87,7 @@ export interface DaemonSessionLinks {
   ) => Promise<boolean>
   prepareConversationDeletion?: (conversation: Conversation) => Promise<ConversationDeletionPreview>
   sideChatCascade?: SideChatCascade
+  resumeDelegationDraftCleanup?: () => Promise<number>
 }
 
 export type DaemonLocalGroupDeps = DaemonLocalEndpointDeps & { links: DaemonSessionLinks }

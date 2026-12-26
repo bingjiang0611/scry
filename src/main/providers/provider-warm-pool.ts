@@ -6,6 +6,7 @@
 // Nothing is answered from the parked process's earlier result - every read
 // still sends the same live queries, so a warm entry saves startup cost only.
 export interface WarmPoolScope {
+  providerId?: string
   profileId: string
   cwd: string
 }
@@ -31,6 +32,7 @@ interface WarmEntry<V> {
 export interface WarmPoolInvalidation {
   cwd: string
   profileId?: string
+  providerId?: string
 }
 
 export function providerWarmKey(parts: Readonly<Record<string, string | undefined>>): string {
@@ -91,7 +93,9 @@ export class ProviderWarmPool<V> {
   // must not cost every other workspace its warm process.
   async invalidate(match: WarmPoolInvalidation): Promise<void> {
     const matched = [...this.#entries]
-      .filter(([, entry]) => entry.scope.cwd === match.cwd && (match.profileId === undefined || entry.scope.profileId === match.profileId))
+      .filter(([, entry]) => entry.scope.cwd === match.cwd &&
+        (match.providerId === undefined || entry.scope.providerId === match.providerId) &&
+        (match.profileId === undefined || entry.scope.profileId === match.profileId))
     await Promise.all(matched.map(async ([key, entry]) => {
       this.#entries.delete(key)
       clearTimeout(entry.idle)

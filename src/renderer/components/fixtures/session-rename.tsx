@@ -7,7 +7,7 @@ import '../../styles.css'
 const initial: ProjectMeta[] = [{ cwd: '/fixture', name: 'Fixture', mtime: 1, sessions: [
   { sessionId: 'q1', externalSessionId: 'q1', providerId: 'qoder', preview: '完整的会话标题应该自动换行而不是再次省略，包含实现方案、验证结果以及后续计划。'.repeat(3), mtime: 1, count: 1 },
   { sessionId: 'p1', externalSessionId: 'p1', providerId: 'pi', agentProfileId: 'pi-a', preview: '置顶标题', mtime: 1, count: 1, pinnedAt: 1 }
-] }]
+], conversations: [{ id: 'redacted', title: '[prompt redacted]', cwd: '/fixture', revision: 1, turnCount: 1 }] }]
 let picks = 0
 let calls = 0
 let fail = true
@@ -16,6 +16,7 @@ let savedIdentity = ''
 function Fixture() {
   const [projects, setProjects] = useState(initial)
   return <Sidebar projects={projects} activeCwd="/fixture" onNewChat={() => {}} onPick={() => { picks++ }}
+    onRenameConversation={async () => { calls++ }}
     onTogglePin={() => {}} onArchive={() => {}} onRenameSession={async (cwd, session, title) => {
       calls++
       savedIdentity = `${cwd}:${session.providerId}:${session.agentProfileId ?? ''}:${session.sessionId}`
@@ -190,5 +191,17 @@ async function run(): Promise<void> {
   await wait(() => !document.querySelector('[role="dialog"]'))
   assert(savedIdentity === '/fixture:pi:pi-a:p1', 'Pi profile identity must be preserved')
   assert(button('会话操作：Pi 新标题'), 'pinned title updates')
+
+  const conversation = document.querySelector<HTMLButtonElement>('[data-conversation-id="redacted"]')!
+  conversation.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  await wait(() => !!document.querySelector('[role="menu"]'))
+  button('重命名').click()
+  await wait(() => !!input())
+  assert(input().value === '' && button('保存').disabled, 'redacted title must not become an editable or savable name')
+  type('新标题')
+  await wait(() => !button('保存').disabled)
+  button('取消').click()
+  await wait(() => !document.querySelector('[role="dialog"]'))
+  assert(calls === 3, 'cancelling a rename must preserve the managed conversation')
 }
 void run().then(() => console.log('SCRY_RENAME_TEST_OK')).catch((error) => console.error('SCRY_RENAME_TEST_FAILED', String(error)))

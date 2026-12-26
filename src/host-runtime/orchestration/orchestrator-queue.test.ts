@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { sha256Hex } from './canonical-json'
+import { canonicalJson, sha256Hex } from './canonical-json'
 import { decide, type OrchestrationCommand, type OrchestratorReadView } from './orchestrator'
 
 const PEER_A = `peer:${'a'.repeat(64)}`
@@ -169,4 +169,68 @@ it('D1: a queued submit carries no pending TTL', () => {
   expect(decision.kind).toBe('accepted')
   if (decision.kind !== 'accepted') return
   expect(decision.effects[0]).toMatchObject({ kind: 'provider.run.start', state: 'pending', expiresAt: null })
+})
+
+function queuedView(run: Record<string, unknown>): OrchestratorReadView {
+  return {
+    ...view(),
+    getRun: (runId: string) => (runId === run.runId ? run as never : undefined)
+  } as unknown as OrchestratorReadView
+}
+
+function queueEdit(runId: string, actor: string, payload: Record<string, unknown>, commandId = 'cmd-edit'): OrchestrationCommand {
+  const full = { runId, ...payload }
+  return {
+    type: 'run.queue_edit',
+    commandId,
+    actor,
+    scope: actor === 'system' ? 'system' : 'local',
+    at: 4_000,
+    payloadSha256: sha256Hex(canonicalJson(full)),
+    payload: full
+  } as unknown as OrchestrationCommand
+}
+
+it('F41: refuses a queue edit of a managed delegation wake that carries no refs', () => {
+  const wake = {
+    ...busyRun(),
+    runId: 'delegation-wake',
+    lifecycle: 'queued' as const,
+    queuePosition: 1,
+    origin: 'agent' as const,
+    intentCommandId: 'agent-wake:delegation:parent-run:1'
+  }
+  const decision = decide(queueEdit('delegation-wake', 'system', {
+    promptPreview: '改掉唤醒',
+    userTextPreview: '改掉唤醒',
+    body: { storage: 'inline', sha256: sha256Hex('改掉唤醒'), bytes: 12, inline: '改掉唤醒' }
+  }), queuedView(wake))
+  expect(decision).toMatchObject({ kind: 'rejected', reason: 'invalid_target' })
+})
+
+it('F41: keeps ordinary queue edits accepted and allows a wake rewrite that carries refs', () => {
+  const ordinary = {
+    ...busyRun(),
+    runId: 'ordinary-run',
+    lifecycle: 'queued' as const,
+    queuePosition: 1,
+    intentCommandId: 'cmd-submit-ordinary'
+  }
+  expect(decide(queueEdit('ordinary-run', 'system', { promptPreview: '新正文' }), queuedView(ordinary)).kind).toBe('accepted')
+
+  const wake = {
+    ...busyRun(),
+    runId: 'delegation-wake',
+    lifecycle: 'queued' as const,
+    queuePosition: 1,
+    origin: 'agent' as const,
+    intentCommandId: 'agent-wake:delegation:parent-run:1'
+  }
+  const accepted = decide(queueEdit('delegation-wake', 'system', {
+    promptPreview: '合并后的唤醒',
+    delegationRefs: ['result:task-1@5']
+  }), queuedView(wake))
+  expect(accepted.kind).toBe('accepted')
+  if (accepted.kind !== 'accepted') return
+  expect(accepted.events[0]?.payload?.delegationRefs).toEqual(['result:task-1@5'])
 })

@@ -3,7 +3,8 @@ import { unavailableProviderDescriptor, type ProviderDescriptor, type ProviderHe
 import type { ProviderCompatibilityAdvisory } from '../shared/provider-compatibility'
 import { providerIdForAgentId } from '../shared/runtime'
 import type { DetectedAgent } from './claude-locate'
-import { registeredPiProfileId, undetectedPiProfiles, type PiAgentProfile } from './pi-agent-profiles'
+import { profileProviderId, registeredPiProfileId, undetectedPiProfiles, type CatalogPiProfile, type PiAgentProfile } from './pi-agent-profiles'
+import { isRotomAgentProfileId } from '../shared/runtime'
 
 export type ProviderDetectionResult = DetectedAgent & {
   agentProfileId?: string
@@ -78,7 +79,7 @@ interface ComposeProviderDetectionOptions {
    * Every stored Pi profile with its canonical executable. It supplies the registered
    * profile of a detected launcher and the entries discovery did not detect itself.
    */
-  storedPiProfiles: PiAgentProfile[]
+  storedPiProfiles: CatalogPiProfile[]
   probeStoredPiProfile: (profile: PiAgentProfile) => Promise<VersionProbeResult>
   /**
    * 版本兼容性判定器。descriptor 上的 advisory 来自 adapter 自己知道的版本，而本机真实
@@ -95,18 +96,21 @@ interface ComposeProviderDetectionOptions {
  */
 export function fastProviderDetectionResults(
   detected: DetectedAgent[],
-  storedPiProfiles: PiAgentProfile[]
+  storedPiProfiles: CatalogPiProfile[]
 ): ProviderDetectionResult[] {
   const agents = detected.flatMap((agent): ProviderDetectionResult[] => {
     const providerId = providerIdForAgentId(agent.id)
     if (!providerId) return []
-    if (providerId !== 'pi') return [agent]
-    const agentProfileId = registeredPiProfileId(agent, storedPiProfiles)
+    if (providerId !== 'pi' && providerId !== 'rotom') return [agent]
+    const agentProfileId = providerId === 'rotom'
+      ? (isRotomAgentProfileId(agent.id) ? agent.id : agent.id === 'rotom' ? 'rotom:default' : undefined)
+      : registeredPiProfileId(agent, storedPiProfiles.filter((profile) => profileProviderId(profile) === 'pi'))
     return [{ ...agent, ...(agentProfileId ? { agentProfileId } : {}),
       runtimeProvider: 'pi_rpc' as const, transport: 'JSONL RPC subprocess' }]
   })
   return [...agents, ...undetectedPiProfiles(storedPiProfiles, agents).map((profile) => ({
     id: profile.id,
+    registrationId: profile.registrationId,
     name: profile.label,
     bin: basename(profile.executable),
     path: profile.executable,
@@ -164,10 +168,14 @@ export async function composeProviderDetectionResults({
         })()
       }]
     }
-    const agentProfileId = providerId === 'pi' ? registeredPiProfileId(agent, storedPiProfiles) : undefined
+    const agentProfileId = providerId === 'pi'
+      ? registeredPiProfileId(agent, storedPiProfiles.filter((profile) => profileProviderId(profile) === 'pi'))
+      : providerId === 'rotom'
+        ? (isRotomAgentProfileId(agent.id) ? agent.id : agent.id === 'rotom' ? 'rotom:default' : undefined)
+        : undefined
     return [{
       id: agent.id,
-      name: providerId === 'pi' ? agent.name : descriptor.label,
+      name: providerId === 'pi' || providerId === 'rotom' ? agent.name : descriptor.label,
       bin: agent.bin,
       path: agent.path,
       version: agent.version ?? descriptor.version,
@@ -194,10 +202,12 @@ export async function composeProviderDetectionResults({
   for (const profile of storedPiProfiles) {
     if (found.has(profile.id)) continue
     const versionProbe = await probeStoredPiProfile(profile)
-    const descriptor = descriptorByProvider.get('pi')
+    const providerId = profileProviderId(profile)
+    const descriptor = descriptorByProvider.get(providerId)
     if (!descriptor) continue
     agents.push({
       id: profile.id,
+      registrationId: profile.registrationId,
       name: profile.label,
       bin: basename(profile.executable),
       path: profile.executable,
@@ -210,7 +220,7 @@ export async function composeProviderDetectionResults({
         : descriptor.health ?? versionProbe.health,
       ...(descriptor.unavailableReason ? { unavailableReason: descriptor.unavailableReason } : {}),
       ...((): { compatibility?: ProviderCompatibilityAdvisory } => {
-        const advisory = advisoryFor('pi', versionProbe.version ?? descriptor.version, descriptor)
+        const advisory = advisoryFor(providerId, versionProbe.version ?? descriptor.version, descriptor)
         return advisory ? { compatibility: advisory } : {}
       })(),
       agentProfileId: profile.id

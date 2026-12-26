@@ -38,6 +38,12 @@ export interface RunSubmitPayload {
   promptPreview?: string
   userTextPreview?: string
   body?: PreparedBody
+  /** Structured model/effort selected for this launch, copied into the run projection. */
+  modelId?: string
+  modelProviderId?: string
+  effort?: string
+  /** Managed delegation wakes only: the structural ref keys this wake delivers. */
+  delegationRefs?: string[]
   claimMode: 'immediate' | 'queued'
   leaseOwner?: string
   pendingTtlMs?: number
@@ -71,6 +77,10 @@ export interface RunStopPayload {
   scope?: 'collaboration_member'
   reason?: string
   shadowOnly?: boolean
+  /** Delegation cancel: cascade only through the work subtree, not session-message runs. */
+  excludeSessionMessage?: boolean
+  /** Trusted delegation provenance used to attribute queue holds without parsing reason text. */
+  delegationTaskId?: string
 }
 
 export interface SessionStopSubtasksPayload {
@@ -154,6 +164,8 @@ export interface RunQueueEditPayload {
   promptPreview?: string
   userTextPreview?: string
   body?: PreparedBody
+  /** Managed delegation wakes only: the structural ref keys the edited wake carries. */
+  delegationRefs?: string[]
   intentDetailSha256?: string
 }
 
@@ -213,6 +225,7 @@ export interface RunEffectResultPayload {
   transcript?: Evidence<string>
   nativeSessionId?: string
   attachNative?: true
+  legacyRotomFrom?: string
   catalogRunId?: string
   bindingId?: string
   questionId?: string
@@ -249,6 +262,52 @@ export interface SessionCreatePayload {
   parentSessionKey?: string | null
   rootSessionKey?: string | null
   lineage?: SessionLineage | null
+}
+
+export interface SessionDelegatePayload {
+  delegationId: string
+  parentSessionKey: string
+  parentRunId: string
+  callerActor: string
+  clientRequestId: string
+  intentSha256: string
+  childSessionKey: string
+  firstRunId: string
+  title: string
+  taskSha256: string
+  body: PreparedBody
+  target: {
+    providerId: string
+    agentProfileId: string | null
+    runtimeProvider: string | null
+    model?: { id: string; providerId?: string }
+    effort?: string
+    permissionMode: AgentPermissionMode
+    cwd: string
+    workspaceKey: string
+  }
+  callerPermissionMode: AgentPermissionMode
+  hop: number
+}
+
+export interface SessionDelegationCompletePayload {
+  delegationId: string
+  grantId: string
+  /** The first-turn request body, already prepared by the host from the stored task text. */
+  runBody?: PreparedBody
+}
+
+export interface SessionDelegationFailPayload {
+  delegationId: string
+  reason: string
+}
+
+/** Records that the recipient consumed one delegated ref (a result claim or a blocker notice). */
+export interface DelegationConsumePayload {
+  parentRunId: string
+  refKey: string
+  /** The terminal task run that produced a result claim. */
+  resultRunId?: string
 }
 
 export interface SessionRenamePayload {
@@ -388,6 +447,10 @@ export type OrchestrationCommand =
   | (BaseCommand & { type: 'turn.record_delivery'; payload: TurnRecordDeliveryPayload })
   | (BaseCommand & { type: 'question.answer'; payload: QuestionAnswerPayload })
   | (BaseCommand & { type: 'session.create'; payload: SessionCreatePayload })
+  | (BaseCommand & { type: 'session.delegate'; payload: SessionDelegatePayload })
+  | (BaseCommand & { type: 'session.delegation.complete'; payload: SessionDelegationCompletePayload })
+  | (BaseCommand & { type: 'session.delegation.fail'; payload: SessionDelegationFailPayload })
+  | (BaseCommand & { type: 'delegation.consume'; payload: DelegationConsumePayload })
   | (BaseCommand & { type: 'session.rename'; payload: SessionRenamePayload })
   | (BaseCommand & { type: 'session.pin'; payload: SessionTogglePayload })
   | (BaseCommand & { type: 'session.unpin'; payload: SessionTogglePayload })

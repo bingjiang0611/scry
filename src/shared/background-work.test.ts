@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { backgroundWorkByRun, backgroundWorkForRun, conversationBackgroundWork, type BackgroundTask, type BackgroundWork } from './background-work'
+import { backgroundWorkByRun, backgroundWorkForRun, conversationBackgroundWork, isActiveBackgroundTask, type BackgroundTask, type BackgroundWork } from './background-work'
 
 const task = (overrides: Partial<BackgroundTask>): BackgroundTask => ({
   taskId: 'task', toolUseId: 'call', tool: 'Agent', description: 'worker', observedAt: 0,
@@ -59,5 +59,26 @@ describe('background work attribution', () => {
     const merged = conversationBackgroundWork({ 'run-1': running, 'run-2': finished }, 'conv-1', 'run-2')
     expect(merged).toMatchObject({ phase: 'waiting', tasks: [{ taskId: 'old' }], conversationId: 'conv-1' })
     expect(conversationBackgroundWork({ 'run-1': running, 'run-2': finished }, 'conv-1')).toBeDefined()
+  })
+
+  it('keeps lost tasks inactive without relabeling legacy unconfirmed rows', () => {
+    const lost = work({
+      tasks: [task({ taskId: 'lost-task', originRunId: 'run-a', state: 'lost' })],
+      taskStop: 'available'
+    })
+    expect(isActiveBackgroundTask(lost.tasks[0]!)).toBe(false)
+    expect(backgroundWorkForRun(lost, 'run-a')).toMatchObject({ phase: 'inactive', taskStop: 'unavailable' })
+    const legacy = task({ taskId: 'legacy', originRunId: 'run-a', state: 'running', status: 'unconfirmed' })
+    expect(isActiveBackgroundTask(legacy)).toBe(false)
+    expect(backgroundWorkForRun(work({ tasks: [legacy], taskStop: 'available' }), 'run-a'))
+      .toMatchObject({ phase: 'inactive', taskStop: 'unavailable' })
+  })
+
+  it('keeps Rotom attribution and provider identity on run projections', () => {
+    const rotom = work({ providerId: 'rotom' })
+    expect(backgroundWorkForRun(rotom, 'run-a')).toMatchObject({
+      providerId: 'rotom', tasks: [{ taskId: 'a' }], taskStop: 'available'
+    })
+    expect(backgroundWorkByRun(rotom).map((entry) => entry.work.providerId)).toEqual(['rotom', 'rotom'])
   })
 })

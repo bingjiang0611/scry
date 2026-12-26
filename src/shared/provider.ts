@@ -1,15 +1,9 @@
 import type { ProviderCompatibilityAdvisory } from './provider-compatibility.js'
-import { runtimeProviderForProviderId, type RuntimeProvider } from './runtime.js'
+import { runtimeProviderForProviderId, type ProviderId, type RuntimeProvider } from './runtime.js'
 import type { McpLiveStatus } from './trace.js'
 
-export const PROVIDER_IDS = ['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity'] as const
-export type ProviderId = typeof PROVIDER_IDS[number]
+export { isProviderId, PROVIDER_IDS, type ProviderId } from './runtime-types.js'
 export type SessionProviderId = ProviderId | 'legacy_unknown'
-const PROVIDER_ID_SET: ReadonlySet<string> = new Set(PROVIDER_IDS)
-
-export function isProviderId(value: unknown): value is ProviderId {
-  return typeof value === 'string' && PROVIDER_ID_SET.has(value)
-}
 
 export type ProviderCapability = 'skills' | 'mcp' | 'commands' | 'account'
 
@@ -19,6 +13,7 @@ export const MCP_LIVE_CHECK_CANCEL: Record<ProviderId, { cancellable: true } | {
   codex: { cancellable: false, reason: 'Codex 的 MCP 检测在共享的 app-server 里运行，不能单独取消' },
   opencode: { cancellable: false, reason: 'OpenCode 的 MCP 检测在共享的 OpenCode server 里运行，不能单独取消' },
   pi: { cancellable: false, reason: 'Pi 没有 MCP 运行状态接口，只读取快照' },
+  rotom: { cancellable: false, reason: 'Rotom 没有 MCP 运行状态接口，只读取快照' },
   antigravity: { cancellable: false, reason: 'Antigravity 的 MCP 运行状态仅读取配置快照，不单独发起探活' }
 }
 
@@ -28,6 +23,7 @@ export const PROVIDER_REWIND_SUPPORT: Record<ProviderId, boolean> = {
   qoder: false,
   antigravity: false,
   pi: false,
+  rotom: false,
   claude: false
 }
 export const REWIND_UNSUPPORTED_PROVIDER = '该 Provider 不支持原生回退，倒回对话不会丢弃它仍会回答的轮次'
@@ -158,6 +154,7 @@ export const PROVIDER_LABELS: Record<ProviderId, string> = {
   qoder: 'Qoder',
   opencode: 'OpenCode',
   pi: 'Pi',
+  rotom: 'Rotom',
   antigravity: 'Antigravity'
 }
 
@@ -167,6 +164,7 @@ export const PROVIDER_TRANSPORTS: Record<ProviderId, string> = {
   qoder: 'Qoder Agent SDK',
   opencode: 'OpenCode server',
   pi: 'JSONL RPC subprocess',
+  rotom: 'JSONL RPC subprocess',
   antigravity: 'ACP (stdio)'
 }
 

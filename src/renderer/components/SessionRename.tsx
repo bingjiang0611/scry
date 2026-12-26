@@ -12,6 +12,7 @@ import { MOTION } from '../motion'
 import { Icon } from './primitives/Icon'
 import { ModalCloseButton } from './primitives/ModalCloseButton'
 import { MODAL_COPY } from '../constants/copy'
+import { isRedactionPlaceholder } from '../task-title'
 import { Button } from './primitives/Button'
 import { BusyLabel } from './primitives/BusyLabel'
 import { FieldMessage } from './primitives/FieldMessage'
@@ -114,7 +115,7 @@ export function SessionRenameDialog({ title, onSave, onClose }: {
   onSave: (title: string) => Promise<void>
   onClose: () => void
 }) {
-  const [name, setName] = useState(title)
+  const [name, setName] = useState(() => isRedactionPlaceholder(title) ? '' : title)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const pending = useRef(false)

@@ -43,10 +43,10 @@ export class PiQuestionnaire {
 
   private constructor(readonly request: AgentQuestionRequest) {}
 
-  static fromTool(runId: string, toolCallId: string, input: unknown): PiQuestionnaire | null {
+  static fromTool(runId: string, toolCallId: string, input: unknown, providerId: AgentQuestionRequest['providerId'] = 'pi'): PiQuestionnaire | null {
     const request = normalizeAgentQuestionRequest(runId, toolCallId, input, undefined, 'pi_questionnaire')
     if (!request) return null
-    request.providerId = 'pi'
+    request.providerId = providerId
     request.questions = request.questions.map((question) => ({
       ...question,
       options: question.options.map((option, index) => ({

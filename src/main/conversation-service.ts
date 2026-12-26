@@ -13,7 +13,7 @@ import type { ConversationServiceDeps } from './conversation-service-deps'
 import { sendConversationMessage } from './conversation-send'
 import { ConversationStore } from './conversation-store'
 import { assertConversationItems } from './conversation-schema'
-import { conversationSummary, missingDetails, targetRequest, withConversationProjection } from './conversation-summary'
+import { conversationSummary, missingDetails, targetRequest } from './conversation-summary'
 import { parseConversationFork, parseConversationTarget, requestObject, targetFields } from './conversation-request'
 import { forkConversation } from './conversation-fork'
 import { createSideChat, findSideChatCommand, listSideChats, previewSideChat } from './conversation-side-chat'
@@ -77,7 +77,7 @@ export class ConversationService {
 
   async listArchived(): Promise<ConversationSummary[]> {
     return this.catalogProjection(await this.deps.store.list()).conversations
-      .filter((conversation) => conversation.archivedAt !== undefined && !conversation.sideChat && !conversation.deletion)
+      .filter((conversation) => conversation.archivedAt !== undefined && !conversation.sideChat && !conversation.delegation && !conversation.deletion)
   }
 
   async nativeSessionAliases(cwd: string): Promise<Set<string>> {
@@ -116,12 +116,12 @@ export class ConversationService {
       return binding ? [`${binding.providerId}\0${conversation.cwd}\0${turn.runId}`] : []
     })))
     const conversations = stored
+      .filter(conversation => !conversation.delegation)
       .filter(conversation => conversation.deletion?.status !== 'complete' || conversation.deletion.retainedCopies)
       .flatMap((conversation) => {
         const projection = this.deps.readProjection?.(conversation)
         if (projection === null && !conversation.deletion) return []
-        const storedSummary = conversationSummary(conversation, this.active)
-        const summary = projection ? withConversationProjection(storedSummary, projection) : storedSummary
+        const summary = conversationSummary(conversation, this.active, projection)
         // A side chat of an adopted Provider session belongs to the adopting conversation's row.
         const adopted = summary.sideChat && adoptingConversationOf(summary.sideChat.source, stored)
         return [adopted && summary.sideChat ? { ...summary, sideChat: { ...summary.sideChat, parentConversationId: adopted.id } } : summary]
@@ -180,8 +180,13 @@ export class ConversationService {
     if (!conversation) throw new Error('找不到对话，不会自动创建空历史')
     if (conversation.archivedAt) throw new Error('对话已存档，请先恢复')
     const target = await this.target(conversation.cwd, request)
+    const legacy = await this.deps.legacyRotomBinding?.({
+      conversation, providerId: request.providerId, agentProfileId: request.agentProfileId
+    }) ?? { status: 'none' as const }
+    if (legacy.status === 'blocked') throw new Error(legacy.reason)
+    const legacyBindingId = legacy.status === 'migrate' ? legacy.bindingId : undefined
     const continuation: ConversationContinuation = await planHistory(this.deps.store.userData, conversation, target,
-      await historyCursor(this.deps, conversation, target))
+      await historyCursor(this.deps, conversation, target, legacyBindingId), false, legacyBindingId)
     if (continuation.kind === 'blocked') throw new Error(continuation.reason)
     return {
       conversationId: id,

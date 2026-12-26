@@ -6,7 +6,7 @@ import type { AppShellProps } from './app-shell-types'
 import { EmptyState } from './components/primitives/EmptyState'
 import { DelayedSkeletonRows } from './components/primitives/Skeleton'
 import { TERMINAL_EMPTY_COPY, WORKBENCH_EMPTY_COPY } from './constants/copy'
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useMemo } from 'react'
 import { Sidebar } from './components/Sidebar'
 import { ConversationView } from './components/ConversationView'
 import { PaneSplitter } from './components/PaneSplitter'
@@ -107,8 +107,10 @@ export function AppShell(props: AppShellProps) {
   }
   const latest = displayedTurns.at(-1)
   const localChat = view === 'chat' && !chatProps.sessionLoading && !chatProps.sessionCacheVisible
+  const projectConversations = useMemo(() => projects.flatMap(project => project.conversations ?? []), [projects])
   const collaboration = useSessionCollaboration({
     owner: artifactConversation ?? (localChat ? chatProps.historyWindow?.projectionKey : undefined),
+    conversations: projectConversations,
     runId: localChat && !latest?.pendingStart ? latest?.runId : undefined,
     pickConversation, pickSession: sidebarActions.onPick, runningRunIds, narrow: narrowSingleColumn,
     hidePanel: () => rightSurfaces.dispatch({ type: 'hide' }),
@@ -169,7 +171,7 @@ export function AppShell(props: AppShellProps) {
   })
   return (
     <div ref={shellRef} className={`app app-shell${shellPanelMounted ? ` has-right-panel right-panel-surface${shellPanelMaximized ? ' right-panel-maximized' : ''}${!shellPanelVisible ? ' right-panel-hidden' : ''}` : ''}${narrowSingleColumn ? ' narrow-single-column' : ''}${summaryVisible ? ' pinned-summary-visible' : ''}${summaryVisible && summaryPersistent ? ' pinned-summary-persistent' : ''}${sidebarPane.collapsed ? ' sidebar-collapsed' : ''}`} data-narrow-pane={narrowSingleColumn ? (shellPanelVisible ? 'panel' : 'main') : undefined} style={appStyle}>
-      <Sidebar {...sidebarActions} id="sidebar-pane" draftStore={draftStore} version={packageJson.version} projects={projects}
+      <Sidebar {...sidebarActions} id="sidebar-pane" draftStore={draftStore} version={packageJson.version} projects={projects} collaboration={collaboration.tree}
         activeCwd={view === 'remote' ? null : cwd}
         activeSessionId={view === 'remote' || view === 'conversation' ? null : activeSessionId}
         activeConversationId={view === 'conversation' ? logicalConversation?.id : undefined}

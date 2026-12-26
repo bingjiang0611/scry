@@ -82,4 +82,34 @@ describe('background notices', () => {
     expect(step([done, broken, unknown], 6 + NOTICE_RESOLVE_WINDOW_MS)).toEqual([])
     expect(tracker.pending.size).toBe(0)
   })
+
+  it('attributes Rotom results and delegated conversations without a redaction placeholder or bare host path', () => {
+    const rotomProject: ProjectMeta = {
+      cwd: '/work/rotom', name: 'Rotom Project', mtime: 2,
+      sessions: [
+        { sessionId: 'rotom-session', providerId: 'rotom' as never, agentProfileId: 'rotom:default',
+          preview: '[prompt redacted]', mtime: 2, count: 1, runId: 'run-rotom', lastRunOutcome: 'completed' },
+        { sessionId: 'path-session', providerId: 'claude', preview: '读取 /Users/owner/private/plan.md 失败',
+          mtime: 1, count: 1, runId: 'run-path', lastRunOutcome: 'failed' }
+      ],
+      conversations: [
+        { id: 'delegated', cwd: '/work/rotom', title: '[prompt redacted]', revision: 1, turnCount: 1,
+          lastRunOutcome: 'completed',
+          delegation: { taskId: 'task-9f8e7d6c5b4a', parentSessionKey: 'parent-session', parentRunId: 'run-parent',
+            commandId: 'cmd-12345678', intentHash: 'hash', providerId: 'rotom' as never, agentProfileId: 'rotom:default',
+            permissionMode: 'full_access' } }
+      ]
+    }
+    const rotomKey = sessionAttentionKey({ providerId: 'rotom' as never, agentProfileId: 'rotom:default',
+      cwd: '/work/rotom', sessionId: 'rotom-session' })
+    const notice = resolveNotice(rotomKey, [rotomProject], none, none)
+    expect(notice).toMatchObject({ kind: 'completed', projectName: 'Rotom Project', attribution: 'Rotom' })
+    expect(notice?.title).not.toMatch(/redacted/i)
+    const delegated = resolveNotice(conversationAttentionKey('delegated'), [rotomProject], none, none)
+    expect(delegated).toMatchObject({ kind: 'completed', title: '任务 · 6c5b4a', taskId: 'task-9f8e7d6c5b4a' })
+    expect(delegated?.title).not.toMatch(/redacted/i)
+    const pathNotice = resolveNotice(key('path-session', 'claude', '/work/rotom'), [rotomProject], none, none)
+    expect(pathNotice?.title).toContain('本地文件「plan.md」')
+    expect(pathNotice?.title).not.toContain('/Users/owner')
+  })
 })

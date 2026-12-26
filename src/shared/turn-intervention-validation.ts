@@ -25,7 +25,7 @@ function isQuestionRequest(value: unknown): value is Record<string, unknown> & {
   const maxOptions = raw.providerId === 'antigravity' ? 32 : 4
   return typeof raw.runId === 'string' && raw.runId.length > 0 &&
     typeof raw.questionId === 'string' && raw.questionId.length > 0 &&
-    (raw.providerId === undefined || ['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity'].includes(String(raw.providerId))) &&
+    (raw.providerId === undefined || ['claude', 'codex', 'qoder', 'opencode', 'pi', 'rotom', 'antigravity'].includes(String(raw.providerId))) &&
     isOptionalString(raw.agentId) && isOptionalString(raw.source) &&
     (raw.questionKind === undefined || ['clarification', 'permission'].includes(String(raw.questionKind))) &&
     Array.isArray(raw.questions) && raw.questions.length > 0 && raw.questions.length <= 4 &&

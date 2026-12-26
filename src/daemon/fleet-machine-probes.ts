@@ -1,5 +1,5 @@
 import { realpath, stat } from 'node:fs/promises'
-import type { AgentQuota, QuotaProviderId, QuotaWindow } from '../shared/agent-quota'
+import { QUOTA_PROVIDER_IDS, type AgentQuota, type QuotaProviderId, type QuotaWindow } from '../shared/agent-quota'
 import { isExperimentalProviderEnabled } from '../shared/experimental-providers'
 import { FLEET_PROVIDER_IDS, type MachineProviderAvailability } from '../shared/fleet'
 import type { HostMetricsSnapshot } from '../shared/host-metrics'
@@ -171,9 +171,10 @@ async function observeProviders(options: FleetLocalProbeOptions): Promise<FleetL
       continue
     }
     let quota: AgentQuota | null = null
-    if (options.quota && providerId !== 'pi' && descriptor.available) {
+    const quotaProvider = QUOTA_PROVIDER_IDS.find((id) => id === providerId)
+    if (options.quota && quotaProvider && descriptor.available) {
       try {
-        quota = await options.quota(providerId)
+        quota = await options.quota(quotaProvider)
       } catch {
         quota = null
       }

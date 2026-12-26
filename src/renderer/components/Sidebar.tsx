@@ -18,6 +18,7 @@ import { EmptyState } from './primitives/EmptyState'
 import { DelayedSkeletonRows } from './primitives/Skeleton'
 import type { ProjectMeta, SessionMeta } from '../env'
 import type { SessionProviderId } from '@shared/provider'
+import type { SessionCollaboration } from '@shared/session-messaging-ipc'
 import type { CatalogHealth } from '@shared/provider'
 import { sessionMatchesSelection } from '../session-selection'
 import { SessionRenameMenu, type SessionMenuTarget } from './SessionRename'
@@ -50,6 +51,7 @@ export const Sidebar = memo(function Sidebar({
   activeConversationId,
   onPickConversation,
   activeProviderId,
+  collaboration,
   activeAgentProfileId,
   draftStore,
   runningRunIds = new Set<string>(),
@@ -112,6 +114,7 @@ export const Sidebar = memo(function Sidebar({
   activeConversationId?: string
   onPickConversation?: (conversation: ConversationSummary) => void
   activeProviderId?: SessionProviderId
+  collaboration?: SessionCollaboration
   activeAgentProfileId?: string
   draftStore?: ComposerDraftStore
   runningRunIds?: ReadonlySet<string>
@@ -399,8 +402,11 @@ export const Sidebar = memo(function Sidebar({
         </> : <>
           <SidebarProjects projects={projects} projectsError={projectsError ?? null} canShowEmpty={canShowEmpty} q={q} remoteGroups={remoteGroups} showRemote={showRemote}
             onClearSearch={clearSearch} onChooseFolder={onChooseFolder} onRetryProjects={onRetryProjects}
-            activeCwd={activeCwd} activeSessionId={activeSessionId} collapsed={collapsed} toggle={toggle}
+            activeCwd={activeCwd} activeSessionId={activeSessionId} activeConversationId={activeConversationId}
+            activeProviderId={activeProviderId} activeAgentProfileId={activeAgentProfileId}
+            collapsed={collapsed} toggle={toggle}
             onNewProjectChat={onNewProjectChat} openProjectMenu={openProjectMenu}
+            collaboration={collaboration}
             renderSession={renderSession} renderConversation={renderConversation}
             renderRemoteProject={(project) => <SidebarRemoteProjects key={project.key} groups={[project]}
               draftStore={draftStore} active={activeRemote} collapsed={collapsed} onToggle={toggle}

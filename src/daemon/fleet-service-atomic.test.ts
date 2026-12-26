@@ -306,9 +306,9 @@ describe('fleet service atomic schedule persistence', () => {
     expect(h.startCalls).toHaveLength(1)
   })
 
-  it('rejects a Pi plan the current host cannot authorize before saving it', async () => {
+  it.each(['pi', 'rotom'] as const)('fails before saving a %s plan the current host cannot authorize', async (provider) => {
     const { native, service, store } = openTemp()
-    const model = { provider: 'pi' as const, model: 'test-model' }
+    const model = { provider, model: 'test-model' }
     const models = { preferred: model, fallbacks: [] }
     const request = { op: 'schedule.create' as const, clientRequestId: 'check-access', draft: draft({ models }) }
     await expect(service.request(request, caller)).rejects.toMatchObject({ code: 'model_permission_unsupported' })

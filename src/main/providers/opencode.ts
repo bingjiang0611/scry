@@ -85,6 +85,7 @@ export function createOpenCodeAdapter(
           }), 'session.message')
           const parentID = record(message.info).parentID
           if (typeof parentID !== 'string' || !parentID) throw new Error('OpenCode 会话无法定位待替换消息的前一边界')
+          await request.beforeFork?.()
           const forked = await unwrap<{ id: string }>(server.client.session.fork({
             sessionID: request.sourceSessionId,
             messageID: parentID,
@@ -119,6 +120,7 @@ export function createOpenCodeAdapter(
             const info = record(row.info)
             return { id: openCodeMessageId(info), role: openCodeMessageRole(info) }
           }), request.sourceForkTurnId)
+          await request.beforeFork?.()
           const forked = await unwrap<{ id: string }>(server.client.session.fork({
             sessionID: request.sourceSessionId,
             messageID: boundary,

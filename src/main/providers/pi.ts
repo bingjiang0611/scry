@@ -18,7 +18,7 @@ import type { PiNativeTurnHost } from './pi-native-turn'
 import { piRpcArgs, withPiRpc, probePiAgent, disposePiCatalog, invalidatePiCatalog, commandCatalog, skillCatalog, piModelContextWindows, piHistoryNeedsModelCatalog, enrichPiHistory, runControlCatalog } from './pi-catalog'
 
 
-export function createPiAdapter(options: {
+export interface PiRpcAdapterOptions {
   diagnostics?: PiRunDiagnostics
   listProfiles: () => Promise<PiAgentProfile[]>
   resolveProfile: (id: string) => Promise<PiAgentProfile | undefined>
@@ -33,36 +33,40 @@ export function createPiAdapter(options: {
    * so "reused" and "released because idle" are stored facts rather than log lines.
    */
   sessions?: {
-    onOpened?: (key: string, provider: 'pi', at: number) => void
+    onOpened?: (key: string, provider: 'pi' | 'rotom', at: number) => void
     onNativeSessionId?: (key: string, nativeSessionId: string) => void
     onReleased?: (key: string, reason: string, at: number, generation?: number, orchestrationKey?: string) => void
     /** G5: the kept process ended while it still owed the conversation a background result. */
     onBackgroundLost?: (record: ProviderBackgroundLostRecord) => void
   }
-}): ProviderAdapter {
+}
+
+function createPiRpcAdapter(providerId: 'pi' | 'rotom', options: PiRpcAdapterOptions): ProviderAdapter {
+  const productLabel = providerId === 'rotom' ? 'Rotom' : 'Pi'
   let nativeHost: PiNativeTurnHost | undefined
   const rotomPool = new RotomRpcPool({
+    providerId,
     onOpened: (sessionId, at) => {
-      const key = `pi:${sessionId}`
-      options.sessions?.onOpened?.(key, 'pi', at)
+      const key = `${providerId}:${sessionId}`
+      options.sessions?.onOpened?.(key, providerId, at)
       options.sessions?.onNativeSessionId?.(key, sessionId)
     },
     onReleased: (sessionId, reason, generation, orchestrationKey) =>
-      options.sessions?.onReleased?.(`pi:${sessionId}`, reason, Date.now(), generation, orchestrationKey),
+      options.sessions?.onReleased?.(`${providerId}:${sessionId}`, reason, Date.now(), generation, orchestrationKey),
     onBackgroundLost: (record) => options.sessions?.onBackgroundLost?.(record)
   })
   const profileForContext = async (context: ProviderContext): Promise<PiAgentProfile> => {
-    if (!context.agentProfileId) throw new Error('Pi Provider 缺少 agentProfileId')
+    if (!context.agentProfileId) throw new Error(`${productLabel} Provider 缺少 agentProfileId`)
     const profile = await options.resolveProfile(context.agentProfileId)
-    if (!profile) throw new Error(`Pi Agent Profile 不存在：${context.agentProfileId}`)
+    if (!profile) throw new Error(`${productLabel} Agent Profile 不存在：${context.agentProfileId}`)
     return profile
   }
   const readProbe = async (context: ProviderContext): Promise<PiProbe> => {
-    const trace = performanceRecordingEnabled() ? new PerformanceTrace('pi.catalog.read', { provider: 'pi' }) : undefined
+    const trace = performanceRecordingEnabled() ? new PerformanceTrace(`${providerId}.catalog.read`, { provider: providerId }) : undefined
     try {
       const profile = await profileForContext(context)
       trace?.mark('profile_resolved')
-      const probe = await probePiAgent(profile, context.cwd)
+      const probe = await probePiAgent(profile, context.cwd, providerId)
       trace?.mark('probe_settled')
       trace?.finish()
       return probe
@@ -72,35 +76,35 @@ export function createPiAdapter(options: {
     }
   }
   return {
-    id: 'pi',
+    id: providerId,
     runtimeProvider: 'pi_rpc',
     historicalContext: true,
     catalogWarmPool: true,
     ...(options.historyExtensionPath ? { historyReader: true as const } : {}),
     async continuationKey(context: ProviderContext): Promise<string> {
       const profile = await profileForContext(context)
-      const env = await piRpcEnvironment(profile)
-      return piContinuationKey(profile, context.cwd, env)
+      const env = await piRpcEnvironment(profile, undefined, providerId)
+      return piContinuationKey(profile, context.cwd, env, providerId)
     },
     async describe(): Promise<ProviderDescriptor> {
       const profiles = await options.listProfiles().catch(() => [])
       return {
-        id: 'pi',
-        label: 'Pi',
+        id: providerId,
+        label: productLabel,
         runtimeProvider: 'pi_rpc',
         transport: 'JSONL RPC subprocess',
         available: profiles.length > 0,
         path: profiles[0]?.executable,
-        disabledReason: profiles.length > 0 ? undefined : '未检测到 Pi 或已保存的 Pi Agent Profile',
+        disabledReason: profiles.length > 0 ? undefined : `未检测到 ${productLabel} 或已保存的 ${productLabel} Agent Profile`,
         capabilities: { skills: 'read', mcp: 'none', commands: 'read', account: 'none' },
         health: { state: profiles.length > 0 ? 'ready' : 'unavailable', transport: 'JSONL RPC subprocess' }
       }
     },
     forkLastTurn: {
       async fork(request) {
-        if (!request.agentProfileId) throw new Error('Pi 分支缺少 agentProfileId')
+        if (!request.agentProfileId) throw new Error(`${productLabel} 分支缺少 agentProfileId`)
         const profile = await options.resolveProfile(request.agentProfileId)
-        if (!profile) throw new Error(`Pi Agent Profile 不存在：${request.agentProfileId}`)
+        if (!profile) throw new Error(`${productLabel} Agent Profile 不存在：${request.agentProfileId}`)
         return withPiRpc(
           profile,
           request.cwd,
@@ -112,23 +116,25 @@ export function createPiAdapter(options: {
               ? entries.map(record).find((entry) => entry.id === request.replaceForkTurnId)
               : undefined
             if (!target || record(target.message).role !== 'user') {
-              throw new Error('Pi 会话无法定位待替换的用户消息 entry')
+              throw new Error(`${productLabel} 会话无法定位待替换的用户消息 entry`)
             }
+            await request.beforeFork?.()
             const forked = await rpc.send({ type: 'fork', entryId: request.replaceForkTurnId }, null)
-            if (record(forked.data).cancelled === true) throw new Error('Pi extension 取消了会话分支')
+            if (record(forked.data).cancelled === true) throw new Error(`${productLabel} extension 取消了会话分支`)
             const state = record((await rpc.send({ type: 'get_state' })).data)
-            if (typeof state.sessionId !== 'string' || !state.sessionId) throw new Error('Pi fork 未返回新 sessionId')
+            if (typeof state.sessionId !== 'string' || !state.sessionId) throw new Error(`${productLabel} fork 未返回新 sessionId`)
             return { externalSessionId: state.sessionId }
-          }
+          },
+          undefined, undefined, undefined, providerId
         )
       }
     },
     forkSession: {
       async fork(request) {
-        if (!request.agentProfileId) throw new Error('Pi 分支缺少 agentProfileId')
+        if (!request.agentProfileId) throw new Error(`${productLabel} 分支缺少 agentProfileId`)
         const profile = await options.resolveProfile(request.agentProfileId)
-        if (!profile) throw new Error(`Pi Agent Profile 不存在：${request.agentProfileId}`)
-        // Launching Pi can run extensions, so fence startup as well as the fork RPC below.
+        if (!profile) throw new Error(`${productLabel} Agent Profile 不存在：${request.agentProfileId}`)
+        // Launching ${productLabel} can run extensions, so fence startup as well as the fork RPC below.
         await request.beforeFork?.()
         return withPiRpc(
           profile,
@@ -138,7 +144,7 @@ export function createPiAdapter(options: {
             const snapshot = record((await rpc.send({ type: 'get_entries' }, PI_RPC_STARTUP_TIMEOUT_MS)).data)
             const rawEntries = Array.isArray(snapshot.entries) ? snapshot.entries.map(record) : []
             if (typeof snapshot.leafId !== 'string' || !snapshot.leafId) {
-              throw new Error('Pi 会话缺少 active leaf，无法创建分支')
+              throw new Error(`${productLabel} 会话缺少 active leaf，无法创建分支`)
             }
             const target = completedPiTurnForkTarget(rawEntries.map((entry) => ({
               id: typeof entry.id === 'string' ? entry.id : undefined,
@@ -150,11 +156,12 @@ export function createPiAdapter(options: {
             const forked = target.operation === 'fork_before'
               ? await rpc.send({ type: 'fork', entryId: target.entryId }, null)
               : await rpc.send({ type: 'clone' }, null)
-            if (record(forked.data).cancelled === true) throw new Error('Pi extension 取消了会话分支')
+            if (record(forked.data).cancelled === true) throw new Error(`${productLabel} extension 取消了会话分支`)
             const state = record((await rpc.send({ type: 'get_state' })).data)
-            if (typeof state.sessionId !== 'string' || !state.sessionId) throw new Error('Pi fork 未返回新 sessionId')
+            if (typeof state.sessionId !== 'string' || !state.sessionId) throw new Error(`${productLabel} fork 未返回新 sessionId`)
             return { externalSessionId: state.sessionId }
-          }
+          },
+          undefined, undefined, undefined, providerId
         )
       }
     },
@@ -162,15 +169,15 @@ export function createPiAdapter(options: {
       setHost(host) { nativeHost = host }
     },
     run(request: ProviderRunRequest): ProviderRunHandle {
-      const state: PiRunState = { stopped: false, diagnostics: options.diagnostics }
+      const state: PiRunState = { stopped: false, providerId, diagnostics: options.diagnostics }
       options.diagnostics?.record(request.runId, 'profile_lookup', { stopRequested: false })
       const history = new HistoricalInput(request.expectedContinuationKey
         ? { ...request, trackInputReceipt: true }
         : request)
       const promise = (async () => {
-        if (!request.agentProfileId) throw new Error('Pi Provider run 缺少 agentProfileId')
+        if (!request.agentProfileId) throw new Error(`${productLabel} Provider run 缺少 agentProfileId`)
         const profile = await options.resolveProfile(request.agentProfileId)
-        if (!profile) throw new Error(`Pi Agent Profile 不存在：${request.agentProfileId}`)
+        if (!profile) throw new Error(`${productLabel} Agent Profile 不存在：${request.agentProfileId}`)
         let result: ProviderRunResult
         try {
           result = await runPiAgent(profile, request, state, options.rpcMaxFrameBytes, rotomPool, history, options.historyExtensionPath, options.bridgeExtensionPath, () => nativeHost)
@@ -197,14 +204,14 @@ export function createPiAdapter(options: {
           setTimeout(() => state.rpc?.abort(), 2_000)
         },
         steer: (input) => state.steer?.(input) ?? Promise.resolve({
-          status: 'unavailable', message: 'Pi native run 尚未准备好'
+          status: 'unavailable', message: `${productLabel} native run 尚未准备好`
         }),
         stopBackgroundTask: (taskId: string, options?: { attemptId?: string; childId?: string }) => state.rpc?.observer.stop(taskId, options) ?? Promise.resolve({
-          status: 'unavailable' as const, message: 'Pi 进程尚未启动，无法停止后台任务。'
+          status: 'unavailable' as const, message: `${productLabel} 进程尚未启动，无法停止后台任务。`
         }),
         inspectBackgroundTask: async (taskId: string, options?: { attemptId?: string; childId?: string; lines?: number }) => {
           const rpc = state.rpc
-          if (!rpc) return { status: 'unavailable' as const, message: 'Pi 进程尚未启动，无法读取任务详情。' }
+          if (!rpc) return { status: 'unavailable' as const, message: `${productLabel} 进程尚未启动，无法读取任务详情。` }
           const reply = await rpc.observer.inspect(taskId, options)
           if (!reply.ok) return {
             status: reply.code === 'timeout' ? 'unknown' as const : 'unavailable' as const,
@@ -237,7 +244,7 @@ export function createPiAdapter(options: {
       async enrich(context, turns) {
         if (!piHistoryNeedsModelCatalog(turns)) return turns
         try {
-          const probe = await probePiAgent(await profileForContext(context), context.cwd)
+          const probe = await probePiAgent(await profileForContext(context), context.cwd, providerId)
           return enrichPiHistory(turns, piModelContextWindows(probe.models))
         } catch {
           return turns
@@ -253,26 +260,21 @@ export function createPiAdapter(options: {
       },
       async stop(context, task) {
         const observer = rotomPool.sessionObserver(context)
-        if (!observer) return { status: 'unavailable', message: 'Pi 会话已回收，不能停止该后台任务。' }
+        if (!observer) return { status: 'unavailable', message: `${productLabel} 会话已回收，不能停止该后台任务。` }
         return observer.stop(task.taskId, {
           ...(task.attemptId ? { attemptId: task.attemptId } : {})
         })
       },
       async inspect(context, task) {
         const observer = rotomPool.sessionObserver(context)
-        if (!observer) return { status: 'unavailable', message: 'Pi 会话已回收，不能读取该后台任务。' }
+        if (!observer) return { status: 'unavailable', message: `${productLabel} 会话已回收，不能读取该后台任务。` }
         const reply = await observer.inspect(task.taskId, {
           ...(task.attemptId ? { attemptId: task.attemptId } : {}),
           ...(task.childId ? { childId: task.childId } : {}),
           ...(task.lines ? { lines: task.lines } : {})
         })
         if (!reply.ok) return { status: reply.code === 'not_found' || reply.code === 'unavailable' ? 'unavailable' : 'rejected', message: reply.message }
-        const data = reply.data as { text?: unknown; truncated?: unknown } | undefined
-        return {
-          status: 'ok',
-          text: typeof data?.text === 'string' ? data.text : JSON.stringify(reply.data),
-          truncated: data?.truncated === true
-        }
+        return { status: 'ok', ...boundedInspectText(reply.data) }
       }
     },
     skills: {
@@ -280,7 +282,7 @@ export function createPiAdapter(options: {
         try {
           return capabilityReady(context, 'read', skillCatalog(await readProbe(context)))
         } catch (error) {
-          return capabilityUnavailable(context, 'unknown', `Pi Skill 目录探测失败：${String((error as Error).message)}`)
+          return capabilityUnavailable(context, 'unknown', `${productLabel} Skill 目录探测失败：${String((error as Error).message)}`)
         }
       }
     },
@@ -289,20 +291,28 @@ export function createPiAdapter(options: {
         try {
           return capabilityReady(context, 'read', commandCatalog(await readProbe(context)))
         } catch (error) {
-          return capabilityUnavailable(context, 'unknown', `Pi 命令目录探测失败：${String((error as Error).message)}`)
+          return capabilityUnavailable(context, 'unknown', `${productLabel} 命令目录探测失败：${String((error as Error).message)}`)
         }
       }
     },
     runControls: {
       async read(context) {
         try {
-          return capabilityReady(context, 'read', runControlCatalog(await readProbe(context)))
+          return capabilityReady(context, 'read', runControlCatalog(await readProbe(context), productLabel))
         } catch (error) {
-          return capabilityUnavailable(context, 'unknown', `Pi 运行能力探测失败：${String((error as Error).message)}`)
+          return capabilityUnavailable(context, 'unknown', `${productLabel} 运行能力探测失败：${String((error as Error).message)}`)
         }
       }
     }
   }
+}
+
+export function createPiAdapter(options: PiRpcAdapterOptions): ProviderAdapter {
+  return createPiRpcAdapter('pi', options)
+}
+
+export function createRotomAdapter(options: PiRpcAdapterOptions): ProviderAdapter {
+  return createPiRpcAdapter('rotom', options)
 }
 
 export { piContinuationKey, piRpcEnvironment, PI_RPC_COMMAND_TIMEOUT_MS, PI_RPC_STARTUP_TIMEOUT_MS, PI_RPC_MAX_FRAME_BYTES } from './pi-runtime'

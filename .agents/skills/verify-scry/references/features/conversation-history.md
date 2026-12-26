@@ -20,6 +20,7 @@
 - 重启恢复：构建后运行 `node scripts/session-restore-provider-smoke.mjs`（会消耗真实 Provider 额度，只在获授权时跑）或 `node scripts/renderer-crash-recovery-smoke.mjs`。
 - 重建后核对：已加载 turn 数量和顺序、滚动位置、摘要、该会话的 archive/索引都保留；切走再回来不重复、不丢旧轮次。
 - 加载失败时显示错误和重试；不能把「还没加载」显示成「对话为空」。
+- 用 `src/main/daemon-run-terminal-trace.test.ts` 暂挂归档写入。Provider 已给结果而历史仍不可读时，任务保持收尾中。释放后核对同一次运行的历史和最终消息，用 `daemon-run-runtime-terminal.test.ts` 检查完整快照与增量都先发末批事件、再显示完成。
 
 ## Gotchas
 
@@ -27,4 +28,5 @@
 - 自动加载容易因滚动位置或缓存命中重复请求；核对每次请求的游标、最终 turn 数和无重复项。
 - 超大会话/废弃分支会让恢复卡住或拖慢；不能只测几十条的小历史。
 - 会话切换会复用列表和 ref，旧会话的滚动回调可能作用到新会话；核对切换后不串会话。
+- Rotom 原生历史的正文和元信息都要标明 Rotom。归档只写了 `pi_rpc` 时要看所在归档的明确身份，冲突或证据不足不能推断成另一个 Provider。
 - 以前用没真正发生的重载证明恢复，结果什么都没重载；先证明页面或进程真的重启，再谈恢复结果。

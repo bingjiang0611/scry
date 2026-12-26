@@ -23,6 +23,9 @@ export const ORCHESTRATION_V5_DOWNGRADE = `
   ALTER TABLE orch_p_run DROP COLUMN queue_steer_evidence;
   ALTER TABLE orch_p_turn DROP COLUMN discarded_at;
   DROP TABLE IF EXISTS orch_handoff_cursor;
+  DROP INDEX IF EXISTS idx_orch_p_delegation_parent_run;
+  DROP INDEX IF EXISTS idx_orch_p_delegation_child;
+  DROP TABLE IF EXISTS orch_p_delegation;
   DROP INDEX IF EXISTS idx_orch_outbox_fifo;
   DROP INDEX IF EXISTS idx_orch_outbox_available;
   ALTER TABLE orch_p_run DROP COLUMN intent_command_id;
@@ -38,6 +41,12 @@ export const ORCHESTRATION_V5_DOWNGRADE = `
   DROP TABLE IF EXISTS orch_p_session_message_grant;
   ALTER TABLE orch_p_run DROP COLUMN hop;
   ALTER TABLE orch_p_run DROP COLUMN grant_id;
+  ALTER TABLE orch_p_run DROP COLUMN model_id;
+  ALTER TABLE orch_p_run DROP COLUMN model_provider_id;
+  ALTER TABLE orch_p_run DROP COLUMN effort;
+  ALTER TABLE orch_p_run DROP COLUMN delegation_refs;
+  ALTER TABLE orch_p_run DROP COLUMN terminal_seq;
+  ALTER TABLE orch_p_run DROP COLUMN cancel_reason;
 `
 /** A profile-owned session whose only turn exists in the transcript archive, not in the projection. */
 export function ownedArchive(root: string, sessionId: string): {

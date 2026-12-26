@@ -59,6 +59,7 @@ export interface ConversationSummary {
   lastRunOutcome?: import('./turn-record').AgentTurnRecord['status']
   fork?: Pick<NonNullable<Conversation['fork']>, 'sourceConversationId' | 'sourceRunId' | 'bindingId' | 'status' | 'reason'>
   sideChat?: SideChatSummary
+  delegation?: Conversation['delegation']
   blockedReason?: string
 }
 
@@ -102,7 +103,7 @@ export interface ConversationPreview {
   }>
 }
 
-export type ConversationTargetRequest = Pick<AgentStartRequest, 'model' | 'effort' | 'permissionMode'> & {
+export type ConversationTargetRequest = Pick<AgentStartRequest, 'model' | 'effort' | 'permissionMode' | 'runtimeProvider'> & {
   providerId: ProviderId
   agentProfileId?: string
 }
@@ -131,7 +132,7 @@ export type ConversationMetadataChange =
   | { kind: 'archive'; archived: boolean }
 
 export interface ConversationLegacySource {
-  providerId: 'claude' | 'codex' | 'pi'
+  providerId: 'claude' | 'codex' | 'pi' | 'rotom'
   agentProfileId?: string
   cwd: string
   externalSessionId: string

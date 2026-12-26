@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path'
-import { isCommandId, isAgentPermissionMode } from '../shared/runtime'
+import { isCommandId, isAgentPermissionMode, isProviderId } from '../shared/runtime'
 import { isToolContentRef } from '../shared/tool-content'
 import { sideChatSnapshotRunId, type SideChatInitialTarget, type SideChatOrigin, type SideChatSource } from '../shared/conversation'
 import { isManifestRef, type ManifestRef } from '../shared/content-manifest'
@@ -9,8 +9,10 @@ export const MAX_SIDE_CHAT_SNAPSHOT_BYTES = 4 * 1024 * 1024
 export const MAX_SIDE_CHAT_SNAPSHOT_ITEMS = 4000
 /** Longest title a source may contribute; also bounds the frozen title copy. */
 export const MAX_SIDE_CHAT_TITLE_LENGTH = 200
-export const conversationProviderIds = new Set(['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity'])
 export const hashPattern = /^[a-f0-9]{64}$/
+const PERSISTED_SIDE_CHAT_MODEL_LIMIT = 240
+const PERSISTED_SIDE_CHAT_EFFORT_LIMIT = 240
+export const SIDE_CHAT_ROUTING_LIMITS = { modelId: 128, effort: 64 } as const
 
 function requireValue(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
@@ -30,19 +32,25 @@ function text(value: unknown): value is string {
  * whether a Provider can actually receive the snapshot on send is a capability
  * check made by the caller against the live registry.
  */
-export function sideChatInitialTarget(value: unknown): asserts value is SideChatInitialTarget {
+export function sideChatInitialTarget(
+  value: unknown,
+  limits: { modelId: number; effort: number } = {
+    modelId: PERSISTED_SIDE_CHAT_MODEL_LIMIT,
+    effort: PERSISTED_SIDE_CHAT_EFFORT_LIMIT
+  }
+): asserts value is SideChatInitialTarget {
   const target = object(value)
   requireValue(Object.keys(target).every(key =>
     ['providerId', 'agentProfileId', 'model', 'effort', 'permissionMode'].includes(key)), '侧聊初始目标字段不受支持')
-  requireValue(typeof target.providerId === 'string' && conversationProviderIds.has(target.providerId), '侧聊初始目标 Provider 无效')
+  requireValue(isProviderId(target.providerId), '侧聊初始目标 Provider 无效')
   requireValue(target.agentProfileId === undefined || text(target.agentProfileId), '侧聊初始目标 Profile 无效')
-  requireValue(target.effort === undefined || (text(target.effort) && target.effort.length <= 240), '侧聊初始目标 effort 无效')
+  requireValue(target.effort === undefined || (text(target.effort) && target.effort.length <= limits.effort), '侧聊初始目标 effort 无效')
   requireValue(target.permissionMode === undefined || isAgentPermissionMode(target.permissionMode), '侧聊初始目标权限模式无效')
   if (target.model !== undefined) {
     const model = object(target.model)
     requireValue(Object.keys(model).every(key => ['id', 'providerId'].includes(key)), '侧聊初始目标模型字段不受支持')
-    requireValue(text(model.id) && model.id.length <= 240, '侧聊初始目标模型无效')
-    requireValue(model.providerId === undefined || (text(model.providerId) && model.providerId.length <= 240), '侧聊初始目标模型 Provider 无效')
+    requireValue(text(model.id) && model.id.length <= limits.modelId, '侧聊初始目标模型无效')
+    requireValue(model.providerId === undefined || (text(model.providerId) && model.providerId.length <= limits.modelId), '侧聊初始目标模型 Provider 无效')
   }
 }
 
@@ -57,7 +65,7 @@ export function sideChatSource(value: unknown): asserts value is SideChatSource 
   }
   requireValue(source.kind === 'native-session', '侧聊来源类型不受支持')
   requireValue(Object.keys(source).every(key => ['kind', 'providerId', 'agentProfileId', 'cwd', 'nativeSessionId'].includes(key)), '侧聊来源字段不受支持')
-  requireValue(typeof source.providerId === 'string' && conversationProviderIds.has(source.providerId), '侧聊来源 Provider 无效')
+  requireValue(isProviderId(source.providerId), '侧聊来源 Provider 无效')
   requireValue(source.agentProfileId === undefined || text(source.agentProfileId), '侧聊来源 Profile 无效')
   requireValue(typeof source.cwd === 'string' && isAbsolute(source.cwd), '侧聊来源工作区必须是绝对路径')
   requireValue(text(source.nativeSessionId), '侧聊来源缺少原生会话身份')
@@ -140,7 +148,7 @@ function snapshot(value: unknown): asserts value is SideChatOrigin['snapshot'] {
       ref.runId === sideChatSnapshotRunId(snapshotId, index) &&
       (item.role === 'user' || item.role === 'assistant') && ref.itemId === item.role &&
       typeof ref.contentHash === 'string' && hashPattern.test(ref.contentHash), '侧聊快照消息引用无效')
-    requireValue(typeof item.providerId === 'string' && conversationProviderIds.has(item.providerId), '侧聊快照消息 Provider 无效')
+    requireValue(isProviderId(item.providerId), '侧聊快照消息 Provider 无效')
     requireValue(Number.isSafeInteger(item.sourceOrdinal) && Number(item.sourceOrdinal) >= previousOrdinal &&
       Number(item.sourceOrdinal) > 0, '侧聊快照消息顺序无效')
     previousOrdinal = Number(item.sourceOrdinal)

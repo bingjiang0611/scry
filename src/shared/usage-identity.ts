@@ -5,6 +5,7 @@ export type UsageAgentId = ProviderId
 
 export const USAGE_AGENT_LABELS: Record<UsageAgentId, string> = {
   pi: 'Pi',
+  rotom: 'Rotom',
   claude: 'Claude',
   codex: 'Codex',
   qoder: 'Qoder',
@@ -12,7 +13,7 @@ export const USAGE_AGENT_LABELS: Record<UsageAgentId, string> = {
   antigravity: 'Antigravity'
 }
 
-const AGENT_ORDER: UsageAgentId[] = ['pi', 'claude', 'codex', 'qoder', 'opencode', 'antigravity']
+const AGENT_ORDER: UsageAgentId[] = ['pi', 'rotom', 'claude', 'codex', 'qoder', 'opencode', 'antigravity']
 
 export function usageAgentOrder<T extends UsageAgentId>(agents: Iterable<T>): T[] {
   const seen = new Set(agents)
@@ -43,12 +44,16 @@ const VENDOR_AGENTS: Record<string, UsageAgentId> = {
 // A vendor name is not a gateway: "Claude · anthropic" would repeat Q2's mistake.
 const VENDOR_GATEWAYS: Record<UsageAgentId, ReadonlySet<string>> = {
   pi: new Set(),
+  rotom: new Set(),
   claude: new Set(['anthropic', 'claude-code']),
   codex: new Set(['openai', 'codex']),
   qoder: new Set(['qoder']),
   opencode: new Set(['opencode']),
   antigravity: new Set(['antigravity'])
 }
+
+const fallbackGateway = (provider: string | undefined, agent: UsageAgentId): string | undefined =>
+  provider && provider !== agent && !VENDOR_AGENTS[provider] ? provider : undefined
 
 const gatewayOf = (value: string | null | undefined, agent?: UsageAgentId): string | undefined => {
   const trimmed = value?.trim()
@@ -71,17 +76,28 @@ export function usageIdentity(args: {
   provider?: BillingProvider | null
   runtimeProvider?: string | null
   upstreamProvider?: string | null
+  providerId?: UsageAgentId | null
 }): UsageIdentity {
   const provider = args.provider?.trim() || undefined
   const runtimeAgent = agentForRuntimeProvider(args.runtimeProvider)
-  if (runtimeAgent) {
+  const recordedAgent = args.providerId && (AGENT_ORDER as readonly string[]).includes(args.providerId)
+    ? args.providerId
+    : undefined
+  const rotom = recordedAgent === 'rotom' || (!recordedAgent && provider === 'rotom') || (runtimeAgent === 'rotom' && provider !== 'pi')
+  if (rotom) {
+    const fallback = fallbackGateway(provider, 'rotom')
+    const gateway = gatewayOf(args.upstreamProvider, 'rotom') ?? gatewayOf(fallback, 'rotom')
+    return gateway ? { agent: 'rotom', gateway } : { agent: 'rotom' }
+  }
+  const piRpc = recordedAgent === 'pi' ? 'pi' : runtimeAgent
+  if (piRpc) {
     // Without a recorded upstream, a vendor-shaped billing provider would name
     // the wrong thing; only a gateway-shaped one is the real upstream.
-    const fallback = runtimeAgent === 'pi' && provider && !VENDOR_AGENTS[provider] ? provider : undefined
-    const gateway = gatewayOf(args.upstreamProvider, runtimeAgent) ?? gatewayOf(fallback, runtimeAgent)
-    return gateway ? { agent: runtimeAgent, gateway } : { agent: runtimeAgent }
+    const fallback = (piRpc === 'pi' || recordedAgent === 'pi') ? fallbackGateway(provider, piRpc) : undefined
+    const gateway = gatewayOf(args.upstreamProvider, piRpc) ?? gatewayOf(fallback, piRpc)
+    return gateway ? { agent: piRpc, gateway } : { agent: piRpc }
   }
-  const agent = (provider && VENDOR_AGENTS[provider]) || 'pi'
+  const agent = recordedAgent ?? ((provider && VENDOR_AGENTS[provider]) || 'pi')
   const gateway = agent === 'pi' ? gatewayOf(args.upstreamProvider, agent) ?? gatewayOf(provider, agent) : undefined
   return gateway ? { agent, gateway } : { agent }
 }

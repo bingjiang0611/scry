@@ -37,7 +37,7 @@ function fakeSink(input: { rows?: GrantRow[]; reject?: string; rejectFrom?: numb
 }
 
 function admin(deps: Partial<SessionMessagingAdminDeps>, sink: EventSink | undefined) {
-  return createSessionMessagingAdmin({ sink: () => sink, now: () => 1_700_000_000_000, ...deps })
+  return createSessionMessagingAdmin({ authority: () => sink && ({ sink, prepareTrustGate: () => {} }), now: () => 1_700_000_000_000, ...deps })
 }
 
 describe('session messaging admin', () => {

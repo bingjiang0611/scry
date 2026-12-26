@@ -93,5 +93,19 @@ export const conversationLocalOps: DaemonLocalOpGroup = (deps) => {
     try { return await send(hydrated.request) }
     finally { await hydrated.release() }
   })
+  const removeConversation = ops['conversation:delete'] as ((id: unknown, fingerprint: unknown) => Promise<unknown>) | undefined
+  if (removeConversation) {
+    ops['conversation:delete'] = async (id, fingerprint) => {
+      try {
+        return await removeConversation(id, fingerprint)
+      } finally {
+        try {
+          await deps.links.resumeDelegationDraftCleanup?.()
+        } catch (error) {
+          deps.log?.(`daemon.delegation-draft-cleanup-failed ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+    }
+  }
   return ops
 }

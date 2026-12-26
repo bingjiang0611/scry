@@ -424,6 +424,7 @@ enum FleetPresentation {
     case "qoder": return "Qoder"
     case "opencode": return "OpenCode"
     case "pi": return "Pi"
+    case "rotom": return "Rotom"
     case "antigravity": return "Antigravity"
     default: return id
     }

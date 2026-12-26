@@ -164,7 +164,8 @@ export async function startMcpBaseServer(options: McpBaseServerOptions): Promise
   const callTool = async (
     caller: AgentCallerIdentity,
     granted: readonly ToolGroupId[],
-    params: Record<string, unknown>
+    params: Record<string, unknown>,
+    requestSignal?: AbortSignal
   ): Promise<ToolResult> => {
     const name = params.name
     if (typeof name !== 'string') throw new Error('unknown_tool')
@@ -177,24 +178,36 @@ export async function startMcpBaseServer(options: McpBaseServerOptions): Promise
     const budgeted = takeBudget(caller, group)
     if (!budgeted.ok) throw new Error(budgeted.kind)
     running.set(group.id, (running.get(group.id) ?? 0) + 1)
+    const cancellation = new AbortController()
+    const forwardAbort = (): void => cancellation.abort()
+    if (requestSignal?.aborted) cancellation.abort()
+    else requestSignal?.addEventListener('abort', forwardAbort, { once: true })
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const args = params.arguments ?? {}
       const timeout = new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error('timeout')), group.limits.timeoutMs)
+        timer = setTimeout(() => {
+          cancellation.abort()
+          reject(new Error('timeout'))
+        }, group.limits.timeoutMs)
         timer.unref?.()
       })
       return await Promise.race([
-        group.handle({ caller, granted, group: group.id, tool: name, args, seq: budgeted.seq }),
+        group.handle({ caller, granted, group: group.id, tool: name, args, seq: budgeted.seq, signal: cancellation.signal }),
         timeout
       ])
     } finally {
+      requestSignal?.removeEventListener('abort', forwardAbort)
       clearTimeout(timer)
       running.set(group.id, Math.max(0, (running.get(group.id) ?? 1) - 1))
     }
   }
 
-  const answer = async (body: Record<string, unknown>, credential: string): Promise<{ status: number; payload?: Record<string, unknown> }> => {
+  const answer = async (
+    body: Record<string, unknown>,
+    credential: string,
+    requestSignal?: AbortSignal
+  ): Promise<{ status: number; payload?: Record<string, unknown> }> => {
     if (body.jsonrpc !== '2.0' || typeof body.method !== 'string') {
       return { status: 200, payload: { jsonrpc: '2.0', id: null, error: jsonRpcError(-32600, 'Invalid Request', { code: 'invalid_request' }) } }
     }
@@ -239,7 +252,7 @@ export async function startMcpBaseServer(options: McpBaseServerOptions): Promise
         return { status: 200, payload: { jsonrpc: '2.0', id, error: jsonRpcError(-32602, 'Invalid params', { code: 'invalid_request' }) } }
       }
       try {
-        const result = await callTool(caller, granted, params as Record<string, unknown>)
+        const result = await callTool(caller, granted, params as Record<string, unknown>, requestSignal)
         return { status: 200, payload: { jsonrpc: '2.0', id, result } }
       } catch (error) {
         const code = error instanceof Error ? error.message : 'invalid_request'
@@ -270,21 +283,35 @@ export async function startMcpBaseServer(options: McpBaseServerOptions): Promise
       return reject(401)
     }
     if (request.method !== 'POST' || request.url !== '/mcp') return reject(405)
-    let body: Record<string, unknown>
+    const cancellation = new AbortController()
+    // An interrupted caller or a closed connection must cancel the handler's wait, not leave it
+    // racing to claim a result nobody can receive. A finished response never aborts the call.
+    const abortOnClose = (): void => { if (!response.writableEnded) cancellation.abort() }
+    request.once('aborted', abortOnClose)
+    response.once('close', abortOnClose)
     try {
-      body = await readBody(request, maxBodyBytes)
-    } catch (error) {
-      const tooLarge = error instanceof Error && error.message === 'request_too_large'
-      response.writeHead(tooLarge ? 413 : 400, { 'Content-Type': 'application/json' })
-        .end(JSON.stringify({ jsonrpc: '2.0', id: null, error: jsonRpcError(-32600, 'Invalid Request', { code: 'invalid_request' }) }))
-      return
+      let body: Record<string, unknown>
+      try {
+        body = await readBody(request, maxBodyBytes)
+      } catch (error) {
+        if (response.destroyed) return
+        const tooLarge = error instanceof Error && error.message === 'request_too_large'
+        response.writeHead(tooLarge ? 413 : 400, { 'Content-Type': 'application/json' })
+          .end(JSON.stringify({ jsonrpc: '2.0', id: null, error: jsonRpcError(-32600, 'Invalid Request', { code: 'invalid_request' }) }))
+        return
+      }
+      if (response.destroyed) return
+      const answerResult = await answer(body, credential, cancellation.signal)
+      if (response.destroyed) return
+      if (!answerResult.payload) {
+        response.writeHead(answerResult.status).end()
+        return
+      }
+      response.writeHead(answerResult.status, { 'Content-Type': 'application/json' }).end(JSON.stringify(answerResult.payload))
+    } finally {
+      request.off('aborted', abortOnClose)
+      response.off('close', abortOnClose)
     }
-    const answerResult = await answer(body, credential)
-    if (!answerResult.payload) {
-      response.writeHead(answerResult.status).end()
-      return
-    }
-    response.writeHead(answerResult.status, { 'Content-Type': 'application/json' }).end(JSON.stringify(answerResult.payload))
   }
 
   server.maxConnections = options.maxConnections ?? DEFAULT_MAX_CONNECTIONS

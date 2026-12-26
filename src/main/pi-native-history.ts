@@ -36,6 +36,9 @@ export async function locatePiNativeSession(args: {
   sessionRoot: string
   cwd: string
   sessionId: string
+  providerId?: import('../shared/provider').ProviderId
+  /** Proven legacy Rotom binding: read its rotom_ transcript while keeping Pi identity. */
+  legacyRotom?: boolean
   signal?: AbortSignal
   maxBytes?: number
 }): Promise<{ canonical: string; size: number; revision: string } | null> {
@@ -44,7 +47,14 @@ export async function locatePiNativeSession(args: {
   let names: string[]
   try { names = await readdir(directory) }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error }
-  const matches = names.filter((name) => name.endsWith(`_${args.sessionId}.jsonl`))
+  const candidates = names.filter((name) => name.endsWith(`_${args.sessionId}.jsonl`))
+  const labeledRotom = candidates.filter((name) => name.startsWith('rotom_'))
+  const plain = candidates.filter((name) => !name.startsWith('rotom_'))
+  const legacyRotom = args.providerId !== 'rotom' && args.legacyRotom === true &&
+    (args.providerId === 'pi' || args.providerId === undefined)
+  const matches = args.providerId === 'rotom' || legacyRotom
+    ? (labeledRotom.length ? labeledRotom : plain)
+    : plain
   if (!matches.length) return null
   if (matches.length !== 1) throw new Error('Pi 原生会话文件身份不唯一')
   const path = join(directory, matches[0])
@@ -57,6 +67,29 @@ export async function locatePiNativeSession(args: {
   }
   if (args.maxBytes != null && info.size > args.maxBytes) throw new Error('Pi metering aggregate byte budget reached')
   return { canonical, size: info.size, revision: [canonical, info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs].join(':') }
+}
+
+/** Verify a legacy Pi native session still belongs to this canonical workspace before continuing it. */
+export async function verifyPiNativeSessionIdentity(
+  args: Parameters<typeof locatePiNativeSession>[0]
+): Promise<boolean> {
+  try {
+    const located = await locatePiNativeSession(args)
+    if (!located) return false
+    const file = await open(located.canonical, 'r')
+    try {
+      const buffer = Buffer.alloc(8192)
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
+      const line = buffer.subarray(0, bytesRead).toString('utf8').split('\n', 1)[0]
+      if (!line) return false
+      validateHeader(JSON.parse(line) as NativeEntry, args)
+      return true
+    } finally {
+      await file.close()
+    }
+  } catch {
+    return false
+  }
 }
 
 // Version/watch checks inspect the source identity, not its complete message tree.
@@ -216,7 +249,8 @@ async function readNativeSnapshot(args: Parameters<typeof locatePiNativeSession>
     const before = nativeStamp(await file.stat())
     const pathBefore = nativeStamp(await lstat(source.canonical))
     if (!sameNativeStamp(before, pathBefore) || before.size !== source.size) throw new PiNativeHistoryStaleError()
-    const identity = `${args.sessionId}\\0${args.cwd}`
+    const providerId = args.providerId ?? 'pi'
+    const identity = `${providerId}\0${args.sessionId}\0${args.cwd}`
     const cached = nativeHistoryCaches.get(source.canonical)
     let entries: Map<string, NativeEntryLocation> = new Map()
     let leaf: NativeEntryLocation | undefined
@@ -278,7 +312,7 @@ async function readNativeSnapshot(args: Parameters<typeof locatePiNativeSession>
     const next: NativeHistoryCache = { canonical: source.canonical, identity, stamp: before, contentHash, endsWithNewline, entries, leaf }
     cacheNativeHistory(next)
     const branch = nativeBranch(entries, leaf)
-    const turns = metadataTurns(entries, leaf)
+    const turns = metadataTurns(entries, leaf, providerId)
     const locationsByRunId = new Map<string, NativeEntryLocation[]>()
     let turnIndex = -1
     for (const entry of branch) {
@@ -312,7 +346,7 @@ async function readNativeSnapshot(args: Parameters<typeof locatePiNativeSession>
             }
             const entry = JSON.parse(buffer.toString('utf8')) as NativeEntry
             if (entry.id !== location.id || Buffer.byteLength(buffer.toString('utf8')) !== location.length) throw new PiNativeHistoryStaleError()
-            appendNativeEntry(turn, entry)
+            appendNativeEntry(turn, entry, providerId)
           }
           if (turn[0]) hydrated.push(turn[0])
         }

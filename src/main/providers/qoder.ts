@@ -77,6 +77,7 @@ export function createQoderAdapter(homeDir = homedir(), options: QoderAdapterOpt
         const index = nativeIndex >= 0 ? nativeIndex : promptIndex
         const boundary = index > 0 ? (messages[index - 1] as { uuid?: unknown }).uuid : undefined
         if (typeof boundary !== 'string' || !boundary) throw new Error('Qoder 会话无法定位待替换消息的前一边界')
+        await request.beforeFork?.()
         const forked = await forkSession(request.sourceSessionId, {
           dir: request.cwd,
           upToMessageId: boundary,
@@ -107,6 +108,7 @@ export function createQoderAdapter(homeDir = homedir(), options: QoderAdapterOpt
               }).catch(explainQoderSessionAccessError)
             : request.sourceForkTurnId
         const boundary = completedTranscriptTurnBoundary(messages, sourceUserId, 'Qoder')
+        await request.beforeFork?.()
         const forked = await forkSession(request.sourceSessionId, {
           dir: request.cwd,
           upToMessageId: boundary,

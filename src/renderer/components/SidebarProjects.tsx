@@ -1,6 +1,9 @@
-import { useMemo, useRef, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import type { ConversationSummary } from '@shared/conversation-api'
+import type { CollaborationMember, SessionCollaboration } from '@shared/session-messaging-ipc'
+import type { SessionProviderId } from '@shared/provider'
 import type { ProjectMeta, SessionMeta } from '../env'
+import { sessionMatchesSelection } from '../session-selection'
 import { SIDEBAR_PROJECT_COPY as copy } from '../constants/copy'
 import { Icon } from './primitives/Icon'
 import { CutText } from './primitives/CutText'
@@ -8,6 +11,13 @@ import { EmptyState } from './primitives/EmptyState'
 import type { RemoteProjectGroup } from './SidebarRemoteProjects'
 import { Disclosure } from './Disclosure'
 import { useFlipList } from '../hooks/useFlipList'
+import { COLLABORATION_COPY } from '../constants/session-messaging-copy'
+import { collaborationMemberView, collaborationTitle, collaborationMemberName, collaborationStatus, collaborationStatusLabel,
+  conversationTaskId, memberRowKey } from '../collaboration-model'
+import {
+  collaborationGroupActiveCount, collaborationMemberForConversation, collaborationMemberForSession,
+  delegationMemberForConversation, groupCollaborationRows, type CollaborationRow
+} from '../sidebar-collaboration'
 
 function SessionMotionList({ revision, children, className = 'sb-sess-list' }: { revision: unknown; children: ReactNode; className?: string }) {
   const root = useRef<HTMLDivElement>(null)
@@ -15,10 +25,38 @@ function SessionMotionList({ revision, children, className = 'sb-sess-list' }: {
   return <div className={className} ref={root}>{children}</div>
 }
 
+type ProjectRow = { kind: 'conversation'; conversation: ConversationSummary } | { kind: 'session'; session: SessionMeta; cwd: string }
+interface CollabFoldOverride { activeChildKey: string | null; open: boolean }
+type CollabFoldOverrides = Readonly<Record<string, CollabFoldOverride>>
+
+const sessionRowIdentity = (cwd: string, session: SessionMeta): string =>
+  `session:${cwd}:${session.providerId}:${session.agentProfileId ?? ''}:${session.sessionId}`
+
+function collabRowIdentity(row: ProjectRow): string {
+  return row.kind === 'conversation'
+    ? `conversation:${row.conversation.id}`
+    : sessionRowIdentity(row.cwd, row.session)
+}
+
+export function pruneCollabFoldOverrides(overrides: CollabFoldOverrides, activeRowKey: string | null): Record<string, CollabFoldOverride> {
+  const next: Record<string, CollabFoldOverride> = {}
+  for (const [key, entry] of Object.entries(overrides)) {
+    if (entry.activeChildKey === null || entry.activeChildKey === activeRowKey) next[key] = entry
+  }
+  return next
+}
+
+export function collabFoldOpen(overrides: CollabFoldOverrides, groupKey: string, activeChildKey: string | null): boolean {
+  const override = overrides[groupKey]
+  if (override && override.activeChildKey === activeChildKey) return override.open
+  return activeChildKey !== null
+}
+
 export function SidebarProjects({
-  projects, projectsError = null, canShowEmpty = true, q, remoteGroups, showRemote, activeCwd, activeSessionId, collapsed, toggle,
+  projects, projectsError = null, canShowEmpty = true, q, remoteGroups, showRemote, activeCwd, activeSessionId,
+  activeConversationId, activeProviderId, activeAgentProfileId, collapsed, toggle,
   onNewProjectChat, openProjectMenu, renderSession, renderConversation, renderRemoteProject,
-  onClearSearch, onChooseFolder, onRetryProjects
+  onClearSearch, onChooseFolder, onRetryProjects, collaboration
 }: {
   projects: ProjectMeta[]
   projectsError?: string | null
@@ -31,6 +69,9 @@ export function SidebarProjects({
   showRemote: boolean
   activeCwd: string | null
   activeSessionId: string | null
+  activeConversationId?: string
+  activeProviderId?: SessionProviderId
+  activeAgentProfileId?: string
   collapsed: ReadonlySet<string>
   toggle: (key: string) => void
   onNewProjectChat?: (cwd: string) => void
@@ -38,6 +79,7 @@ export function SidebarProjects({
   renderSession: (cwd: string, session: SessionMeta, projectName: string, showProjectName?: boolean, motionKey?: string) => ReactNode
   renderConversation: (conversation: ConversationSummary) => ReactNode
   renderRemoteProject: (project: RemoteProjectGroup) => ReactNode
+  collaboration?: SessionCollaboration
 }) {
   const ql = q.trim().toLowerCase()
   const { pinned, filtered } = useMemo(() => {
@@ -77,6 +119,109 @@ export function SidebarProjects({
     (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0) ||
     b.mtime - a.mtime
   )
+  const [collabFolds, setCollabFolds] = useState<CollabFoldOverrides>({})
+  const selection = useMemo(() => ({
+    cwd: activeCwd, sessionId: activeSessionId, providerId: activeProviderId, agentProfileId: activeAgentProfileId
+  }), [activeCwd, activeSessionId, activeProviderId, activeAgentProfileId])
+  const activeRowKey = useMemo(() => {
+    if (activeConversationId !== undefined) return `conversation:${activeConversationId}`
+    if (!activeCwd || !activeSessionId) return null
+    for (const project of projects) {
+      for (const session of project.sessions) {
+        const cwd = session.cwd ?? project.cwd
+        if (sessionMatchesSelection(cwd, session, selection)) return sessionRowIdentity(cwd, session)
+      }
+    }
+    return null
+  }, [projects, activeConversationId, activeCwd, activeSessionId, selection])
+  useEffect(() => {
+    setCollabFolds((current) => {
+      const next = pruneCollabFoldOverrides(current, activeRowKey)
+      return Object.keys(next).length === Object.keys(current).length ? current : next
+    })
+  }, [activeRowKey])
+  const renderProjectRows = (project: ProjectMeta): ReactNode[] => {
+    const members = collaboration?.members ?? []
+    const sortedConversations = [...(project.conversations ?? [])].sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0))
+    const raw: Array<{ key: string; value: ProjectRow; member?: CollaborationMember; memberKey?: string }> = [
+      ...sortedConversations.map(conversation => {
+        const member = collaborationMemberForConversation(conversation, members) ?? delegationMemberForConversation(conversation, members)
+        return {
+          key: `conversation:${conversation.id}`,
+          value: { kind: 'conversation' as const, conversation },
+          ...(member ? { member, memberKey: memberRowKey(collaborationMemberView(member)) } : {})
+        }
+      }),
+      ...project.sessions.map(session => {
+        const cwd = session.cwd ?? project.cwd
+        const member = collaborationMemberForSession(cwd, session, members)
+        return {
+          key: sessionRowIdentity(cwd, session),
+          value: { kind: 'session' as const, session, cwd },
+          ...(member ? { member, memberKey: memberRowKey(collaborationMemberView(member)) } : {})
+        }
+      })
+    ]
+    const node = (row: CollaborationRow<ProjectRow>) => row.value.kind === 'conversation'
+      ? renderConversation(row.value.conversation)
+      : renderSession(row.value.cwd, row.value.session, project.name, false, collabRowIdentity(row.value))
+    if (!collaboration) return raw.map(node)
+    const { groups, single } = groupCollaborationRows(raw)
+    const rowsByKey = new Map(raw.map(row => [row.key, row]))
+    const positions = new Map(raw.map((row, index) => [row.key, index]))
+    const orderedNodes: Array<{ index: number; node: ReactNode }> = []
+    for (const group of groups) {
+      const index = positions.get(group.root.key) ?? raw.length
+      const rootView = collaborationMemberView(group.root.member!)
+      const active = collaborationGroupActiveCount(collaboration, rootView)
+      const childCount = new Set(group.children.map(child => child.member ? collaborationMemberView(child.member).sessionKey : child.key)).size
+      const groupKey = `collab:${project.cwd}:${group.root.key}`
+      const activeChild = group.children.find((child) => collabRowIdentity(child.value) === activeRowKey)
+      const activeChildKey = activeChild ? collabRowIdentity(activeChild.value) : null
+      const open = collabFoldOpen(collabFolds, groupKey, activeChildKey)
+      const groupNode = <div className="sb-collab-group" data-collab-root={rootView.sessionKey}
+        data-collab-root-status={collaborationStatus(rootView)}
+        key={`collab:${group.root.key}`}>
+        {node(group.root)}
+        <details className="sb-collab-children" open={open}>
+          <summary className="sb-collab-fold" title={collaborationTitle(rootView)}
+            onClick={(event) => {
+              event.preventDefault()
+              setCollabFolds((current) => ({
+                ...pruneCollabFoldOverrides(current, activeRowKey),
+                [groupKey]: { activeChildKey, open: !open }
+              }))
+            }}>
+            <span>{COLLABORATION_COPY.open(childCount)}</span>
+            {active > 0 && <span className="sb-collab-active" data-state="active">{COLLABORATION_COPY.activeTasks(active)}</span>}
+          </summary>
+          <div className="sb-collab-children-list">
+            {group.children.map((child) => {
+              const childView = collaborationMemberView(child.member!)
+              const status = collaborationStatus(childView)
+              const meta = `${collaborationMemberName(childView)} · ${collaborationStatusLabel(status)}`
+              const taskId = childView.taskId ?? (child.value.kind === 'conversation' ? conversationTaskId(child.value.conversation) : undefined)
+              return <div className="sb-collab-child" data-depth={child.depth ?? 1}
+                data-collab-parent={childView.parentRowId ?? childView.parentKey ?? ''}
+                data-collab-status={status}
+                data-task-id={taskId}
+                key={`collab:${child.key}`}>
+                {node(child)}
+                <span className="sb-collab-meta" title={meta}>{meta}</span>
+              </div>
+            })}
+          </div>
+        </details>
+      </div>
+      orderedNodes.push({ index, node: groupNode })
+    }
+    for (const row of single) {
+      const original = rowsByKey.get(row.key) ?? row
+      orderedNodes.push({ index: positions.get(row.key) ?? raw.length, node: node(original) })
+    }
+    // Preserve the project's original row order: a group takes the position of its root row.
+    return orderedNodes.sort((left, right) => left.index - right.index).map(item => item.node)
+  }
   return <>
     {pinned.length > 0 && (
       <>
@@ -85,7 +230,7 @@ export function SidebarProjects({
           {pinned.map(row => {
             if (row.kind === 'conversation') return renderConversation(row.conversation)
             const { session, cwd, name } = row
-            return renderSession(cwd, session, name, true, `${cwd}:${session.sessionId}`)
+            return renderSession(cwd, session, name, true, sessionRowIdentity(cwd, session))
           })}
         </SessionMotionList>
         <div className="sb-divider" />
@@ -149,9 +294,8 @@ export function SidebarProjects({
             )}
           </div>
           <Disclosure open={open}>{() => (
-            <SessionMotionList revision={`${p.cwd}:${p.conversations.map(conversation => conversation.id).join(',')}:${p.sessions.map(session => session.sessionId).join(',')}`}>
-              {p.conversations.sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0)).map(renderConversation)}
-              {p.sessions.map((session) => renderSession(session.cwd ?? p.cwd, session, p.name, false, `${p.cwd}:${session.sessionId}`))}
+            <SessionMotionList revision={`${p.cwd}:${p.conversations.map(conversation => conversation.id).join(',')}:${p.sessions.map(session => sessionRowIdentity(session.cwd ?? p.cwd, session)).join(',')}`}>
+              {renderProjectRows(p)}
             </SessionMotionList>
           )}</Disclosure>
         </div>

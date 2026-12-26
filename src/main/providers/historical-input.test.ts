@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
-import { HistoricalInput } from './historical-input'
+import { HistoricalInput, historicalInputPrefix } from './historical-input'
 import type { ProviderHistoricalContext, ProviderRunRequest } from './types'
 
 const context = (text: string): ProviderHistoricalContext => ({
@@ -12,6 +12,37 @@ const request = (extra: Partial<ProviderRunRequest> = {}): ProviderRunRequest =>
 })
 
 describe('historical input boundary', () => {
+  it('includes a note in the exact current input digest but never in history or the recorded user prompt', () => {
+    const historicalContext = context('prior conversation')
+    const consume = vi.fn()
+    const prompt = '  original text\n'
+    const note = 'result unknown'
+    const outgoing = `${historicalInputPrefix(historicalContext)}${note}\n\n${prompt}`
+    const expectedInputTextHash = context(outgoing).contentHash
+    const input = request({ prompt, historicalContext, restartNote: { text: note, consume }, expectedInputTextHash })
+    const history = new HistoricalInput(input)
+    expect(() => history.text('wrong')).toThrow('原生输入')
+    expect(history.text(input.prompt)).toBe(outgoing)
+    expect(input.prompt).toBe(prompt)
+    expect(() => history.attempting(historicalInputPrefix(historicalContext) + prompt)).toThrow()
+    expect(() => history.attempting(outgoing + 'modified')).toThrow()
+    expect(consume).not.toHaveBeenCalled()
+    history.attempting(outgoing)
+    expect(() => history.attempting(outgoing)).toThrow()
+    expect(consume).toHaveBeenCalledTimes(1)
+    expect(history.snapshot()).toMatchObject({
+      status: 'unknown', contextHash: historicalContext.contentHash, textHash: expectedInputTextHash
+    })
+  })
+
+  it('does not include a pending note on input without a receipt or any dispatch evidence', () => {
+    const consume = vi.fn()
+    const input = new HistoricalInput(request({ restartNote: { text: 'notice', consume } }))
+    expect(input.text('unchanged')).toBe('unchanged')
+    input.attempting('unchanged')
+    expect(consume).not.toHaveBeenCalled()
+  })
+
   it('does not change legacy input or invent receipts without history', () => {
     const input = request({ prompt: '/clear' })
     const history = new HistoricalInput(input)

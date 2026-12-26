@@ -110,8 +110,10 @@ describe('daemon host tool panels', () => {
   }, 30_000)
 })
 
-describe('daemon tool panel Pi MCP operation lock', () => {
-  it('fences Pi MCP reads with authentication and profile operations', async () => {
+describe('daemon tool panel MCP operation lock', () => {
+  it.each(['pi', 'rotom'] as const)('fences %s reads only against that product and its profiles', async (providerId) => {
+    const profile = providerId === 'pi' ? 'pi:rotom' : 'rotom:fedcba9876543210'
+    const other = providerId === 'pi' ? 'rotom' : 'pi'
     const gate = new ProviderOperationGate()
     const withProviderOperation = async <T>(
       providerId: ProviderId,
@@ -126,11 +128,9 @@ describe('daemon tool panel Pi MCP operation lock', () => {
         lease.release()
       }
     }
-    const snapshot = { providerId: 'pi', configured: [], runtime: null }
+    const snapshot = { providerId, configured: [], runtime: null }
     let releaseRead: () => void = () => undefined
-    const mcpSnapshot = vi.fn(() => new Promise((resolve) => {
-      releaseRead = () => resolve({ data: snapshot })
-    }))
+    const mcpSnapshot = vi.fn(() => Promise.resolve({ data: snapshot }))
     const panels = createDaemonToolPanels({
       userDataDir: tempDir(),
       providerRegistry: {
@@ -139,35 +139,41 @@ describe('daemon tool panel Pi MCP operation lock', () => {
         mcpSnapshot
       } as unknown as Parameters<typeof createDaemonToolPanels>[0]['providerRegistry'],
       withProviderOperation,
-      piProfiles: async () => ['pi:rotom', 'pi:default'],
+      profileIds: async (provider) => provider === providerId ? [profile, `${provider}:default`] : [],
       activeRuns: () => [],
       homeDir: '/home',
       currentCwd: () => '/workspace',
       remoteProjectRoots: () => []
     })
 
-    const auth = gate.acquireAuthentication(providerOperationKey('pi', 'pi:rotom'))
+    const auth = gate.acquireAuthentication(providerOperationKey(providerId, profile))
     expect(auth.ok).toBe(true)
     if (auth.ok) {
-      await expect(panels.mcpTrust({ providerId: 'pi' })).resolves.toEqual({
+      await expect(panels.mcpTrust({ providerId })).resolves.toEqual({
         snapshot: null,
         unavailable: '无法读取 MCP 配置状态'
       })
       expect(mcpSnapshot).not.toHaveBeenCalled()
       auth.release()
       // Earlier profile leases in the nested acquisition must also be released.
-      const defaultProfile = gate.acquireAuthentication(providerOperationKey('pi', 'pi:default'))
+      const defaultProfile = gate.acquireAuthentication(providerOperationKey(providerId, `${providerId}:default`))
       expect(defaultProfile.ok).toBe(true)
       if (defaultProfile.ok) defaultProfile.release()
     }
 
-    const reading = panels.mcpTrust({ providerId: 'pi' })
+    mcpSnapshot.mockImplementationOnce(() => new Promise((resolve) => {
+      releaseRead = () => resolve({ data: snapshot })
+    }))
+    const reading = panels.mcpTrust({ providerId })
     await vi.waitFor(() => expect(mcpSnapshot).toHaveBeenCalledTimes(1))
-    expect(gate.acquireAuthentication(providerOperationKey('pi', 'pi:rotom'))).toEqual({ ok: false, blockedBy: 'operation' })
-    expect(gate.acquireAuthentication(providerOperationKey('pi'))).toEqual({ ok: false, blockedBy: 'operation' })
+    expect(gate.acquireAuthentication(providerOperationKey(providerId, profile))).toEqual({ ok: false, blockedBy: 'operation' })
+    expect(gate.acquireAuthentication(providerOperationKey(providerId))).toEqual({ ok: false, blockedBy: 'operation' })
+    const independent = gate.acquireAuthentication(providerOperationKey(other, `${other}:default`))
+    expect(independent.ok).toBe(true)
+    if (independent.ok) independent.release()
     releaseRead()
     await expect(reading).resolves.toEqual({ snapshot })
-    const after = gate.acquireAuthentication(providerOperationKey('pi', 'pi:rotom'))
+    const after = gate.acquireAuthentication(providerOperationKey(providerId, profile))
     expect(after.ok).toBe(true)
     if (after.ok) after.release()
   })

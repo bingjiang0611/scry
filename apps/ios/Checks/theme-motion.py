@@ -54,6 +54,7 @@ enum Route: Hashable { case home, newSession, chat, transcript, settings }
     precondition(Palette.provider("qoder") == Palette.providerQoder)
     precondition(Palette.provider("opencode") == Palette.providerOpenCode)
     precondition(Palette.provider("pi") == Palette.providerPi)
+    precondition(Palette.provider("rotom") == Palette.providerRotom)
     precondition(Palette.provider("unknown") == Palette.dim2)
     precondition(Motion.hover == 0.12 && Motion.small == 0.20 && Motion.medium == 0.25 && Motion.large == 0.40)
     precondition(Motion.exitSmall == 0.15 && Motion.exitMedium == 0.20 && Motion.overshoot == 0.30)
@@ -141,6 +142,7 @@ enum Route: Hashable { case home, newSession, chat, transcript, settings }
 }
 '''
 row = (root / 'apps/ios/ScryRemote/SessionRow.swift').read_text()
+assert 'case "rotom": return "r.circle"' in row
 for element in ['sessionTitle', 'sessionProvider']:
     assert f'.conversationElement(session.label.isEmpty ? nil : destinationIdentity.map(ConversationTransition.Element.{element}))' in row
 header = (root / 'apps/ios/ScryRemote/Components.swift').read_text()

@@ -36,9 +36,19 @@ export interface ToolPanelAnalytics {
   toDay: string
   totals: ToolPanelTokenTotals
   byDay: Array<{ day: string; costUsd: number | null; inputTokens: number | null; outputTokens: number | null }>
-  byProvider: Array<{ provider: string; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; turns: number }>
+  byProvider: Array<{
+    provider: string
+    agent?: string
+    gateway?: string
+    costUsd: number | null
+    inputTokens: number | null
+    outputTokens: number | null
+    turns: number
+  }>
   byModel: Array<{
     provider: string
+    agent?: string
+    gateway?: string
     model: string | null
     costUsd: number | null
     turns: number
@@ -128,29 +138,27 @@ function totals(source: UsageAnalytics['totals']): ToolPanelTokenTotals {
   }
 }
 
-function modelBreakdownRows(models: UsageAnalytics['byModel'], providers: UsageAnalytics['byProvider']) {
-  const rows = (models ?? [])
-    .filter(row => String(row.provider) !== 'qoder' && row.model && row.costUsd != null)
-    .map(row => ({
-      provider: String(row.provider),
-      model: row.model,
-      costUsd: row.costUsd,
-      turns: row.turns,
-      tokenKnownRows: row.tokenKnownRows,
-      approximate: row.estimatedCostRows > 0 || row.inferredCostRows > 0
-    }))
-  const qoder = (providers ?? []).find(row => String(row.provider) === 'qoder')
-  if (qoder?.costUsd != null) {
-    rows.push({
-      provider: 'qoder',
-      model: null,
-      costUsd: qoder.costUsd,
-      turns: qoder.turns,
-      tokenKnownRows: qoder.tokenKnownRows,
-      approximate: qoder.estimatedCostRows > 0 || qoder.inferredCostRows > 0
-    })
+function panelIdentity(row: UsageAnalytics['byProvider'][number]) {
+  return {
+    provider: row.provider,
+    ...(row.agent ? { agent: row.agent } : {}),
+    ...(row.gateway ? { gateway: row.gateway } : {})
   }
-  return rows.sort((a, b) => (b.costUsd ?? 0) - (a.costUsd ?? 0))
+}
+
+function modelBreakdownRows(models: UsageAnalytics['byModel'], providers: UsageAnalytics['byProvider']) {
+  const sources = [
+    ...(models ?? []).filter(row => row.provider !== 'qoder' && row.model),
+    ...(providers ?? []).filter(row => row.provider === 'qoder')
+  ]
+  return sources.flatMap(row => row.costUsd == null ? [] : [{
+    ...panelIdentity(row),
+    model: row.provider === 'qoder' ? null : row.model,
+    costUsd: row.costUsd,
+    turns: row.turns,
+    tokenKnownRows: row.tokenKnownRows,
+    approximate: row.estimatedCostRows > 0 || row.inferredCostRows > 0
+  }]).sort((a, b) => b.costUsd - a.costUsd)
 }
 
 export function shapeAnalyticsPanel(analytics: UsageAnalytics, now = Date.now()): ToolPanelPayload {
@@ -173,7 +181,7 @@ export function shapeAnalyticsPanel(analytics: UsageAnalytics, now = Date.now())
         outputTokens: row.outputTokens
       })),
       byProvider: providers.slice(0, TOOL_PANEL_PROVIDER_ROWS).map(row => ({
-        provider: String(row.provider),
+        ...panelIdentity(row),
         costUsd: row.costUsd,
         inputTokens: row.inputTokens,
         outputTokens: row.outputTokens,

@@ -18,6 +18,8 @@ import { attachRunSettlement, createManagedConversationSettlement, type RunSettl
 import { handleRunCompletion } from './run-completion'
 import { handleRunFailure } from './run-failure'
 import { storageUserDataDir } from '../storage-paths'
+import { createPiProfileRuntime } from './pi-profiles'
+import { isLegacyRotomReadProfile } from '../legacy-rotom-binding'
 import type { RunHost } from './run-host'
 import { orchestrationFor, adoptProviderSessionInjection } from '../../daemon/mcp/injection-service'
 import { conversationAttentionKey } from '../../shared/session-attention'
@@ -73,7 +75,7 @@ export async function startRun(
         displayPrompt, runtimePrompt, runState, persistRunData, cleanupProvisional, notifyDiffChangeRef,
         ingestion, emit, persistLlmPerformance, turnDiffCapture,
         sessionBaselineReady, sessionBaselineOrigin, sessionBaselineCapture, releaseSessionBaseline } = liveRunState
-      if (providerId === 'pi') host.piRunDiagnostics.record(runId, 'main_preparing', { mainDone: false, mainSettled: false })
+      if (providerId === 'pi' || providerId === 'rotom') host.piRunDiagnostics.record(runId, 'main_preparing', { mainDone: false, mainSettled: false })
       const diffPreviewer = createRunDiffPreviewer({
         runId, providerId, runtimeProvider, cwd, turnCapture: turnDiffCapture,
         sessionCapture: sessionBaselineCapture, sessionBaselineOrigin, turnChangeJournal,
@@ -275,7 +277,15 @@ export async function startRun(
         turnDiffCapture, sessionBaselineReady, markReady: () => firstTextPerf.mark('git_baseline_ready'),
         runProvider: async () => {
           if (!host.observeNativeTranscript || !cwd) return runProvider()
-          const finish = await host.observeNativeTranscript({ runId, ledgerRunId: options.ledgerRunId, providerId, cwd, resume })
+          const legacyRotomProfiles = createPiProfileRuntime({ userDataDir: storageUserDataDir() })
+          const legacyRotom = providerId === 'pi' && await isLegacyRotomReadProfile(agentProfileId, async (id) => {
+            const profile = await legacyRotomProfiles.resolveLegacyRotomProfile(id)
+            return profile ? { id: profile.id } : undefined
+          })
+          const finish = await host.observeNativeTranscript({
+            runId, ledgerRunId: options.ledgerRunId, providerId, cwd, resume,
+            ...(legacyRotom ? { legacyRotom: true } : {})
+          })
           let sessionId: string | undefined
           try {
             const result = await runProvider()

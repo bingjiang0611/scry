@@ -28,6 +28,10 @@ final class SubscribeWireTests: XCTestCase {
     let known = try decode(type: "session.discovered", seq: 6)
     XCTAssertTrue(known.knownEvents(since: base, next: try known.cursor(for: "mac2")))
     XCTAssertThrowsError(try known.cursor(for: "mac1"))
+    for type in ["session.delegated", "session.delegation_ready", "session.delegation_failed", "delegation.consumed"] {
+      let delegated = try decode(type: type, seq: 6)
+      XCTAssertTrue(delegated.knownEvents(since: base, next: try delegated.cursor(for: "mac2")), type)
+    }
     let reordered = try decode(type: "session.discovered", seq: 4)
     XCTAssertFalse(reordered.knownEvents(since: base, next: try reordered.cursor(for: "mac2")))
     let future = try decode(type: "session.future", seq: 6)

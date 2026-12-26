@@ -24,7 +24,7 @@ export async function readSessionArchive(input: {
   signal: AbortSignal
 }): Promise<SessionArchiveRead> {
   const args = { cwd: input.cwd, sessionId: input.sessionId, providerId: input.providerId, userDataDir: input.userDataDir }
-  const profile = input.providerId !== 'pi' && typeof input.agentProfileId === 'string'
+  const profile = input.providerId !== 'pi' && input.providerId !== 'rotom' && typeof input.agentProfileId === 'string'
     ? { agentProfileId: input.agentProfileId }
     : {}
   const paged = sessionArchiveIsPageable(input.providerId, input.transcriptPath)

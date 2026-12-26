@@ -11,6 +11,8 @@ import type { SideChatViewPosition } from '../side-chat-view-state'
 import { applyViewRestore, type PendingViewRestore } from '../conversation-view-restore'
 import { mergeLatestConversationPage, mergeOlderConversationPage } from '../conversation-history-paging'
 import { conversationTarget, prepareConversationSend, selectedAgentProfileId } from '../conversation-handoff'
+import { uiProviderLabel } from '../constants/provider-copy'
+import { usesPiRpcTransport } from '../rotom-provider'
 import type { Turn } from '../format'
 import { resendContent, useConversationSubmission } from '../hooks/useConversationSubmission'
 import { useConversationHostQueue } from '../hooks/useConversationHostQueue'
@@ -362,8 +364,8 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
       if (!binding || !turn || !forkableRunIds.has(turn.runId)) throw new Error('该轮没有可执行的原生归属；共享历史请回到源对话操作')
       const sameAgent = selectedAgentProfileId(chatProps.selectedAgentId, chatProps.agents) ===
         (binding.agentProfileId ?? binding.providerId)
-      if (binding.providerId === 'pi' && (!sameAgent || chatProps.runControls.permissionMode !== 'full_access')) {
-        throw new Error('请先选择该轮的 Pi Profile 并明确启用本机完全访问，再创建原生分支；不会发送消息')
+      if (usesPiRpcTransport(binding.providerId) && (!sameAgent || chatProps.runControls.permissionMode !== 'full_access')) {
+        throw new Error(`请先选择该轮的 ${uiProviderLabel(binding.providerId)} Profile 并明确启用本机完全访问，再创建原生分支；不会发送消息`)
       }
       request = { conversationId: conversation.id, expectedRevision: page.summary.revision, sourceRunId: turn.runId,
         commandId: crypto.randomUUID(), permissionMode: sameAgent ? chatProps.runControls.permissionMode : 'default' }

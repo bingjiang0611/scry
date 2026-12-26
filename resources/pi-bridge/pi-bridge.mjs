@@ -13,6 +13,7 @@ import { lstat, readdir, readFile, unlink, watch } from 'node:fs/promises'
 import { constants as fsConstants } from 'node:fs'
 import { access } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
+import { Buffer } from 'node:buffer'
 import { isAbsolute, join } from 'node:path'
 
 const STATUS_KEY = 'scry.pi.bridge.v1'
@@ -33,9 +34,12 @@ const REQUEST_TIMEOUT_MS = 5_000
 const MAX_TASKS = 32
 const MAX_LABEL = 120
 const MAX_CHILDREN = 32
+const MAX_MODEL_ATTEMPTS = 32
+const MAX_FRAME_BYTES = 16 * 1024
 const ALL_STATES = new Set(['queued', 'running', 'paused', 'complete', 'failed', 'stopped', 'rejected'])
+const TERMINAL_TASK_STATES = new Set(['complete', 'failed', 'stopped', 'rejected'])
 const ALL_KINDS = new Set(['subagent', 'workflow', 'step'])
-const ALL_OWNERS = new Set(['native', 'intercom', 'none'])
+const ALL_OWNERS = new Set(['native', 'intercom', 'none', 'host'])
 const ALL_PHASES = new Set(['pending', 'accepted', 'failed', 'unknown'])
 
 function text(value, max = MAX_LABEL) {
@@ -43,12 +47,98 @@ function text(value, max = MAX_LABEL) {
   return value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max)
 }
 
+// An invalid id must not collapse into another task's key or fall back to an unscoped request.
+function identityId(value) {
+  if (value == null || value === '') return undefined
+  if (typeof value !== 'string' || /[\u0000-\u001f\u007f]/.test(value)) return null
+  const id = value.trim()
+  return id && id.length <= 256 ? id : null
+}
+
+function taskIdentity(task, id = task.runId, parent = task.parentId) {
+  const runId = identityId(id)
+  const attemptId = identityId(task.attemptId)
+  const parentId = identityId(parent)
+  const childId = identityId(task.childId)
+  const toolCallId = identityId(task.toolCallId)
+  if (!runId || attemptId === null || parentId === null || childId === null || toolCallId === null) return
+  return {
+    runId,
+    ...(attemptId ? { attemptId } : {}),
+    ...(parentId ? { parentId } : {}),
+    ...(childId ? { childId } : {}),
+    ...(toolCallId ? { toolCallId } : {})
+  }
+}
+
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+function titledByProtocol(raw) {
+  return raw.displayTitle !== undefined || raw.agentName !== undefined
+}
+
+function protocolTitleFields(raw) {
+  return {
+    ...(raw.displayTitle !== undefined ? { displayTitle: text(raw.displayTitle, 120) } : {}),
+    ...(raw.agentName !== undefined ? { agentName: text(raw.agentName, 80) } : {})
+  }
+}
+
 function finite(value) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+const USAGE_FIELDS = ['input', 'output', 'cacheRead', 'cacheWrite', 'cost', 'turns']
+
+function normalizeUsage(raw) {
+  if (!isRecord(raw)) return undefined
+  const usage = {}
+  for (const field of USAGE_FIELDS) {
+    if (finite(raw[field])) usage[field] = raw[field]
+  }
+  if (Object.keys(usage).length === 0) return undefined
+  const observed = (usage.turns ?? 0) > 0 || USAGE_FIELDS
+    .filter((field) => field !== 'turns')
+    .some((field) => (usage[field] ?? 0) > 0)
+  return observed ? usage : undefined
+}
+
+// Per-attempt runtime evidence only: requested models are not actual attempts. The host computes
+// usage coverage and drops unobserved placeholders so this bridge stays a field whitelist.
+function normalizeModelAttempts(raw) {
+  if (!Array.isArray(raw)) return undefined
+  const attempts = []
+  let truncated = false
+  for (const item of raw) {
+    if (!isRecord(item)) continue
+    if (item.truncated === true) {
+      truncated = true
+      continue
+    }
+    if (typeof item.success !== 'boolean') continue
+    if (attempts.length >= MAX_MODEL_ATTEMPTS) {
+      truncated = true
+      break
+    }
+    const rawModel = text(item.model, 256)
+    const model = rawModel && rawModel.toLowerCase() !== 'default' ? rawModel : undefined
+    const exitCode = typeof item.exitCode === 'number' && Number.isInteger(item.exitCode) && Math.abs(item.exitCode) <= 255
+      ? item.exitCode : undefined
+    const error = text(item.error, 1) !== ''
+      ? (exitCode !== undefined && exitCode !== 0 ? 'nonzero_exit' : 'reported') : undefined
+    const usage = normalizeUsage(item.usage)
+    attempts.push({
+      ...(model ? { model } : {}),
+      success: item.success,
+      ...(exitCode !== undefined ? { exitCode } : {}),
+      ...(error ? { error } : {}),
+      ...(usage ? { usage } : {})
+    })
+  }
+  if (truncated) attempts.push({ truncated: true })
+  return attempts.length > 0 ? attempts : undefined
 }
 
 function safeState(value) {
@@ -109,29 +199,71 @@ function installLivenessRegistry() {
   return registry
 }
 
-function normalizeTask(task, depth = 0) {
+function normalizeTaskNode(task, depth, scopeId) {
   if (!isRecord(task) || depth > 4) return undefined
-  const runId = text(task.runId, 256)
-  const attemptId = text(task.attemptId, 256)
+  const identity = taskIdentity(task)
+  if (!identity?.attemptId) return { matched: false, lost: true, truncated: true, task: undefined }
+  const selfMatch = scopeId === undefined || identity.runId === scopeId || identity.childId === scopeId
+  const childList = Array.isArray(task.children) ? task.children : undefined
+  const rawChildren = depth < 4 ? childList : undefined
+  let truncated = depth >= 4 && childList !== undefined && childList.length > 0
+  let childMatched = false
+  let lost = false
+  let children
+  if (scopeId === undefined || selfMatch) {
+    if (rawChildren) {
+      if (rawChildren.length > MAX_CHILDREN) truncated = true
+      const limit = Math.min(rawChildren.length, MAX_CHILDREN)
+      for (let i = 0; i < limit; i++) {
+        const entry = normalizeTaskNode(rawChildren[i], depth + 1, undefined)
+        if (!entry || !entry.task) { truncated = true; continue }
+        if (entry.truncated) truncated = true
+        children ??= []
+        children.push(entry.task)
+      }
+    }
+  } else if (rawChildren) {
+    for (let i = 0; i < rawChildren.length; i++) {
+      const entry = normalizeTaskNode(rawChildren[i], depth + 1, scopeId)
+      if (!entry) continue
+      if (entry.lost) lost = true
+      if (!entry.matched) continue
+      childMatched = true
+      if (entry.truncated) truncated = true
+      if (!entry.task) { lost = true; continue }
+      if (children && children.length >= MAX_CHILDREN) { truncated = true; continue }
+      children ??= []
+      children.push(entry.task)
+    }
+  } else if (scopeId !== undefined && childList !== undefined && childList.length > 0) {
+    // The requested id may be below the structural depth cap; this reply cannot prove absence.
+    lost = true
+  }
+  const hasScope = selfMatch || childMatched || lost
+  if (scopeId !== undefined && !selfMatch && (!children || children.length === 0)) {
+    return { matched: false, lost: hasScope, truncated: hasScope, task: undefined }
+  }
   const state = safeState(task.state) ?? (task.state === 'unknown' ? 'unknown' : undefined)
-  if (!runId || !attemptId || state === undefined) return undefined
+  if (state === undefined) {
+    if (scopeId === undefined) return undefined
+    return { matched: hasScope, lost: hasScope, truncated: hasScope, task: undefined }
+  }
   const kind = typeof task.kind === 'string' && ALL_KINDS.has(task.kind) ? task.kind : 'unknown'
-  const children = Array.isArray(task.children) && depth < 4
-    ? task.children.slice(0, MAX_CHILDREN).map((child) => normalizeTask(child, depth + 1)).filter(Boolean)
-    : []
-  return {
-    runId,
-    attemptId,
+  const modelAttempts = normalizeModelAttempts(task.modelAttempts)
+  const normalized = {
+    ...identity,
     kind,
     state,
-    label: text(task.label) || runId.slice(0, 64),
+    // New-protocol fields keep their presence (even empty/placeholder) so the host never falls
+    // back to a legacy raw prompt label; old-protocol rows keep forwarding that label.
+    ...(titledByProtocol(task) ? {} : { label: text(task.label) || identity.runId.slice(0, 64) }),
+    ...protocolTitleFields(task),
+    ...(modelAttempts ? { modelAttempts } : {}),
     canInspect: task.canInspect === true,
     canStop: task.canStop === true && state !== 'complete' && state !== 'failed' && state !== 'stopped' && state !== 'rejected',
-    ...(text(task.parentId, 256) ? { parentId: text(task.parentId, 256) } : {}),
-    ...(text(task.childId, 256) ? { childId: text(task.childId, 256) } : {}),
-    ...(text(task.toolCallId, 256) ? { toolCallId: text(task.toolCallId, 256) } : {}),
-    ...(children.length > 0 ? { children } : {})
+    ...(children && children.length > 0 ? { children } : {})
   }
+  return { matched: true, lost, truncated, task: normalized }
 }
 
 // Rotom keys persistent work by the exact file Pi supplied. Never send that path to the host.
@@ -141,17 +273,20 @@ function matchesSession(identity, sessionId, sessionFile) {
 
 function normalizeDelivery(raw, sessionId, sessionFile) {
   if (!isRecord(raw)) return undefined
-  const deliveryId = text(raw.deliveryId, 256)
+  const deliveryId = identityId(raw.deliveryId)
   if (!deliveryId) return undefined
   if (!matchesSession(raw.sessionId, sessionId, sessionFile)) return undefined
   const owner = typeof raw.owner === 'string' && ALL_OWNERS.has(raw.owner) ? raw.owner : 'none'
   const phase = typeof raw.phase === 'string' && ALL_PHASES.has(raw.phase) ? raw.phase : 'unknown'
-  const members = Array.isArray(raw.members)
-    ? raw.members.slice(0, 64).map((member) => isRecord(member) ? {
-        runId: text(member.runId, 256), attemptId: text(member.attemptId, 256)
-      } : undefined).filter((member) => member && member.runId && member.attemptId)
-    : []
-  if (members.length === 0) return undefined
+  if (!Array.isArray(raw.members) || !raw.members.length || raw.members.length > 64) return undefined
+  const members = []
+  for (const member of raw.members) {
+    if (!isRecord(member)) return undefined
+    const runId = identityId(member.runId)
+    const attemptId = identityId(member.attemptId)
+    if (!runId || !attemptId) return undefined
+    members.push({ runId, attemptId })
+  }
   return {
     sessionId,
     deliveryId,
@@ -162,6 +297,155 @@ function normalizeDelivery(raw, sessionId, sessionFile) {
     ...(text(raw.receiptId, 256) ? { receiptId: text(raw.receiptId, 256) } : {}),
     ...(text(raw.nativeTurnId, 256) ? { nativeTurnId: text(raw.nativeTurnId, 256) } : {})
   }
+}
+
+function serializedBytes(value) {
+  return Buffer.byteLength(JSON.stringify(value), 'utf8')
+}
+
+function frameBytes(value) {
+  return serializedBytes(value)
+}
+
+const TRUNCATED_MARKER_BYTES = serializedBytes({ truncated: true })
+
+function splitAttempts(value) {
+  const attempts = Array.isArray(value) ? value.filter((item) => !(isRecord(item) && item.truncated === true)) : []
+  const truncated = Array.isArray(value) && value.some((item) => isRecord(item) && item.truncated === true)
+  return { attempts, truncated }
+}
+
+function cloneTaskRow(task, depth = 0) {
+  if (!isRecord(task) || depth > 4) return undefined
+  const holder = { ...task }
+  if (Array.isArray(task.modelAttempts)) {
+    const { attempts, truncated } = splitAttempts(task.modelAttempts)
+    if (attempts.length > 0 || truncated) {
+      holder.modelAttempts = [...attempts, ...(truncated ? [{ truncated: true }] : [])]
+    } else {
+      delete holder.modelAttempts
+    }
+  }
+  if (Array.isArray(task.children) && depth < 4) {
+    const children = task.children.map((child) => cloneTaskRow(child, depth + 1)).filter(Boolean)
+    if (children.length > 0) holder.children = children
+    else delete holder.children
+  }
+  return holder
+}
+
+function collectAttemptHolders(tasks, depth = 0, out = []) {
+  for (const task of tasks) {
+    if (!isRecord(task) || depth > 4) continue
+    const { attempts, truncated } = splitAttempts(task.modelAttempts)
+    if (Array.isArray(task.modelAttempts)) {
+      out.push({ holder: task, original: attempts, kept: attempts.length, truncated })
+    }
+    if (Array.isArray(task.children)) collectAttemptHolders(task.children, depth + 1, out)
+  }
+  return out
+}
+
+function installAttemptLimit(entry, limit) {
+  const kept = Math.max(0, Math.min(limit, entry.original.length))
+  const omit = entry.truncated || kept < entry.original.length
+  if (kept === 0 && !omit) delete entry.holder.modelAttempts
+  else entry.holder.modelAttempts = [...entry.original.slice(0, kept), ...(omit ? [{ truncated: true }] : [])]
+}
+
+function attemptArrayBytes(entry, kept) {
+  const omit = entry.truncated || kept < entry.original.length
+  const count = kept + (omit ? 1 : 0)
+  if (count === 0) return 0
+  return 2 + (count - 1) + entry.prefix[kept] + (omit ? TRUNCATED_MARKER_BYTES : 0)
+}
+
+function shrinkAttempts(payload, holders) {
+  for (const entry of holders) installAttemptLimit(entry, entry.kept)
+  const active = holders.filter((entry) => entry.kept > 1)
+  if (active.length === 0) return
+  for (const entry of active) {
+    const prefix = [0]
+    for (const item of entry.original) prefix.push(prefix[prefix.length - 1] + serializedBytes(item))
+    entry.prefix = prefix
+  }
+  let bytes = frameBytes(payload)
+  if (bytes <= MAX_FRAME_BYTES) return
+  let cursor = active.length - 1
+  while (bytes > MAX_FRAME_BYTES) {
+    let reduced = false
+    for (let step = 0; step < active.length; step++) {
+      const position = (cursor - step + active.length) % active.length
+      const entry = active[position]
+      if (entry.kept <= 1) continue
+      const before = attemptArrayBytes(entry, entry.kept)
+      entry.kept -= 1
+      installAttemptLimit(entry, entry.kept)
+      bytes -= before - attemptArrayBytes(entry, entry.kept)
+      cursor = position
+      reduced = true
+      break
+    }
+    if (!reduced) break
+  }
+}
+
+function dropLastTaskNode(tasks, depth = 0) {
+  if (!Array.isArray(tasks) || tasks.length === 0 || depth > 4) return false
+  const last = tasks[tasks.length - 1]
+  if (isRecord(last) && Array.isArray(last.children) && last.children.length > 0 && depth < 4) {
+    if (dropLastTaskNode(last.children, depth + 1)) {
+      if (last.children.length === 0) delete last.children
+      return true
+    }
+  }
+  tasks.pop()
+  return true
+}
+
+function tooLargeReply(payload) {
+  const fallback = { ...payload, ok: false, error: { code: 'too_large', message: 'reply exceeded frame budget' } }
+  delete fallback.data
+  return frameBytes(fallback) <= MAX_FRAME_BYTES ? fallback : null
+}
+
+function fitFramePayload(payload) {
+  if (frameBytes(payload) <= MAX_FRAME_BYTES) return payload
+  if (payload.type === 'reply' && payload.ok === true && isRecord(payload.data) && Array.isArray(payload.data.tasks)) {
+    const candidate = JSON.parse(JSON.stringify(payload))
+    const data = candidate.data
+    data.tasks = data.tasks.map((task) => cloneTaskRow(task)).filter(Boolean)
+    shrinkAttempts(candidate, collectAttemptHolders(data.tasks))
+    while (frameBytes(candidate) > MAX_FRAME_BYTES && Array.isArray(data.deliveries) && data.deliveries.length > 0) {
+      data.deliveries.pop()
+      data.complete = false
+    }
+    while (frameBytes(candidate) > MAX_FRAME_BYTES && data.tasks.length > 0) {
+      dropLastTaskNode(data.tasks)
+      data.complete = false
+    }
+    if (frameBytes(candidate) <= MAX_FRAME_BYTES) return candidate
+    const fallback = { ...candidate, data: { ...data, tasks: [], deliveries: [], complete: false } }
+    return frameBytes(fallback) <= MAX_FRAME_BYTES ? fallback : tooLargeReply(payload)
+  }
+  if (payload.type === 'task' && isRecord(payload.task)) {
+    const candidate = JSON.parse(JSON.stringify(payload))
+    shrinkAttempts(candidate, collectAttemptHolders([candidate.task]))
+    if (frameBytes(candidate) <= MAX_FRAME_BYTES) return candidate
+    for (const field of ['displayTitle', 'agentName', 'label']) {
+      candidate.task[field] = ''
+      if (frameBytes(candidate) <= MAX_FRAME_BYTES) return candidate
+    }
+    return null
+  }
+  if (payload.type === 'delivery' && isRecord(payload.delivery)) {
+    const candidate = JSON.parse(JSON.stringify(payload))
+    delete candidate.delivery.receiptId
+    if (frameBytes(candidate) > MAX_FRAME_BYTES) delete candidate.delivery.nativeTurnId
+    return frameBytes(candidate) <= MAX_FRAME_BYTES ? candidate : null
+  }
+  if (payload.type === 'reply') return tooLargeReply(payload)
+  return null
 }
 
 export default function (pi) {
@@ -190,7 +474,11 @@ export default function (pi) {
       if (!ui || typeof ui.setStatus !== 'function') return
       seq += 1
       const payload = { v: 1, instanceId, sessionId: sessionId ?? null, seq, ...frame }
-      ui.setStatus(STATUS_KEY, JSON.stringify(payload))
+      const fitted = fitFramePayload(payload)
+      if (!fitted) return
+      const serialized = JSON.stringify(fitted)
+      if (Buffer.byteLength(serialized, 'utf8') > MAX_FRAME_BYTES) return
+      ui.setStatus(STATUS_KEY, serialized)
     } catch {
       // A shut-down UI means the host will see `gone` or the process exit. Never throw into Pi.
     }
@@ -226,7 +514,7 @@ export default function (pi) {
   })
 
   const readCapabilities = (data) => {
-    if (!isRecord(data)) return capabilities
+    if (!isRecord(data)) return { ...capabilities, stopAttempt: false }
     const advertised = isRecord(data.capabilities) ? data.capabilities : {}
     const versioned = (value) => isRecord(value) && value.version === 1
     return {
@@ -235,10 +523,13 @@ export default function (pi) {
       resultDelivery: versioned(advertised.resultDelivery),
       // `stop` is already a v1 method; per-task canStop still gates it in the host.
       stop: advertised.stop === true,
+      stopAttempt: data.version === 1 && advertised.stop === true && versioned(advertised.stopAttempt),
       status: advertised.status === true,
       hostDelivery: advertised.hostDelivery === true,
       liveness: Boolean(registry),
-      methods: Array.isArray(data.methods) ? data.methods.filter((method) => typeof method === 'string').slice(0, 32) : []
+      methods: Array.isArray(data.methods)
+        ? data.methods.filter((method) => typeof method === 'string').slice(0, 32).map((method) => text(method, 64))
+        : []
     }
   }
 
@@ -251,27 +542,56 @@ export default function (pi) {
   const snapshotFromBus = async (params) => {
     // The extension may publish snapshot support without a successful handshake.
     // Attempt the read and let an unsupported extension answer honestly.
-    const reply = await busRequest('snapshot', isRecord(params) && text(params.id, 256) ? { id: text(params.id, 256) } : {})
+    const scopeId = isRecord(params) ? identityId(params.id) : undefined
+    if (isRecord(params) && params.id !== undefined && !scopeId) {
+      return { ok: false, error: { code: 'invalid_params', message: 'invalid task scope' } }
+    }
+    const reply = await busRequest('snapshot', scopeId ? { id: scopeId } : {})
     if (!reply.ok) return reply
     const data = isRecord(reply.data) ? reply.data : {}
     if (!matchesSession(data.sessionId, sessionId, sessionFile)) {
       return { ok: false, error: { code: 'session_mismatch', message: 'snapshot belongs to another session' } }
     }
     const rawTasks = Array.isArray(data.tasks) ? data.tasks : []
-    const tasks = rawTasks.slice(0, MAX_TASKS).map((task) => normalizeTask(task)).filter(Boolean)
+    const tasks = []
+    let truncated = false
+    if (scopeId) {
+      // A single-task query describes runs and child identities matched by that id. Scan the raw
+      // snapshot before applying per-snapshot caps, and retain only the matching subtree (plus its
+      // ancestor chain) so a row beyond the session prefix is still recoverable without leaks.
+      for (const raw of rawTasks) {
+        const entry = normalizeTaskNode(raw, 0, scopeId)
+        if (!entry) continue
+        if (entry.truncated || entry.lost) truncated = true
+        if (!entry.matched || !entry.task) continue
+        if (tasks.length >= MAX_TASKS) { truncated = true; continue }
+        tasks.push(entry.task)
+      }
+    } else {
+      const limit = Math.min(rawTasks.length, MAX_TASKS)
+      for (let i = 0; i < limit; i++) {
+        const entry = normalizeTaskNode(rawTasks[i], 0, undefined)
+        if (!entry || !entry.task) { truncated = true; continue }
+        if (entry.truncated) truncated = true
+        tasks.push(entry.task)
+      }
+      if (rawTasks.length > MAX_TASKS) truncated = true
+    }
     const rawDeliveries = Array.isArray(data.deliveries) ? data.deliveries : []
-    const normalizedDeliveries = rawDeliveries
+    const normalizedDeliveries = scopeId ? [] : rawDeliveries
       .map((delivery) => normalizeDelivery(delivery, sessionId, sessionFile))
       .filter(Boolean)
-    const truncated = tasks.length !== rawTasks.length || normalizedDeliveries.length !== rawDeliveries.length
+    if (!scopeId && normalizedDeliveries.length !== rawDeliveries.length) truncated = true
     return {
       ok: true,
       data: {
         sessionId,
+        instanceId,
+        scope: scopeId ? { kind: 'task', id: scopeId } : { kind: 'session' },
         revision: finite(data.revision) ? Math.trunc(data.revision) : 0,
-        complete: data.complete === true && !truncated,
+        complete: data.complete === true && !truncated && (!scopeId || tasks.length > 0),
         tasks,
-        deliveries: normalizedDeliveries
+        deliveries: scopeId ? [] : normalizedDeliveries
       }
     }
   }
@@ -280,18 +600,51 @@ export default function (pi) {
     if (!capabilities.inspect) {
       return { ok: false, error: { code: 'unsupported', message: 'inspect capability is not advertised' } }
     }
-    const id = text(isRecord(params) ? params.id : '', 256)
-    if (!id) return { ok: false, error: { code: 'invalid_params', message: 'inspect requires an id' } }
-    const childId = text(isRecord(params) ? params.childId : '', 256)
+    const id = identityId(params?.id)
+    const childId = identityId(params?.childId)
+    if (!id || (params?.childId !== undefined && !childId)) {
+      return { ok: false, error: { code: 'invalid_params', message: 'invalid inspection target' } }
+    }
     const lines = isRecord(params) && finite(params.lines) ? Math.min(400, Math.trunc(params.lines)) : undefined
     return busRequest('inspect', { id, ...(childId ? { childId } : {}), ...(lines ? { lines } : {}) })
   }
 
-  const stopTask = async (params) => {
-    const id = text(isRecord(params) ? params.id : '', 256)
-    if (!id) return { ok: false, error: { code: 'invalid_params', message: 'stop requires an id' } }
-    // The host resolves and authorizes the target; this only forwards the exact top-level id.
-    return busRequest('stop', { id })
+  const stopTask = async (request) => {
+    const params = request.params
+    const id = identityId(params?.id)
+    if (!id || params.id !== id) return { ok: false, error: { code: 'invalid_params', message: 'stop requires an id' } }
+    const scoped = params.attemptId !== undefined
+    const attemptId = identityId(params.attemptId)
+    if (scoped && (!attemptId || attemptId !== params.attemptId || attemptId === id)) {
+      return { ok: false, error: { code: 'invalid_params', message: 'invalid stop attempt' } }
+    }
+    // A reload can consume a file queued for the previous instance. Do not downgrade a
+    // request if the extension or its negotiated selector changed before this read.
+    if ((scoped || request.instanceId !== undefined) && request.instanceId !== instanceId ||
+        (scoped || request.sessionId !== undefined) && request.sessionId !== sessionId ||
+        scoped !== (capabilities.stopAttempt === true)) {
+      return { ok: false, error: { code: 'invalid_state', message: 'stop target changed' } }
+    }
+    return busRequest('stop', { id, ...(scoped ? { attemptId } : {}) })
+  }
+
+  const trackLiveTask = (runId, attemptId, state) => {
+    const nextState = (current, next) =>
+      current !== undefined && TERMINAL_TASK_STATES.has(current) && !TERMINAL_TASK_STATES.has(next)
+        ? current : next
+    if (attemptId) {
+      const exactKey = `${runId}\u0000${attemptId}`
+      const existing = liveTasks.get(exactKey)
+      liveTasks.set(exactKey, { runId, state: nextState(existing?.state, state) })
+      // An exact identity supersedes only the unconfirmed run-level entry, never another attempt.
+      liveTasks.delete(runId)
+      return
+    }
+    // Without an attempt id a run-level event cannot prove which attempt it describes. Once a
+    // confirmed attempt exists, ignore late or historical bare events instead of rewriting it.
+    if ([...liveTasks.entries()].some(([key, task]) => key !== runId && task.runId === runId)) return
+    const existing = liveTasks.get(runId)
+    liveTasks.set(runId, { runId, state: nextState(existing?.state, state) })
   }
 
   const probeIdle = () => {
@@ -305,7 +658,7 @@ export default function (pi) {
       return { status: 'unknown', detail: 'liveness callbacks could not be read' }
     }
     const activeTasks = [...liveTasks.values()].filter((task) =>
-      !['complete', 'failed', 'stopped', 'rejected'].includes(task.state)).length
+      !TERMINAL_TASK_STATES.has(task.state)).length
     const openDeliveries = [...deliveries.values()].filter((delivery) =>
       delivery.phase === 'pending' || delivery.phase === 'unknown').length
     if (registryActive || activeTasks > 0 || openDeliveries > 0) {
@@ -328,7 +681,7 @@ export default function (pi) {
       case 'inspect':
         return inspectTask(request.params)
       case 'stop':
-        return stopTask(request.params)
+        return stopTask(request)
       default:
         return { ok: false, error: { code: 'unsupported_op', message: 'unknown bridge operation' } }
     }
@@ -418,23 +771,26 @@ export default function (pi) {
       busOff.push(pi.events.on(event, (raw) => {
         if (!isRecord(raw)) return
         if (raw.sessionId !== undefined && !matchesSession(raw.sessionId, sessionId, sessionFile)) return
-        const runId = text(raw.runId ?? raw.id ?? raw.asyncId, 256)
-        if (!runId) return
+        const identity = taskIdentity(raw, raw.runId ?? raw.id ?? raw.asyncId, raw.parentWorkflowRunId)
+        if (!identity) return
+        const { runId, attemptId } = identity
         const state = safeState(raw.state ?? raw.status) ??
           (phase === 'started' ? 'running' : phase === 'complete' ? 'complete' : undefined)
         if (!state) return
-        const mode = typeof raw.mode === 'string' && raw.mode === 'workflow' ? 'workflow' : 'subagent'
-        liveTasks.set(runId, { runId, state })
+        const mode = typeof raw.mode === 'string' && ALL_KINDS.has(raw.mode) ? raw.mode : undefined
+        trackLiveTask(runId, attemptId, state)
+        const modelAttempts = normalizeModelAttempts(raw.modelAttempts)
         emitFrame({
           type: 'task',
           event: phase,
           task: {
-            runId,
-            attemptId: runId,
-            kind: mode,
+            ...identity,
+            attemptId: attemptId || runId,
+            ...(mode !== undefined ? { kind: mode } : {}),
             state,
-            label: text(raw.agent) || text(raw.label) || runId.slice(0, 64),
-            ...(text(raw.parentWorkflowRunId, 256) ? { parentId: text(raw.parentWorkflowRunId, 256) } : {})
+            ...(titledByProtocol(raw) ? {} : { label: text(raw.agent) || text(raw.label) || runId.slice(0, 64) }),
+            ...protocolTitleFields(raw),
+            ...(modelAttempts ? { modelAttempts } : {})
           }
         })
       }))

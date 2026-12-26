@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { PiRunDiagnostics, type PiRunDiagnosticPhase } from './pi-run-diagnostics'
+import { MAX_UNLINKED_NOTIFICATION_RECORDS, PiRunDiagnostics, type PiRunDiagnosticPhase } from './pi-run-diagnostics'
 
 const directories: string[] = []
 afterEach(async () => {
@@ -49,6 +49,29 @@ describe('Pi stage-only diagnostics', () => {
     expect(data.runs[0].runId).toBe('run-16')
     expect(data.runs.at(-1)).toMatchObject({ runId: 'run-79', phase: 'prompt_response' })
     expect(data.runs.at(-1).history).toHaveLength(16)
+  })
+
+  it('keeps only bounded category, time and count for unlinked notifications', async () => {
+    const { path, diagnostics } = await fixture()
+    for (let index = 0; index < 40; index++) {
+      diagnostics.recordUnlinkedNotification(index % 2 ? 'unmatched' : 'no_reference', index + 1, 1_000 + index)
+    }
+    diagnostics.recordUnlinkedNotification('ambiguous', 0, 2_000)
+    diagnostics.recordUnlinkedNotification('ambiguous', Number.NaN, 2_000)
+    await diagnostics.flush()
+    const data = JSON.parse(await readFile(path, 'utf8'))
+    expect(data.maxUnlinkedNotifications).toBe(MAX_UNLINKED_NOTIFICATION_RECORDS)
+    expect(data.unlinkedNotifications).toHaveLength(MAX_UNLINKED_NOTIFICATION_RECORDS)
+    expect(data.unlinkedNotifications[0]).toEqual({
+      category: 'no_reference', at: new Date(1_008).toISOString(), count: 9
+    })
+    expect(data.unlinkedNotifications.at(-1)).toEqual({
+      category: 'unmatched', at: new Date(1_039).toISOString(), count: 40
+    })
+    for (const record of data.unlinkedNotifications) {
+      expect(Object.keys(record).sort()).toEqual(['at', 'category', 'count'])
+    }
+    expect((await stat(path)).mode & 0o077).toBe(0)
   })
 
   it('reports unavailable storage without throwing into Provider execution or retrying the failed write', async () => {

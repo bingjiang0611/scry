@@ -93,7 +93,7 @@ export function createSteerHandler(deps: DaemonLocalEndpointDeps) {
 function sessionBackgroundTarget(payload: unknown): { context: ProviderContext; task: { taskId: string; attemptId?: string; childId?: string; lines?: number } } | undefined {
   if (!payload || typeof payload !== 'object') return undefined
   const value = payload as Record<string, unknown>
-  if (value.providerId !== 'pi') return undefined
+  if (value.providerId !== 'pi' && value.providerId !== 'rotom') return undefined
   const { sessionId, cwd, agentProfileId, taskId, attemptId, childId, lines } = value
   if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 256) return undefined
   if (typeof cwd !== 'string' || !cwd || cwd.length > 4096) return undefined
@@ -103,7 +103,7 @@ function sessionBackgroundTarget(payload: unknown): { context: ProviderContext; 
   if (childId !== undefined && (typeof childId !== 'string' || !childId || childId.length > 256)) return undefined
   if (lines !== undefined && (typeof lines !== 'number' || !Number.isFinite(lines))) return undefined
   return {
-    context: { providerId: 'pi', cwd, externalSessionId: sessionId, ...(agentProfileId ? { agentProfileId } : {}) },
+    context: { providerId: value.providerId, cwd, externalSessionId: sessionId, ...(agentProfileId ? { agentProfileId } : {}) },
     task: { taskId, ...(attemptId ? { attemptId } : {}), ...(childId ? { childId } : {}), ...(lines ? { lines } : {}) }
   }
 }
@@ -118,8 +118,8 @@ export function daemonLocalEndpoint(endpointDeps: DaemonLocalEndpointDeps): Loca
         const target = sessionBackgroundTarget(payload)
         const runId = payload && typeof payload === 'object' ? (payload as { runId?: unknown }).runId : undefined
         const run = typeof runId === 'string' ? deps.runs().get(runId) : undefined
-        if (target && (!run || run.state.done)) {
-          const facet = deps.providers.providerRegistry.get('pi').backgroundSession
+        if (target && (!run || run.state.done) && deps.providers.providerRegistry.isRegistered(target.context.providerId)) {
+          const facet = deps.providers.providerRegistry.get(target.context.providerId).backgroundSession
           if (facet) return facet.stop(target.context, target.task)
         }
         return stopObservedBackgroundTask(payload, (id) => deps.runs().get(id))
@@ -128,8 +128,8 @@ export function daemonLocalEndpoint(endpointDeps: DaemonLocalEndpointDeps): Loca
         const target = sessionBackgroundTarget(payload)
         const runId = payload && typeof payload === 'object' ? (payload as { runId?: unknown }).runId : undefined
         const run = typeof runId === 'string' ? deps.runs().get(runId) : undefined
-        if (target && (!run || run.state.done)) {
-          const facet = deps.providers.providerRegistry.get('pi').backgroundSession
+        if (target && (!run || run.state.done) && deps.providers.providerRegistry.isRegistered(target.context.providerId)) {
+          const facet = deps.providers.providerRegistry.get(target.context.providerId).backgroundSession
           if (facet) return facet.inspect(target.context, target.task)
         }
         return inspectObservedBackgroundTask(payload, (id) => deps.runs().get(id))

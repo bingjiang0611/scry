@@ -1,14 +1,23 @@
 import { canonicalJson, sha256Hex } from '../../host-runtime/orchestration/canonical-json'
-import { findNativeSession } from '../../host-runtime/orchestration/native-session-lookup'
-import { takeRestartBackgroundNote } from '../restart-background-note'
-import type { DaemonLocalOpGroup } from './deps'
+import type { EventSink } from '../../host-runtime/orchestration/event-sink'
+import { findNativeSession, type SessionReader } from '../../host-runtime/orchestration/native-session-lookup'
+import { readBoundNativeSession } from '../../host-runtime/orchestration/provider-session-records'
+import { isTerminalRunLifecycle } from '../../host-runtime/orchestration/run-transitions'
+import type { RunProjectionRow, SessionProjectionRow } from '../../host-runtime/orchestration/types'
+import type { RemoteIntentRouting } from '../../main/remote/host-controller'
+import { permissionEffect, permissionEffectWithinCaller } from '../../shared/permission-policy'
+import { isProviderId } from '../../shared/provider'
+import { isRotomAgentProfileId } from '../../shared/runtime-provider'
+import { isAgentPermissionMode } from '../../shared/runtime-types'
+import { restartBackgroundNoteKey, restartSourceRunId, takeRestartBackgroundNote } from '../restart-background-note'
+import { withTrustedRun } from '../trusted-run'
+import type { DaemonLocalGroupDeps, DaemonLocalOpGroup } from './deps'
 
 /**
- * C4: a restart cancels the background work a run was waiting on. The automatic note reaches exactly
- * one turn on its own; this is the *explicit* "继续" over the same evidence, because the user asked
- * for a button instead of another silent instruction.
+ * A missing terminal event leaves the outcome unknown. Explicit continuation must first
+ * verify progress and must use the same authority as the source run.
  */
-export const CONTINUE_AFTER_RESTART_PROMPT = '续做被重启取消的后台任务'
+export const CONTINUE_AFTER_RESTART_PROMPT = '先核实上次后台任务的结果，再继续未完成的工作。'
 
 interface SessionRef {
   sessionId: string
@@ -37,16 +46,13 @@ function readRef(input: unknown): SessionRef {
   }
 }
 
-const NOTE_KEY_PREFIX = 'restart_background_note:'
-
-/** The reader is the sink's read half; the press needs the write half, as the queue release does. */
-type WritableReader = { execute: (command: unknown) => { kind: string; reason?: string }; isWriteIndeterminate: () => boolean }
+const CONTINUE_PREFIX = 'restart-continue:'
 
 function resolveSessionKey(
-  reader: { getSession: (key: string) => { sessionKey: string } | undefined },
+  reader: SessionReader,
   ref: SessionRef
 ): string | undefined {
-  const bound = findNativeSession(reader as never, {
+  const bound = findNativeSession(reader, {
     sessionId: ref.sessionId,
     provider: ref.providerId ?? 'legacy_unknown',
     profile: ref.agentProfileId ?? null,
@@ -55,19 +61,97 @@ function resolveSessionKey(
   return bound?.sessionKey ?? reader.getSession(ref.sessionId)?.sessionKey
 }
 
+function restartRoute(sink: EventSink, session: SessionProjectionRow, sourceId: string | null) {
+  const source = sourceId ? sink.getRun(sourceId) : undefined
+  const { provider, profile, cwd, sessionKey } = session
+  if (!source || source.scope !== 'local' || source.origin !== 'local' || !isTerminalRunLifecycle(source.lifecycle) ||
+      source.sessionKey !== sessionKey || !isProviderId(provider) || !cwd || session.conversationId ||
+      session.archivedAt !== null || source.provider !== provider || source.profile !== profile || source.cwd !== cwd) {
+    return { reason: 'restart_source_mismatch' } as const
+  }
+  if ((provider === 'rotom' && !isRotomAgentProfileId(profile)) ||
+      (provider === 'pi' && (!profile || profile.startsWith('rotom:')))) {
+    return { reason: 'restart_profile_mismatch' } as const
+  }
+  const permissionMode = source.permissionMode
+  const ceiling = process.env.SCRY_REMOTE_PERMISSION_MODE
+  if (!permissionMode || !permissionEffect(provider, permissionMode) ||
+      (ceiling && (!isAgentPermissionMode(ceiling) || !permissionEffectWithinCaller(provider, ceiling, provider, permissionMode)))) {
+    return { reason: 'restart_permission_unavailable' } as const
+  }
+  const binding = readBoundNativeSession(sink.handle.db, sessionKey)
+  if (!binding || !binding.nativeSessionId || binding.nativeSessionId.length > 128 ||
+      binding.provider !== provider || binding.profile !== (profile ?? '') || binding.cwd !== cwd) {
+    return { reason: 'restart_binding_mismatch' } as const
+  }
+  return { route: {
+    providerId: provider, ...(profile ? { agentProfileId: profile } : {}), cwd, resume: binding.nativeSessionId,
+    prompt: CONTINUE_AFTER_RESTART_PROMPT, permissionMode,
+    ...(source.modelId ? { modelId: source.modelId } : {}),
+    ...(source.modelProviderId ? { modelProviderId: source.modelProviderId } : {}),
+    ...(source.effort ? { effort: source.effort } : {})
+  } }
+}
+
+function continuationTarget(
+  deps: DaemonLocalGroupDeps,
+  sink: EventSink,
+  session: SessionProjectionRow,
+  ref: SessionRef,
+  note: string
+) {
+  const sessionKey = session.sessionKey
+  const sourceId = restartSourceRunId(sink.handle.db, sessionKey, note)
+  if (!sourceId) {
+    const reason = readBoundNativeSession(sink.handle.db, sessionKey) ? 'restart_source_mismatch' : 'restart_binding_mismatch'
+    return { ok: false as const, reason }
+  }
+  const { route, reason } = restartRoute(sink, session, sourceId)
+  if (!route) return { ok: false as const, reason }
+  if ((ref.providerId !== undefined && ref.providerId !== route.providerId) ||
+      (ref.agentProfileId !== undefined && ref.agentProfileId !== (route.agentProfileId ?? null)) ||
+      (ref.cwd !== undefined && ref.cwd !== route.cwd) ||
+      (ref.sessionId !== sessionKey && ref.sessionId !== route.resume)) {
+    return { ok: false as const, reason: 'restart_binding_mismatch' }
+  }
+  try {
+    if (deps.workspace.resolveRemoteProjectDirectory(route.cwd) !== route.cwd) {
+      return { ok: false as const, reason: 'workspace_not_authorized' }
+    }
+  } catch {
+    return { ok: false as const, reason: 'workspace_not_authorized' }
+  }
+  return { ok: true as const, route, sourceId }
+}
+
+/** The device fallback on an unledgered launch must not replace this locally authorized mode. */
+export function restartLaunchPermission(sink: EventSink, run: RunProjectionRow, routing: RemoteIntentRouting) {
+  if (!run.intentCommandId?.startsWith(CONTINUE_PREFIX)) return
+  const session = run.sessionKey && sink.getSession(run.sessionKey)
+  if (!session || run.ownerActor !== 'system' || run.scope !== 'system' || run.origin !== 'agent' ||
+      run.grantId || run.parentRunId || run.lifecycle !== 'dispatched') throw new Error('invalid_restart_target')
+  const { route } = restartRoute(sink, session, run.intentCommandId.slice(CONTINUE_PREFIX.length))
+  if (!route || route.providerId !== run.provider || (route.agentProfileId ?? null) !== run.profile ||
+      route.cwd !== run.cwd || route.permissionMode !== run.permissionMode ||
+      canonicalJson(route) !== canonicalJson(routing) || sha256Hex(canonicalJson(route)) !== run.body?.sha256) {
+    throw new Error('restart_binding_changed')
+  }
+  return route.permissionMode
+}
+
 /** A note is one press: the run id is derived from it so a replayed submit is the same run. */
-function continueRunId(sessionKey: string, note: string): string {
-  const hex = sha256Hex(`${sessionKey}\u0000${note}`)
+function continueRunId(sessionKey: string, sourceId: string, note: string): string {
+  const hex = sha256Hex(canonicalJson([sessionKey, sourceId, note]))
   const variant = ((parseInt(hex.slice(16, 17), 16) & 0x3) | 0x8).toString(16)
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
 }
 
 /**
- * Whether this session still owes the user a "继续". The read does not consume the note — only the
- * press does — so a panel that re-renders cannot eat the offer.
+ * A pending note may only be suitable for the next ordinary message. Reading it
+ * checks eligibility without consuming it or preparing any trust baseline.
  */
 export const restartNoteLocalOps: DaemonLocalOpGroup = (deps) => ({
-  'agent:restartNote': async (input: unknown): Promise<{ resolved: boolean; pending: boolean }> => {
+  'agent:restartNote': async (input: unknown): Promise<{ resolved: boolean; pending: boolean; canContinue?: boolean }> => {
     const ref = readRef(input)
     const reader = deps.orchestrationReader?.()
     if (!reader) throw new Error('orchestration_unavailable')
@@ -75,11 +159,16 @@ export const restartNoteLocalOps: DaemonLocalOpGroup = (deps) => ({
     if (!sessionKey) return { resolved: false, pending: false }
     // A managed conversation owns its turn ordinals. The stored note reaches its next normal
     // send through the dispatcher's rewrite, so no separate raw run should be offered here.
-    if (reader.getSession(sessionKey)?.conversationId) return { resolved: true, pending: false }
-    return {
-      resolved: true,
-      pending: Boolean(reader.handle.db.prepare('SELECT 1 FROM orch_meta WHERE key = ?').get(`${NOTE_KEY_PREFIX}${sessionKey}`))
-    }
+    const session = reader.getSession(sessionKey)
+    if (!session) return { resolved: false, pending: false }
+    if (session.conversationId) return { resolved: true, pending: false }
+    const note = reader.handle.db.prepare('SELECT value FROM orch_meta WHERE key = ?')
+      .pluck().get(restartBackgroundNoteKey(sessionKey)) as string | undefined
+    if (!note) return { resolved: true, pending: false }
+    const sink = deps.runAdmission?.()?.sink
+    const canContinue = sink !== undefined && sink.handle.db === reader.handle.db && !sink.isWriteIndeterminate() &&
+      continuationTarget(deps, sink, session, ref, note).ok
+    return { resolved: true, pending: true, canContinue }
   },
 
   /**
@@ -89,69 +178,54 @@ export const restartNoteLocalOps: DaemonLocalOpGroup = (deps) => ({
    */
   'agent:continueAfterRestart': async (input: unknown) => {
     const ref = readRef(input)
-    const sink = deps.orchestrationReader?.()
-    if (!sink || !('execute' in sink)) throw new Error('orchestration_unavailable')
-    const writable = sink as unknown as WritableReader
-    if (writable.isWriteIndeterminate()) return { ok: false, reason: 'orchestration_write_indeterminate' }
-    const sessionKey = resolveSessionKey(sink, ref)
-    if (!sessionKey) return { ok: false, reason: 'session_not_found' }
-    const session = sink.getSession(sessionKey)
-    if (!session) return { ok: false, reason: 'session_not_found' }
-    // Managed conversation turns must go through conversation send so the store and the
-    // orchestration projection keep the same ordinal. Keep the note for the next send.
-    if (session.conversationId) return { ok: false, reason: 'conversation_continue_requires_send' }
-    const note = takeRestartBackgroundNote(sink.handle.db, sessionKey)
-    if (!note) return { ok: false, reason: 'no_pending_note' }
-    const cwd = session.cwd ?? ref.cwd ?? ''
-    const runId = continueRunId(sessionKey, note)
-    const commandId = `restart-continue:${sha256Hex(note).slice(0, 16)}`
-    // The dispatcher reads the outbox body as the routing detail. A bare prompt here is not
-    // valid detail and fails dispatch with invalid_target after the turn already took an ordinal.
-    const agentProfileId = session.profile ?? ref.agentProfileId
-    const detail = JSON.stringify({
-      providerId: session.provider ?? ref.providerId ?? 'legacy_unknown',
-      ...(agentProfileId ? { agentProfileId } : {}),
-      cwd,
-      prompt: CONTINUE_AFTER_RESTART_PROMPT,
-      resume: session.catalog?.nativeSessionId ?? ref.sessionId ?? sessionKey
-    })
-    const payload = {
-      runId,
-      sessionKey,
-      provider: session.provider,
-      profile: session.profile,
-      cwd,
-      promptPreview: CONTINUE_AFTER_RESTART_PROMPT,
-      userTextPreview: CONTINUE_AFTER_RESTART_PROMPT,
-      claimMode: 'queued' as const,
-      origin: 'agent' as const,
-      intentDetailSha256: sha256Hex(detail),
-      body: {
-        storage: 'inline' as const,
-        sha256: sha256Hex(detail),
-        bytes: Buffer.byteLength(detail, 'utf8'),
-        inline: detail
-      }
+    const authority = deps.runAdmission?.()
+    if (!authority) return { ok: false, reason: 'orchestration_unavailable' }
+    const { sink } = authority
+    if (sink.isWriteIndeterminate()) return { ok: false, reason: 'orchestration_write_indeterminate' }
+    let result
+    try {
+      result = withTrustedRun(authority, (submit) => {
+        const sessionKey = resolveSessionKey(sink, ref)
+        if (!sessionKey) return { ok: false, reason: 'session_not_found' }
+        const session = sink.getSession(sessionKey)
+        if (!session) return { ok: false, reason: 'session_not_found' }
+        if (session.conversationId) return { ok: false, reason: 'conversation_continue_requires_send' }
+        const key = restartBackgroundNoteKey(sessionKey)
+        const note = sink.getMeta(key)
+        if (!note) return { ok: false, reason: 'no_pending_note' }
+        const target = continuationTarget(deps, sink, session, ref, note)
+        if (!target.ok) return target
+        const { route, sourceId } = target
+
+        const detail = canonicalJson(route)
+        const digest = sha256Hex(detail)
+        const runId = continueRunId(sessionKey, sourceId, note)
+        const payload = {
+          runId, sessionKey, provider: route.providerId, profile: session.profile, cwd: route.cwd,
+          promptPreview: route.prompt, userTextPreview: route.prompt,
+          claimMode: 'queued' as const, origin: 'agent' as const, permissionMode: route.permissionMode,
+          ...(route.modelId ? { modelId: route.modelId } : {}),
+          ...(route.modelProviderId ? { modelProviderId: route.modelProviderId } : {}),
+          ...(route.effort ? { effort: route.effort } : {}),
+          intentDetailSha256: digest,
+          body: { storage: 'inline' as const, sha256: digest, bytes: Buffer.byteLength(detail), inline: detail }
+        }
+        const decision = submit({
+          type: 'run.submit', commandId: `${CONTINUE_PREFIX}${sourceId}`,
+          actor: 'system', scope: 'system', at: Date.now(), payload,
+          payloadSha256: sha256Hex(canonicalJson(payload))
+        })
+        if (decision.kind === 'rejected') return { ok: false, reason: decision.reason }
+        if (decision.kind === 'duplicate' && decision.receipt.status !== 'accepted') {
+          return { ok: false, reason: decision.receipt.reason ?? 'submit_rejected' }
+        }
+        if (takeRestartBackgroundNote(sink.handle.db, sessionKey) !== note) throw new Error('restart_note_changed')
+        return { ok: true, runId }
+      })
+    } catch {
+      return { ok: false, reason: sink.isWriteIndeterminate() ? 'orchestration_write_indeterminate' : 'restart_continue_failed' }
     }
-    const result = writable.execute({
-      type: 'run.submit',
-      commandId,
-      actor: 'system',
-      scope: 'system',
-      at: Date.now(),
-      cwd,
-      payload,
-      payloadSha256: sha256Hex(canonicalJson(payload))
-    } as never)
-    if (result.kind === 'rejected') {
-      // Nothing is dispatched, so the note must stay on offer.
-      sink.handle.db
-        .prepare('INSERT INTO orch_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-        .run(`${NOTE_KEY_PREFIX}${sessionKey}`, note)
-      return { ok: false, reason: result.reason ?? 'submit_rejected' }
-    }
-    // A queued submit is an outbox row; nothing drains it unless something pumps.
-    deps.pumpOrchestration?.()
-    return { ok: true, runId }
+    if (result.ok) deps.pumpOrchestration?.()
+    return result
   }
 })

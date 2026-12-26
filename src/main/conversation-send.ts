@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { historicalInputBytes, historicalInputPrefix } from './providers/historical-input'
+import { historicalInputBytes, historicalInputPrefix, withRestartNote } from './providers/historical-input'
 import { classifyTurnDelivery } from './conversation-delivery-verdict'
 import { openConversationHistoryReader } from './conversation-history-reader'
 import { providerAttachmentPrompt } from './attachment-store'
-import type { ConversationDelivery, ConversationTarget } from '../shared/conversation'
+import { startsWithSlashCommand, type ConversationDelivery, type ConversationTarget } from '../shared/conversation'
 import type { ConversationSendResult } from '../shared/conversation-api'
 import type { ConversationServiceDeps, ConversationTerminal } from './conversation-service-deps'
 import { handoffBudget } from './conversation-handoff-budget'
@@ -57,7 +57,7 @@ export async function sendConversationMessage(
   }
   const prompt = request.prompt
   if (!prompt.trim() && !request.attachments?.length) throw new Error('对话请求不能为空')
-  if (/^\s*\//.test(prompt)) throw new Error('统一对话仅支持普通文本，不支持 slash 命令')
+  if (startsWithSlashCommand(prompt)) throw new Error('统一对话仅支持普通文本，不支持 slash 命令')
   const conversation = await deps.store.read(request.conversationId)
   if (!conversation) throw new Error('找不到对话，不会自动创建空历史')
   // Resolve an existing command from its immutable binding before checking current
@@ -126,7 +126,7 @@ export async function sendConversationMessage(
     return { status: 'not_sent', reason: reasonOf(error) }
   }
   if (plan.kind === 'duplicate') return duplicateResult(plan.runId, plan.delivery, plan.fallback)
-  const { begun, prepared, context, target, payload } = plan
+  const { begun, prepared, context, target, payload, legacyRotomFrom } = plan
   const runId = begun.turn.runId
   const requestHash = hash(JSON.stringify({
     scope: 'plain-text-local-managed-v1', payloadHash: payload,
@@ -240,7 +240,8 @@ export async function sendConversationMessage(
       expectedExternalSessionId: begun.turn.resumeSessionId,
       model: request.model,
       effort: request.effort,
-      permissionMode: request.permissionMode
+      permissionMode: request.permissionMode,
+      ...(request.runtimeProvider ? { runtimeProvider: request.runtimeProvider } : {})
     }, { managedConversation: {
       conversationId: request.conversationId,
       ordinal: begun.turn.ordinal,
@@ -248,6 +249,7 @@ export async function sendConversationMessage(
       runId,
       target,
       resumeSessionId: begun.turn.resumeSessionId,
+      ...(legacyRotomFrom ? { legacyRotomFrom } : {}),
       ...(options.freshSession === true
         ? {
             resumeFallback: {
@@ -263,12 +265,13 @@ export async function sendConversationMessage(
         ? { historyItems: prepared.historyItems, historySnapshotId: reader.connection.snapshotId }
         : { liveHistory: reader.live })),
       historyBudget: { contextUsage: prepared.budget.contextUsage, modelContextWindow: prepared.budget.modelContextWindow },
-      prepareInput: attachments => {
+      prepareInput: (attachments, restartNote) => {
         const preparedPrompt = providerAttachmentPrompt(request.providerId, prompt, attachments)
-        if (context && historicalInputBytes(context.text) > handoffBudget({ ...prepared.budget, userText: preparedPrompt })) {
+        const outgoing = withRestartNote(preparedPrompt, restartNote)
+        if (context && historicalInputBytes(context.text) > handoffBudget({ ...prepared.budget, userText: outgoing })) {
           throw new Error('最终输入（含附件提示与历史包装）超出交接预算，输入未投递')
         }
-        inputTextHash = hash(context ? historicalInputPrefix(context) + preparedPrompt : preparedPrompt)
+        inputTextHash = hash(context ? historicalInputPrefix(context) + outgoing : outgoing)
         inputPrepared = true
         return { prompt: preparedPrompt, inputTextHash }
       },

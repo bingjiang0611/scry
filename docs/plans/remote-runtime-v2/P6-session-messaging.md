@@ -103,6 +103,8 @@ round 2 实验把这套规则实现成实验脚本并用两轮模拟验证：同
 
 复用已有的 `MODE_RANK`（`antigravity-permissions.ts:57`：`default < auto_accept_edits < auto_review < full_access`），提升为共享纯函数，**不新建第二张序表**。跨 Provider 不比较序，目标只能是该 Provider 的最低档（`default`），否则 `cross_provider_permission_unsupported`。
 
+> **方案 C 覆盖（本轮维护者明确，2026-12-25，见 [P6-rotom-provider](P6-rotom-provider.md) §2/§3）**：上述“跨 Provider 目标只能最低档/`cross_provider_permission_unsupported`”仅适用于 2026-11-19 第一切片草案。方案 C 改为按逐 (Provider, 模式) 有效权限效果表比较（编辑、命令、网络、OS 沙箱），Provider 不同本身不拒绝兼容组合，也不再按全局 rank 映射同名档位；任一列更宽、效果未知或不可比仍拒绝，绝不隐式提权。§4.2 的最低档限制同此覆盖；工作区、授权、撤销与 §6 消息保护不变。
+
 ### 4.2 允许范围（维护者已定）
 
 同一工作区；**同一项目的受管 worktree 视为同一工作区**（用项目 id + 受管 worktree 归属判定，不用字符串前缀）。跨 Provider 允许，但目标只能是最低权限档。跨工作区拒绝 `target_workspace_mismatch`，不提供开关。

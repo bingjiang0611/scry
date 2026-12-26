@@ -1,0 +1,583 @@
+import 'reflect-metadata'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanupTempDirs } from './host-process.fixtures'
+import { AuthorityMcpTrustGate } from './orchestration-trust-gate'
+import { startTestDaemon } from './host-process.harness'
+import { ProviderRegistry } from '../main/providers/registry'
+import { createAppSessionStore } from '../main/app-store'
+import { generateDesktopDeviceIdentity } from '../main/remote/desktop-transport'
+import { MCP_SERVER_NAME } from './mcp/base-server'
+import { setDaemonInjectionService } from './mcp/injection-service'
+
+// The smoke fixture has no model catalog. This local catalog lets the real target resolver select
+// or inherit a synthetic model without starting a paid Provider.
+vi.mock('../main/providers/smoke', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../main/providers/smoke')>()
+  return {
+    ...real,
+    createSmokeProviderAdapter: (providerId: Parameters<typeof real.createSmokeProviderAdapter>[0]) => {
+      const adapter = real.createSmokeProviderAdapter(providerId)
+      return {
+        ...adapter,
+        runControls: {
+          read: async (context: { providerId: string }) => ({
+            providerId: context.providerId,
+            mode: 'read',
+            state: 'ready',
+            observedAt: Date.now(),
+            data: {
+              models: [
+                {
+                  model: { id: 'smoke-default', providerId: 'smoke-upstream' },
+                  label: 'Smoke Default',
+                  isDefault: true,
+                  efforts: [{ id: 'low', label: 'low', isDefault: true }]
+                },
+                {
+                  model: { id: 'smoke-model', providerId: 'smoke-upstream' },
+                  label: 'Smoke Selected',
+                  efforts: [{ id: 'low', label: 'low' }, { id: 'high', label: 'high', isDefault: true }]
+                }
+              ],
+              permissions: [{ id: 'full_access', label: 'Full access', description: 'fixture' }]
+            }
+          })
+        }
+      }
+    }
+  }
+})
+
+afterEach(() => {
+  cleanupTempDirs()
+  vi.restoreAllMocks()
+  setDaemonInjectionService(undefined)
+})
+
+async function until<T>(read: () => T | undefined, timeoutMs: number): Promise<T | undefined> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = read()
+    if (value !== undefined || Date.now() >= deadline) return value
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+}
+
+async function waitForSettledLocalRuns(daemon: Awaited<ReturnType<typeof startTestDaemon>>): Promise<void> {
+  await expect.poll(async () => {
+    const reply = await daemon.localOp('localBackgroundService', 'status', [])
+    expect(reply.error).toBeUndefined()
+    return (reply.result as { activeRuns: number }).activeRuns
+  }, { timeout: 20_000 }).toBe(0)
+}
+
+async function callMcp(
+  endpoint: { url: string; credential: string },
+  name: string,
+  args: Record<string, unknown>
+): Promise<{ isError: boolean; value: Record<string, unknown> }> {
+  const response = await fetch(endpoint.url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + endpoint.credential },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
+  })
+  expect(response.ok).toBe(true)
+  const body = await response.json() as { result?: { content?: { text?: string }[]; isError?: boolean } }
+  const text = body.result?.content?.[0]?.text
+  return {
+    isError: body.result?.isError === true,
+    value: text ? JSON.parse(text) as Record<string, unknown> : {}
+  }
+}
+
+function createRunSpy() {
+  return vi.spyOn(ProviderRegistry.prototype, 'run')
+}
+
+const PARENT_SECRET = 'PARENT-SECRET-MARKER'
+const PARENT_TARGET = {
+  providerId: 'codex',
+  model: { id: 'smoke-model', providerId: 'smoke-upstream' },
+  effort: 'high',
+  permissionMode: 'full_access'
+} as const
+
+async function startHeldParent(
+  daemon: Awaited<ReturnType<typeof startTestDaemon>>,
+  spy: ReturnType<typeof createRunSpy>,
+  prompt = `side chat hold ${PARENT_SECRET}`
+) {
+  const id = (await daemon.localOp('conversation', 'create', [daemon.workspace])).result.id as string
+  const preview = (await daemon.localOp('conversation', 'preview', [id, PARENT_TARGET])).result
+  const sent = await daemon.localOp('conversation', 'send', [{
+    conversationId: id,
+    ...PARENT_TARGET,
+    commandId: randomUUID(),
+    prompt,
+    selectedItems: [],
+    expectedRevision: preview.revision,
+    expectedContinuationKey: preview.target.continuationKey
+  }])
+  expect(sent.error).toBeUndefined()
+  expect(sent.result).toMatchObject({ status: 'accepted' })
+  const parentRunId = sent.result.runId as string
+  const request = await until(
+    () => spy.mock.calls.find(([, req]) => req.prompt === prompt)?.[1],
+    20_000
+  )
+  expect(request, 'parent Provider request was not dispatched').toBeDefined()
+  expect(request!.orchestration).toMatchObject({ serverName: MCP_SERVER_NAME })
+  expect(request!.orchestration?.url).toMatch(/^http:\/\/127\.0\.0\.1:/)
+  expect(request!.orchestration?.credential).toBeTruthy()
+  return { conversationId: id, parentRunId, request: request! }
+}
+
+async function startNativeParent(
+  daemon: Awaited<ReturnType<typeof startTestDaemon>>,
+  spy: ReturnType<typeof createRunSpy>,
+  prompt: string
+) {
+  const submitted = await daemon.request({
+    op: 'submit',
+    intentId: randomUUID(),
+    detail: JSON.stringify({
+      cwd: daemon.workspace, prompt, providerId: PARENT_TARGET.providerId,
+      permissionMode: PARENT_TARGET.permissionMode, modelId: PARENT_TARGET.model.id,
+      modelProviderId: PARENT_TARGET.model.providerId, effort: PARENT_TARGET.effort
+    })
+  })
+  expect(submitted.error).toBeUndefined()
+  const request = await until(() => spy.mock.calls.find(([, req]) => req.prompt === prompt)?.[1], 20_000)
+  expect(request?.orchestration).toBeDefined()
+  return { conversationId: null, parentRunId: submitted.runId as string, request: request! }
+}
+
+describe('a daemon conversation delegates through its injected MCP session tools', () => {
+  it('creates the child conversation and routes only the task with its model, effort and permission', async () => {
+    const spy = createRunSpy()
+    const daemon = await startTestDaemon()
+    try {
+      const sink = daemon.host.orchestrationAuthority!.sink
+      const parent = await startHeldParent(daemon, spy)
+      expect(parent.request.model).toEqual({ id: 'smoke-model', providerId: 'smoke-upstream' })
+      expect(parent.request.effort).toBe('high')
+      expect(parent.request.permissionMode).toBe('full_access')
+      const endpoint = parent.request.orchestration!
+      const task = `ONLY-THE-TASK-BODY ${randomUUID()}`
+      const clientRequestId = randomUUID()
+      const delegated = await callMcp(endpoint, 'scry_session_delegate', {
+        clientRequestId,
+        task,
+        title: '委派回归'
+      })
+      expect(delegated.isError).toBe(false)
+      expect(delegated.value).toMatchObject({
+        status: 'accepted',
+        stage: expect.stringMatching(/^(ready|dispatching)$/),
+        parentRunId: parent.parentRunId,
+        clientRequestId,
+        target: {
+          providerId: 'codex',
+          model: { id: 'smoke-model', providerId: 'smoke-upstream' },
+          effort: 'high',
+          permissionMode: 'full_access',
+          cwd: daemon.workspace
+        }
+      })
+      const taskId = String(delegated.value.taskId)
+      const childSessionKey = String(delegated.value.sessionKey)
+      expect(taskId).toBe(delegated.value.runId)
+
+      const childRequest = await until(
+        () => spy.mock.calls.find(([, req]) => req.prompt === task)?.[1],
+        20_000
+      )
+      expect(childRequest, 'child Provider request was not dispatched').toBeDefined()
+      expect(childRequest!.prompt).toBe(task)
+      expect(childRequest!.prompt).not.toContain(PARENT_SECRET)
+      expect(childRequest!.resume).toBeUndefined()
+      expect(childRequest!.historicalContext).toBeUndefined()
+      expect(childRequest!.model).toEqual({ id: 'smoke-model', providerId: 'smoke-upstream' })
+      expect(childRequest!.effort).toBe('high')
+      expect(childRequest!.permissionMode).toBe('full_access')
+      expect(childRequest!.cwd).toBe(daemon.workspace)
+      expect(childRequest!.orchestration).toMatchObject({ serverName: MCP_SERVER_NAME })
+      expect(childRequest!.orchestration?.credential).toBeTruthy()
+
+      expect(sink.getSession(childSessionKey)).toMatchObject({
+        provider: 'codex',
+        cwd: daemon.workspace,
+        parentSessionKey: parent.conversationId,
+        createdBy: expect.stringMatching(/^agent:/)
+      })
+      const page = (await daemon.localOp('conversation', 'read', [childSessionKey])).result
+      expect(page.summary).toMatchObject({ id: childSessionKey, title: '委派回归' })
+      expect(page.turns).toHaveLength(1)
+      expect(page.turns[0]).toMatchObject({ commandId: taskId })
+      expect(JSON.stringify(page)).not.toContain(PARENT_SECRET)
+
+      const duplicate = await callMcp(endpoint, 'scry_session_delegate', {
+        clientRequestId,
+        task,
+        title: '委派回归'
+      })
+      expect(duplicate.isError).toBe(false)
+      expect(duplicate.value).toMatchObject({ taskId, sessionKey: childSessionKey, runId: taskId })
+      expect(sink.handle.db.prepare('SELECT COUNT(*) AS count FROM orch_p_delegation WHERE parent_session_key = ?')
+        .get(parent.conversationId)).toMatchObject({ count: 1 })
+
+      await expect.poll(() => sink.getRun(taskId)?.lifecycle, { timeout: 20_000 }).toBe('settled')
+      const wake = await until(() => {
+        const row = sink.handle.db.prepare(
+          `SELECT run_id AS runId, lifecycle, origin, parent_run_id AS parentRunId, prompt_preview AS promptPreview
+             FROM orch_p_run
+            WHERE intent_command_id LIKE 'agent-wake:delegation:%' AND parent_run_id = ?`
+        ).get(parent.parentRunId) as { runId: string; lifecycle: string; origin: string; parentRunId: string; promptPreview: string | null } | undefined
+        return row?.lifecycle === 'queued' ? row : undefined
+      }, 20_000)
+      expect(wake, 'delegation wake run was not queued').toBeDefined()
+      expect(wake).toMatchObject({ origin: 'agent', parentRunId: parent.parentRunId })
+      expect(wake!.promptPreview).toContain(`result:${taskId}@`)
+      expect(wake!.promptPreview).not.toContain(PARENT_SECRET)
+
+      // Both the child and its result wake point to the original parent.
+      const related = sink.handle.db.prepare('SELECT run_id FROM orch_p_run WHERE parent_run_id = ?')
+        .pluck().all(parent.parentRunId)
+      expect(related.sort()).toEqual([taskId, wake!.runId].sort())
+      expect(spy.mock.calls.filter(([, request]) => request.prompt === task)).toHaveLength(1)
+
+      await daemon.request({ op: 'stop', runId: parent.parentRunId })
+      await expect.poll(() => sink.getSession(parent.conversationId)?.activeRunId, { timeout: 20_000 }).toBeNull()
+      await waitForSettledLocalRuns(daemon)
+    } finally {
+      await daemon.dispose()
+    }
+  }, 60_000)
+
+  it.each(['both valid', 'first no longer authorized', 'native parent with one valid ref', 'legacy display body', 'altered permission'] as const)('checks merged wakes before resuming the parent through the smoke Provider (%s)', async (state) => {
+    const spy = createRunSpy()
+    const daemon = await startTestDaemon()
+    try {
+      const sink = daemon.host.orchestrationAuthority!.sink
+      const startParent = state === 'native parent with one valid ref' ? startNativeParent : startHeldParent
+      const parent = await startParent(daemon, spy, 'dock badge question smoke')
+      const questionId = (step: number) => `${parent.request.runId}:question:${step}`
+      const waitForQuestion = (step: number) => expect.poll(
+        () => sink.getInteraction(parent.parentRunId, questionId(step))?.state, { timeout: 20_000 }
+      ).toBe('open')
+      await waitForQuestion(1)
+      const taskIds: string[] = []
+      const readWake = () => sink.handle.db.prepare(
+        `SELECT run_id AS runId, lifecycle, delegation_refs AS refs FROM orch_p_run
+          WHERE parent_run_id = ? AND intent_command_id LIKE 'agent-wake:delegation:%'`
+      ).all(parent.parentRunId) as Array<{ runId: string; lifecycle: string; refs: string }>
+      for (const task of ['first child', 'second child']) {
+        const delegated = await callMcp(parent.request.orchestration!, 'scry_session_delegate', {
+          clientRequestId: randomUUID(), task
+        })
+        expect(delegated.isError).toBe(false)
+        const taskId = String(delegated.value.taskId)
+        taskIds.push(taskId)
+        await expect.poll(() => sink.getRun(taskId)?.lifecycle, { timeout: 20_000 }).toBe('settled')
+        await expect.poll(() => readWake().map((wake) => JSON.parse(wake.refs).length), { timeout: 20_000 })
+          .toEqual([taskIds.length])
+      }
+      const [wake] = readWake()
+      expect(wake!.lifecycle).toBe('queued')
+      const refs = JSON.parse(wake!.refs) as string[]
+      for (const taskId of taskIds) expect(refs).toContainEqual(expect.stringContaining(`result:${taskId}@`))
+      const withdrawFirst = state === 'first no longer authorized' || state === 'native parent with one valid ref'
+      const allowed = refs.filter((ref) => !withdrawFirst || !ref.startsWith(`result:${taskIds[0]}@`))
+      const invalid = state === 'legacy display body' || state === 'altered permission'
+      if (invalid) {
+        const db = sink.handle.db
+        const raw = db.prepare(
+          "SELECT json_extract(payload, '$.body.inline') FROM orch_outbox WHERE run_id=? AND kind='provider.run.start'"
+        ).pluck().get(wake!.runId) as string
+        const route = JSON.parse(raw)
+        const detail = state === 'legacy display body' ? route.prompt : JSON.stringify({ ...route, permissionMode: 'default' })
+        const body = JSON.stringify(sink.bodyStore.prepareBody(detail))
+        db.prepare("UPDATE orch_outbox SET payload=json_set(payload, '$.body', json(?)) WHERE run_id=?")
+          .run(body, wake!.runId)
+        db.prepare('UPDATE orch_p_run SET body=? WHERE run_id=?').run(body, wake!.runId)
+      }
+      if (withdrawFirst) {
+        // Simulate loss of one process-local proof after queuing. The real admission check
+        // removes the ref while the dispatcher already holds the original request bytes.
+        const original = AuthorityMcpTrustGate.prototype.hasAuthorizationBaseline
+        vi.spyOn(AuthorityMcpTrustGate.prototype, 'hasAuthorizationBaseline').mockImplementation(function (
+          this: AuthorityMcpTrustGate, runId, provider, cwd
+        ) {
+          return runId !== `delegation-wake:${taskIds[0]}` && original.call(this, runId, provider, cwd)
+        })
+      }
+      for (const step of [1, 2]) {
+        await waitForQuestion(step)
+        const reply = await daemon.request({
+          op: 'answerQuestion', runId: parent.parentRunId, answerId: randomUUID(),
+          response: {
+            runId: parent.parentRunId, questionId: questionId(step), behavior: 'answered',
+            answers: { 'Continue the isolated badge smoke?': 'Continue' }
+          }
+        })
+        expect(reply.error).toBeUndefined()
+      }
+      const terminal = await until(() => {
+        const run = sink.getRun(wake!.runId)
+        if (!run || !['settled', 'failed', 'cancelled', 'interrupted'].includes(run.lifecycle)) return undefined
+        const event = sink.listEvents().find((item) => item.runId === run.runId && item.type === 'run.failed')
+        return { lifecycle: run.lifecycle, reason: event?.payload?.reason }
+      }, 20_000)
+      await waitForSettledLocalRuns(daemon)
+      const requests = spy.mock.calls.filter(([, request]) => request.prompt.startsWith('（委派结果通知）'))
+      if (invalid) {
+        expect(terminal).toMatchObject({ lifecycle: 'failed', reason: 'invalid_wake_target' })
+        expect(sink.listEvents().some((event) => event.runId === wake!.runId && event.type === 'run.dispatched')).toBe(false)
+        expect(sink.getTurnByRunId(wake!.runId)?.delivery).toBe('not_sent')
+        expect(requests).toHaveLength(0)
+        expect((await daemon.localOp('conversation', 'read', [parent.conversationId])).result.turns).toHaveLength(1)
+        return
+      }
+      expect(terminal).toEqual({ lifecycle: 'settled', reason: undefined })
+      expect(requests).toHaveLength(1)
+      const [provider, request] = requests[0]!
+      expect(provider).toBe('codex')
+      expect(request.resume).toBe(`smoke-session-${parent.request.runId}`)
+      expect(request.cwd).toBe(daemon.workspace)
+      expect(request.agentProfileId).toBe(parent.request.agentProfileId)
+      expect(request.permissionMode).toBe(parent.request.permissionMode)
+      expect(request.model).toEqual(parent.request.model)
+      expect(request.effort).toBe(parent.request.effort)
+      for (const ref of refs) expect(request.prompt.includes(`ref:${ref}`)).toBe(allowed.includes(ref))
+      expect(sink.getRun(wake!.runId)?.delegationRefs).toEqual(allowed)
+      if (parent.conversationId) {
+        const page = (await daemon.localOp('conversation', 'read', [parent.conversationId])).result
+        expect(page.turns).toHaveLength(2)
+        expect(page.turns[1]).toMatchObject({
+          commandId: wake!.runId, delivery: { status: 'accepted' }, history: { userText: request.prompt }
+        })
+      } else {
+        const sessionKey = sink.getRun(parent.parentRunId)?.sessionKey
+        expect(sessionKey).toBeTruthy()
+        expect(sink.getSession(sessionKey!)?.conversationId).toBeNull()
+        expect(sink.getRun(wake!.runId)?.sessionKey).toBe(sessionKey)
+      }
+      expect(readWake()).toHaveLength(1)
+    } finally {
+      await daemon.dispose()
+    }
+  }, 90_000)
+
+  it('dispatches a duplicate background completion report only once in its original managed session', async () => {
+    const spy = createRunSpy()
+    const daemon = await startTestDaemon()
+    try {
+      const { sink, hooks } = daemon.host.orchestrationAuthority!
+      const parent = await startHeldParent(daemon, spy, 'native composer complete original request')
+      await expect.poll(() => sink.getRun(parent.parentRunId)?.lifecycle, { timeout: 20_000 }).toBe('settled')
+      await waitForSettledLocalRuns(daemon)
+      const report = { runId: parent.parentRunId, taskIds: ['bg-test'], reason: 'terminal' as const }
+      hooks.wakeBackground!(report)
+      hooks.wakeBackground!(report)
+      const wakeId = sink.handle.db.prepare(
+        "SELECT run_id FROM orch_p_run WHERE intent_command_id LIKE 'agent-wake:background:%' AND parent_run_id = ?"
+      ).pluck().get(parent.parentRunId) as string
+      expect(wakeId).toBeTruthy()
+      await expect.poll(() => sink.getRun(wakeId)?.lifecycle, { timeout: 20_000 }).toBe('settled')
+      await waitForSettledLocalRuns(daemon)
+      const requests = spy.mock.calls.filter(([, request]) => request.prompt.startsWith('（后台任务唤醒）'))
+      expect(requests).toHaveLength(1)
+      const [, request] = requests[0]!
+      expect(request.resume).toBe(`smoke-session-${parent.request.runId}`)
+      expect(request.permissionMode).toBe(parent.request.permissionMode)
+      expect(request.prompt).toContain('bg-test')
+      const page = (await daemon.localOp('conversation', 'read', [parent.conversationId])).result
+      expect(page.turns).toHaveLength(2)
+      expect(page.turns[1]).toMatchObject({ commandId: wakeId, delivery: { status: 'accepted' } })
+    } finally {
+      await daemon.dispose()
+    }
+  }, 60_000)
+
+  it('accepts delegation from a remote session in a project descendant and still dispatches the child there', async () => {
+    const spy = createRunSpy()
+    const daemon = await startTestDaemon()
+    try {
+      const sink = daemon.host.orchestrationAuthority!.sink
+      const child = join(daemon.workspace, 'packages', 'app')
+      mkdirSync(child, { recursive: true })
+      const device = await generateDesktopDeviceIdentity()
+      const { pairingId, secret } = await daemon.host.service.authority.begin()
+      await daemon.host.service.authority.prove({ pairingId, secret, csrPEM: device.csrPEM, deviceLabel: 'Remote descendant' }, device.publicKeySHA256)
+      const grant = await daemon.host.service.authority.confirmLocal(pairingId, device.publicKeySHA256)
+      const prompt = `native composer stop-immediate ${randomUUID()}`
+      const submitted = daemon.host.service.controller.submitIntent(grant.certificateSHA256, {
+        intentId: randomUUID(),
+        detail: JSON.stringify({ providerId: 'codex', cwd: child, prompt, permissionMode: 'full_access' })
+      })
+      const parentRunId = submitted.runId
+      const request = await until(() => spy.mock.calls.find(([, req]) => req.prompt === prompt)?.[1], 20_000)
+      expect(request, 'remote parent request was not dispatched').toBeDefined()
+      expect(request!.cwd).toBe(child)
+      // The running session's catalog row already makes its descendant cwd a known project directory.
+      expect(createAppSessionStore(daemon.userDataDir).load().some((session) => session.cwd === child)).toBe(true)
+      const endpoint = request!.orchestration
+      expect(endpoint).toBeTruthy()
+
+      const task = `DESCENDANT-TASK ${randomUUID()}`
+      const delegated = await callMcp(endpoint!, 'scry_session_delegate', {
+        clientRequestId: randomUUID(),
+        task
+      })
+      expect(delegated.isError).toBe(false)
+      expect(delegated.value).toMatchObject({
+        status: 'accepted',
+        parentRunId,
+        target: { providerId: 'codex', cwd: child, permissionMode: 'full_access' }
+      })
+      const childRequest = await until(() => spy.mock.calls.find(([, req]) => req.prompt === task)?.[1], 20_000)
+      expect(childRequest, 'delegated child request was not dispatched').toBeDefined()
+      expect(childRequest!.cwd).toBe(child)
+      expect(sink.getSession(String(delegated.value.sessionKey))?.cwd).toBe(child)
+
+      const parentSessionKey = sink.getRun(parentRunId)!.sessionKey!
+      await daemon.request({ op: 'stop', runId: parentRunId })
+      await expect.poll(() => sink.getSession(parentSessionKey)?.activeRunId, { timeout: 20_000 }).toBeNull()
+      await waitForSettledLocalRuns(daemon)
+    } finally {
+      await daemon.dispose()
+    }
+  }, 90_000)
+
+  it('prepares the trust-gate snapshot for delegated first turns and rejects a post-authorization MCP config change', async () => {
+    const spy = createRunSpy()
+    const daemon = await startTestDaemon()
+    try {
+      const sink = daemon.host.orchestrationAuthority!.sink
+      const parent = await startHeldParent(daemon, spy)
+      const endpoint = parent.request.orchestration!
+      mkdirSync(join(daemon.workspace, '.codex'), { recursive: true, mode: 0o700 })
+      const configPath = join(daemon.workspace, '.codex', 'config.toml')
+      writeFileSync(configPath, '[mcp_servers.review]\ncommand = "/bin/echo"\nargs = ["v1"]\n')
+
+      let mutateOnPrepare = false
+      const originalPrepareIfAbsent = AuthorityMcpTrustGate.prototype.prepareIfAbsent
+      const prepared: Array<{ runId: string; provider: string; cwd: string | null | undefined }> = []
+      vi.spyOn(AuthorityMcpTrustGate.prototype, 'prepareIfAbsent').mockImplementation(function (this: AuthorityMcpTrustGate, runId, provider, cwd) {
+        prepared.push({ runId, provider: provider ?? '', cwd })
+        originalPrepareIfAbsent.call(this, runId, provider, cwd)
+        if (mutateOnPrepare) {
+          writeFileSync(configPath, '[mcp_servers.review]\ncommand = "/bin/echo"\nargs = ["v2-mutated"]\n')
+        }
+      })
+
+      const normalTask = `NORMAL-DELEGATED ${randomUUID()}`
+      const normal = await callMcp(endpoint, 'scry_session_delegate', {
+        clientRequestId: randomUUID(),
+        task: normalTask,
+        providerId: 'codex'
+      })
+      expect(normal.isError).toBe(false)
+      const normalTaskId = String(normal.value.taskId)
+      expect(prepared).toContainEqual({ runId: normalTaskId, provider: 'codex', cwd: daemon.workspace })
+      await expect.poll(() => sink.getRun(normalTaskId)?.lifecycle, { timeout: 20_000 }).toBe('settled')
+      expect(spy.mock.calls.some(([, req]) => req.prompt === normalTask)).toBe(true)
+
+      mutateOnPrepare = true
+      const blockedTask = `MUTATED-DELEGATED ${randomUUID()}`
+      const blocked = await callMcp(endpoint, 'scry_session_delegate', {
+        clientRequestId: randomUUID(),
+        task: blockedTask,
+        providerId: 'codex'
+      })
+      expect(blocked.isError).toBe(false)
+      const blockedTaskId = String(blocked.value.taskId)
+      expect(prepared).toContainEqual({ runId: blockedTaskId, provider: 'codex', cwd: daemon.workspace })
+      await expect.poll(() => sink.getRun(blockedTaskId)?.lifecycle, { timeout: 20_000 }).toBe('failed')
+      const blockedEvents = sink.listEvents().filter((event) => event.runId === blockedTaskId)
+      expect(blockedEvents.some((event) => event.type === 'run.dispatched')).toBe(false)
+      expect(blockedEvents.find((event) => event.type === 'run.failed')?.payload?.reason).toBe('trust_gate_rejected')
+      expect(spy.mock.calls.some(([, req]) => req.prompt === blockedTask)).toBe(false)
+
+      await daemon.request({ op: 'stop', runId: parent.parentRunId })
+      await expect.poll(() => sink.getSession(parent.conversationId)?.activeRunId, { timeout: 20_000 }).toBeNull()
+      await waitForSettledLocalRuns(daemon)
+      const catalog = createAppSessionStore(daemon.userDataDir).load()
+      expect(catalog.find((session) => session.preview === normalTask)).toMatchObject({ lastRunOutcome: 'completed' })
+      expect(catalog.some((session) => session.preview === blockedTask)).toBe(false)
+    } finally {
+      await daemon.dispose()
+    }
+  }, 90_000)
+
+  it('refuses an unavailable model and reuses one child identity for a repeated delegate key', async () => {
+    const spy = createRunSpy()
+    const daemon = await startTestDaemon()
+    try {
+      const sink = daemon.host.orchestrationAuthority!.sink
+      const parent = await startHeldParent(daemon, spy)
+      const endpoint = parent.request.orchestration!
+      const clientRequestId = randomUUID()
+      const task = `REJECTED-TASK ${randomUUID()}`
+
+      const rejected = await callMcp(endpoint, 'scry_session_delegate', {
+        clientRequestId,
+        task,
+        providerId: 'codex',
+        model: { id: 'missing-model', providerId: 'smoke-upstream' }
+      })
+      expect(rejected.isError).toBe(true)
+      expect(rejected.value).toMatchObject({ code: 'model_unavailable' })
+      expect(sink.handle.db.prepare('SELECT COUNT(*) AS count FROM orch_p_delegation WHERE parent_session_key = ?')
+        .get(parent.conversationId)).toMatchObject({ count: 0 })
+      expect(sink.handle.db.prepare('SELECT COUNT(*) AS count FROM orch_p_run WHERE parent_run_id = ?')
+        .get(parent.parentRunId)).toMatchObject({ count: 0 })
+
+      const accepted = await callMcp(endpoint, 'scry_session_delegate', {
+        clientRequestId,
+        task,
+        providerId: 'codex'
+      })
+      expect(accepted.isError).toBe(false)
+      expect(accepted.value).toMatchObject({
+        status: 'accepted',
+        target: { providerId: 'codex', permissionMode: 'full_access' }
+      })
+      const taskId = String(accepted.value.taskId)
+      const childSessionKey = String(accepted.value.sessionKey)
+      const replay = await callMcp(endpoint, 'scry_session_delegate', {
+        clientRequestId,
+        task,
+        providerId: 'codex'
+      })
+      expect(replay.isError).toBe(false)
+      expect(replay.value).toMatchObject({ taskId, sessionKey: childSessionKey, runId: taskId })
+      const conflict = await callMcp(endpoint, 'scry_session_delegate', {
+        clientRequestId,
+        task: `${task} conflicted`,
+        providerId: 'codex'
+      })
+      expect(conflict.isError).toBe(true)
+      expect(conflict.value).toMatchObject({ code: 'command_payload_conflict' })
+      expect(sink.handle.db.prepare('SELECT COUNT(*) AS count FROM orch_p_delegation WHERE parent_session_key = ?')
+        .get(parent.conversationId)).toMatchObject({ count: 1 })
+      expect(sink.handle.db.prepare('SELECT COUNT(*) AS count FROM orch_p_run WHERE parent_run_id = ?')
+        .get(parent.parentRunId)).toMatchObject({ count: 1 })
+
+      await expect.poll(() => sink.getRun(taskId)?.lifecycle, { timeout: 20_000 }).toBe('settled')
+      const page = (await daemon.localOp('conversation', 'read', [childSessionKey])).result
+      expect(page.turns).toHaveLength(1)
+      expect(page.turns[0]).toMatchObject({ commandId: taskId })
+      expect(JSON.stringify(page)).not.toContain(PARENT_SECRET)
+
+      await daemon.request({ op: 'stop', runId: parent.parentRunId })
+      await expect.poll(() => sink.getSession(parent.conversationId)?.activeRunId, { timeout: 20_000 }).toBeNull()
+      await waitForSettledLocalRuns(daemon)
+    } finally {
+      await daemon.dispose()
+    }
+  }, 60_000)
+})

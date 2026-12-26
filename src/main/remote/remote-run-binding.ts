@@ -49,8 +49,10 @@ export interface RemoteRunCompletion {
 }
 
 // `M` is the conversation launch payload the host passes through (ManagedConversationStart
-// in the daemon); the binding itself only reads its two ids.
-export interface RemoteRunBindingDependencies<M extends ConversationRunMarker = ConversationRunMarker> {
+// in the daemon): the conversation/run identity plus the native session the turn resumes,
+// which scopes a verified legacy migration to that exact binding.
+type ConversationLaunchMarker = ConversationRunMarker & { resumeSessionId?: string | null }
+export interface RemoteRunBindingDependencies<M extends ConversationLaunchMarker = ConversationLaunchMarker> {
   startAppRun?(input: {
     runId: string
     ledgerRunId: string
@@ -77,6 +79,8 @@ export interface RemoteRunBindingDependencies<M extends ConversationRunMarker = 
   messageLaunch?(runId: string, routing: RemoteIntentRouting): Promise<{
     permissionMode: NonNullable<AgentStartRequest['permissionMode']>
     launch?: ManagedLaunch<M>
+    /** A final admission check may have withdrawn refs after the outbox claim. */
+    wakePrompt?: string
   } | undefined>
   run?(providerId: string, request: ProviderRunRequest): ProviderRunHandle
   permissionModeOverride?: AgentStartRequest['permissionMode']
@@ -151,7 +155,7 @@ export interface RemoteRunInput {
 
 const marker = (value: Record<string, unknown>): string => JSON.stringify(value)
 
-export function createRemoteRunBinding<M extends ConversationRunMarker = ConversationRunMarker>(deps: RemoteRunBindingDependencies<M>): (input: RemoteRunInput) => Promise<RemoteExecutionOutcome> {
+export function createRemoteRunBinding<M extends ConversationLaunchMarker = ConversationLaunchMarker>(deps: RemoteRunBindingDependencies<M>): (input: RemoteRunInput) => Promise<RemoteExecutionOutcome> {
   let seq = 0
   const nextScryRunId = deps.nextScryRunId ?? (() => `remote-run-${Date.now().toString(36)}-${(seq++).toString(36)}`)
   return async function startRemoteRun(input: RemoteRunInput): Promise<RemoteExecutionOutcome> {
@@ -163,9 +167,16 @@ export function createRemoteRunBinding<M extends ConversationRunMarker = Convers
     // A conversation run carries only a marker; its request and run id are the launch's.
     const message = !routing.conversation && deps.messageLaunch ? await deps.messageLaunch(ledgerRunId, routing) : undefined
     const launch = routing.conversation ? claimConversationLaunch(deps.managedLaunch, routing) : message?.launch
-    const prompt = typeof routing.prompt === 'string' ? routing.prompt.trim() : ''
+    const prompt = message?.wakePrompt ?? (typeof routing.prompt === 'string' ? routing.prompt.trim() : '')
     if (prompt.length === 0 && !launch) throw new Error('remote_run_missing_prompt')
     const scryRunId = launch?.managedConversation.runId ?? nextScryRunId()
+    // Only a migration verified by resolveLegacyRotomBinding carries the legacy Pi profile; the
+    // projection must not infer a Rotom successor from profile names alone. That proof belongs
+    // only to the exact native session this launch resumes, and is announced at most once.
+    const legacyRotomFrom = launch?.managedConversation.legacyRotomFrom
+    const resumedSessionId = launch?.managedConversation.resumeSessionId
+    const legacySessionId = legacyRotomFrom && resumedSessionId ? resumedSessionId : undefined
+    let legacyMigrationAnnounced = false
     let launchStarted = false
     const resume = typeof routing.resume === 'string' ? routing.resume.trim() : ''
     const routedAttachments = routing.attachments ?? []
@@ -247,6 +258,7 @@ export function createRemoteRunBinding<M extends ConversationRunMarker = Convers
           attachments,
           ...(routing.modelId ? { model: { id: routing.modelId, ...(routing.modelProviderId ? { providerId: routing.modelProviderId } : {}) } } : {}),
           ...(routing.effort ? { effort: routing.effort } : {}), ...(routing.permissionMode ? { permissionMode: routing.permissionMode } : {}),
+          ...(routing.runtimeProvider ? { runtimeProvider: routing.runtimeProvider as AgentStartRequest['runtimeProvider'] } : {}),
           ...(routing.workspace ? { workspace: routing.workspace } : {})
         },
         ...(!launch && providerPrompt !== prompt ? { providerPrompt } : {}),
@@ -265,7 +277,15 @@ export function createRemoteRunBinding<M extends ConversationRunMarker = Convers
           return requestUserInput(question, signal)
         },
         onTraceEvent,
-        onSession: (externalSessionId) => progress(marker({ event: 'session', externalSessionId })),
+        onSession: (externalSessionId) => {
+          const migration = legacyRotomFrom && !legacyMigrationAnnounced && externalSessionId === legacySessionId
+            ? legacyRotomFrom : undefined
+          if (migration) legacyMigrationAnnounced = true
+          progress(marker({
+            event: 'session', externalSessionId,
+            ...(migration ? { legacyRotomFrom: migration } : {})
+          }))
+        },
         // A worktree start runs outside the submitted project: the device follows the run's
         // own cwd, re-announced once the prepared workspace is registered.
         onRegistered: ({ cwd }) => {

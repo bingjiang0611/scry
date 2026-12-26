@@ -1,5 +1,6 @@
 import { daemonCredentialUnavailableMessage, isDaemonCredentialUnavailable } from '../../shared/background-service'
 import { detectRendererPlatform, type RendererPlatform } from '../platform'
+import { hideFilesystemPaths, isRedactionPlaceholder } from '../task-title'
 
 /**
  * The wrapper Electron adds to a rejected IPC handler (`error.toString()`): the channel
@@ -33,5 +34,10 @@ export function ipcErrorMessage(error: unknown, platform: RendererPlatform = det
   const down = DAEMON_DOWN.exec(message)
   if (down) return `${DAEMON_DOWN_COPY[down[1]!] ?? '后台服务无法启动'}（${down[1]}）`
   if (message === 'daemon_not_running') return '后台服务未在运行，请稍后重试（daemon_not_running）'
-  return message || '未知错误'
+  // Error attribution stays readable without echoing a bare host path: keep the
+  // first line, replace absolute paths with their file name, and bound the copy.
+  const first = message.split(/[\r\n]/, 1)[0]!.replace(/\s+/g, ' ').trim()
+  if (!first || isRedactionPlaceholder(first)) return '未知错误'
+  const line = hideFilesystemPaths(first)
+  return line.length > 240 ? `${line.slice(0, 239)}…` : line
 }

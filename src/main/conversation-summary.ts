@@ -17,7 +17,11 @@ import type { ReadConversationProjection } from './conversation-service-deps'
 
 const hash = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex')
 
-export function conversationSummary(conversation: Conversation, activeRunIds: ReadonlySet<string>): ConversationSummary {
+export function conversationSummary(
+  conversation: Conversation,
+  activeRunIds: ReadonlySet<string>,
+  projection?: ReturnType<ReadConversationProjection>
+): ConversationSummary {
   // G6: a discarded turn is not the conversation's latest turn, and it is not a pending delivery.
   const visible = visibleConversationTurns(conversation)
   const latest = visible.at(-1)
@@ -25,9 +29,13 @@ export function conversationSummary(conversation: Conversation, activeRunIds: Re
   const lastRunOutcome = latest?.origin === 'dispatch' && latest.delivery.status === 'accepted' ? latest.delivery.outcome : undefined
   const pending = visible.find((turn) => turn.origin === 'dispatch' &&
     turn.delivery.status === 'pending') as Extract<Conversation['turns'][number], { origin: 'dispatch' }> | undefined
-  return {
+  // A promoted host queue entry names its managed turn by command ID until the app run binds.
+  const delivering = pending && (activeRunIds.has(pending.runId) ||
+    projection?.activeRunId === pending.runId || projection?.activeRunId === pending.commandId)
+  const summary: ConversationSummary = {
     id: conversation.id,
     cwd: conversation.cwd,
+    ...(conversation.delegation ? { delegation: structuredClone(conversation.delegation) } : {}),
     ...(conversation.deletion ? { deletion: structuredClone(conversation.deletion), blockedReason: '统一对话正在删除或已删除，不能执行' } : {}),
     ...(conversation.fork ? { fork: { sourceConversationId: conversation.fork.sourceConversationId, sourceRunId: conversation.fork.sourceRunId,
       bindingId: conversation.fork.bindingId, status: conversation.fork.status, reason: conversation.fork.reason },
@@ -51,12 +59,13 @@ export function conversationSummary(conversation: Conversation, activeRunIds: Re
     turnCount: visible.length,
     ...(latest && providerId ? { lastTurn: { runId: latest.runId, providerId } } : {}),
     ...(lastRunOutcome ? { lastRunOutcome } : {}),
-    ...(activeRunIds.has(pending?.runId ?? '') ? { activeRunId: pending?.runId } : {}),
-    ...(pending ? { blockedReason: activeRunIds.has(pending.runId) ? '当前轮仍在投递' : '投递结果尚未确认，且没有可关联的运行；请重启核查' } : {})
+    ...(delivering ? { activeRunId: pending.runId } : {}),
+    ...(pending ? { blockedReason: delivering ? '当前轮仍在投递' : '投递结果尚未确认，且没有可关联的运行；请重启核查' } : {})
   }
+  return projection ? withConversationProjection(summary, projection) : summary
 }
 
-export function withConversationProjection(
+function withConversationProjection(
   summary: ConversationSummary, projection: NonNullable<ReturnType<ReadConversationProjection>>
 ): ConversationSummary {
   const { pinnedAt, archivedAt, activeRunId, title, ...rest } = summary

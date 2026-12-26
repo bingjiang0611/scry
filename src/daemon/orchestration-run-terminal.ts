@@ -4,6 +4,7 @@ import { recordHandoffSynced } from '../host-runtime/orchestration/provider-sess
 import { resolveConversationNativeSession } from '../host-runtime/orchestration/native-session-lookup'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
+import { syncDelegationDeliveriesForRun } from './session-delegation-delivery'
 
 export interface TerminalSettlementWrites {
   /** `run.provider_settled`: the Provider process ended; recorder evidence may not exist yet. */
@@ -167,15 +168,30 @@ export function terminalRecordedSequence(input: {
   sink: Parameters<typeof terminalHandoffCursor>[0]['sink']
   conversationStore: Parameters<typeof terminalConversationWriteback>[0]['conversationStore']
   pumpDispatcher?: () => void
+  log?: (line: string) => void
 }): (runId: string) => void {
   const writeback = terminalConversationWriteback({ sink: input.sink, conversationStore: input.conversationStore })
   const cursor = terminalHandoffCursor({ sink: input.sink })
+  const log = input.log ?? ((line: string) => console.warn(`[scry] ${line}`))
   return (runId) => {
     writeback(runId)
     cursor(runId)
     const sink = input.sink()
     restoreQueuedSteersAfterTerminal(sink, runId)
-    pumpQueueAfterTerminal(sink, runId, input.pumpDispatcher)
+    // Post-commit delivery work must never fail the terminal sequence or skip the queue pump.
+    try {
+      syncDelegationDeliveriesForRun(sink, runId, {
+        now: Date.now(),
+        ...(input.pumpDispatcher ? { pump: input.pumpDispatcher } : {})
+      })
+    } catch (error) {
+      log(`daemon.delegation-sync-failed run=${runId} ${error instanceof Error ? error.message : 'unknown'}`)
+    }
+    try {
+      pumpQueueAfterTerminal(sink, runId, input.pumpDispatcher)
+    } catch (error) {
+      log(`daemon.queue-pump-failed run=${runId} ${error instanceof Error ? error.message : 'unknown'}`)
+    }
   }
 }
 

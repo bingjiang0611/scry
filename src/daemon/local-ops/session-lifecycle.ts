@@ -44,21 +44,46 @@ export const sessionLifecycleLocalOps: DaemonLocalOpGroup = (deps) => {
     warnSessionMetadata: (message, error) => deps.log?.(`${message}: ${String(error)}`),
     publishDeleteProgress: (progress) => publishHint({ kind: 'window', channel: 'agent:deleteArchivedProgress', payload: progress })
   })
-  deps.links.deleteOneSession = (request, options) => lifecycle.deleteOneSession(request as SessionDeletionRequest, options as Parameters<typeof lifecycle.deleteOneSession>[1])
+  const drainDelegationDrafts = async (): Promise<void> => {
+    try {
+      await deps.links.resumeDelegationDraftCleanup?.()
+    } catch (error) {
+      deps.log?.(`daemon.delegation-draft-cleanup-failed ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  deps.links.deleteOneSession = async (request, options) => {
+    try {
+      return await lifecycle.deleteOneSession(request as SessionDeletionRequest, options as Parameters<typeof lifecycle.deleteOneSession>[1])
+    } finally {
+      await drainDelegationDrafts()
+    }
+  }
   deps.links.sessionRefFromRequest = (value) => lifecycle.sessionRefFromRequest(value)
   deps.links.changeLegacySessionMetadata = (ref, change, meta) => lifecycle.changeLegacySessionMetadata(ref, change, meta)
   deps.links.reconcileSessionMetadata = lifecycle.reconcileSessionMetadata
   void lifecycle.reconcileSessionMetadata()
   return {
-    'agent:deleteSession': (request: unknown) => lifecycle.deleteOneSession(request as SessionDeletionRequest, { confirm: false, notifyFailure: false }),
+    'agent:deleteSession': async (request: unknown) => {
+      try {
+        return await lifecycle.deleteOneSession(request as SessionDeletionRequest, { confirm: false, notifyFailure: false })
+      } finally {
+        await drainDelegationDrafts()
+      }
+    },
     'agent:renameSession': (request: unknown, title: unknown) => lifecycle.renameSession(request, title),
     'agent:setSessionPinned': (request: unknown, pinned: unknown) => lifecycle.setSessionPinned(request, pinned),
-    'agent:setSessionArchived': (request: unknown, archived: unknown) => lifecycle.setSessionArchived(request, archived),
+    'agent:setSessionArchived': async (request: unknown, archived: unknown) => {
+      return await lifecycle.setSessionArchived(request, archived)
+    },
     'agent:listArchivedSessions': () => lifecycle.listArchivedSessions(),
     'agent:forkSession': (payload: unknown) => deps.forkSessionWithAuthority(normalizeAgentForkSessionRequest(payload)),
-    'agent:deleteArchivedSessions': (confirmedCount: unknown) => {
+    'agent:deleteArchivedSessions': async (confirmedCount: unknown) => {
       if (typeof confirmedCount !== 'number' || !Number.isSafeInteger(confirmedCount) || confirmedCount < 0) throw new Error('已存档会话删除未经确认')
-      return lifecycle.deleteArchivedSessions(confirmedCount)
+      try {
+        return await lifecycle.deleteArchivedSessions(confirmedCount)
+      } finally {
+        await drainDelegationDrafts()
+      }
     }
   }
 }

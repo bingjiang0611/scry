@@ -2,6 +2,7 @@ import type { Conversation, ConversationDelivery } from '../../shared/conversati
 import type { LedgerEvent } from '../../main/remote/session-ledger'
 import { canonicalJson, sha256Hex } from './canonical-json'
 import type { OrchestrationCommand } from './orchestrator-commands'
+import { isAgentPermissionMode, type AgentPermissionMode } from '../../shared/runtime-types'
 import { PROMPT_PREVIEW_MAX_CHARS, USER_TEXT_PREVIEW_MAX_CHARS } from './types'
 
 const PEER_SHA_RE = /^[0-9a-f]{64}$/
@@ -52,6 +53,10 @@ export interface ParsedIntentRouting {
   /** D1: a queue claim names the live run it waits behind, and the run owns the session. */
   queueBehindRunId?: string
   ordinal?: number
+  permissionMode?: AgentPermissionMode
+  modelId?: string
+  modelProviderId?: string
+  effort?: string
 }
 
 export function parseIntentRouting(ledgerRunId: string, detail: string | undefined): ParsedIntentRouting {
@@ -65,6 +70,10 @@ export function parseIntentRouting(ledgerRunId: string, detail: string | undefin
   let isConversationRun = false
   let ordinal: number | undefined
   let queueBehindRunId: string | undefined
+  let permissionMode: AgentPermissionMode | undefined
+  let modelId: string | undefined
+  let modelProviderId: string | undefined
+  let effort: string | undefined
 
   if (detail) {
     try {
@@ -96,13 +105,21 @@ export function parseIntentRouting(ledgerRunId: string, detail: string | undefin
       if (typeof parsed.queueBehindRunId === 'string' && parsed.queueBehindRunId.length > 0) {
         queueBehindRunId = parsed.queueBehindRunId
       }
+      if (isAgentPermissionMode(parsed.permissionMode)) permissionMode = parsed.permissionMode
+      if (typeof parsed.modelId === 'string' && parsed.modelId.length > 0 && parsed.modelId.length <= 128) modelId = parsed.modelId
+      if (typeof parsed.modelProviderId === 'string' && parsed.modelProviderId.length > 0 && parsed.modelProviderId.length <= 128) modelProviderId = parsed.modelProviderId
+      if (typeof parsed.effort === 'string' && parsed.effort.length > 0 && parsed.effort.length <= 64) effort = parsed.effort
     } catch {
       // Malformed routing detail is still recorded with defaults so shadow parity never throws.
     }
   }
 
   return { provider, profile, cwd, promptPreview, userTextPreview, sessionKey, canonicalRunId, isConversationRun, ordinal,
-    ...(queueBehindRunId ? { queueBehindRunId } : {}) }
+    ...(queueBehindRunId ? { queueBehindRunId } : {}),
+    ...(permissionMode ? { permissionMode } : {}),
+    ...(modelId ? { modelId } : {}),
+    ...(modelProviderId ? { modelProviderId } : {}),
+    ...(effort ? { effort } : {}) }
 }
 
 export interface ProgressCommandBuild {
@@ -125,7 +142,10 @@ export function buildProgressMarkerCommand(
   }
   const kind = marker.event
   if (kind === 'session' && typeof marker.externalSessionId === 'string') {
-    const payload = { runId, step: 'session_bound' as const, nativeSessionId: marker.externalSessionId }
+    const payload = {
+      runId, step: 'session_bound' as const, nativeSessionId: marker.externalSessionId, attachNative: true as const,
+      ...(typeof marker.legacyRotomFrom === 'string' ? { legacyRotomFrom: marker.legacyRotomFrom } : {})
+    }
     return {
       commitKind: 'session_bound',
       command: {

@@ -68,4 +68,21 @@ describe('persisted Qoder credit scopes', () => {
     expect(reconcileQoderCreditRows([scope], [old])[0].evidence.credits).toBe(3)
     expect(qoderCreditScope({ ...raw, providerId: 'qoder' }).recordedEvidence).toBeUndefined()
   })
+
+  it('reads Rotom persisted credit evidence under its own managed session identity', () => {
+    const db = new DatabaseSync(':memory:')
+    try {
+      for (const sql of [...DDL_V4, ...DDL_V6]) db.exec(sql)
+      db.prepare('INSERT INTO session_refs VALUES (?,?,?,?,?,?,?,?)').run('session-rotom', 'rotom', 'pi_rpc', '/repo', 'native-session', null, 1, 1)
+      db.prepare(`INSERT INTO usage_ledger
+        (id,provider,source,source_kind,session_id,run_id,bucket_start,usage_kind,cost,cost_unit,cost_source,confidence,attribution_method,metadata_json,created_ts)
+        VALUES ('credit','qoder','pi_rpc','provider_reported','session-rotom','run-rotom',10,'credits',2.5,'credits','provider_reported','provider_reported','direct',?,10)`)
+        .run(JSON.stringify({ creditUsage: evidence(2.5) }))
+      const [scope] = (db.prepare(QODER_CREDIT_SCOPES_SQL).all(0, 20) as unknown as Parameters<typeof qoderCreditScope>[0][]).map(qoderCreditScope)
+      expect(scope).toMatchObject({ providerId: 'rotom', runId: 'run-rotom' })
+      expect(scope.recordedEvidence).toMatchObject({ credits: 2.5, source: 'pi_qoder_credit_observation', matchedTurns: 1 })
+      expect(qoderCreditScope({ runId: 'r', sessionId: 's', cwd: '/repo', tsStart: 1, providerId: 'qoder',
+        creditMetadata: JSON.stringify({ creditUsage: evidence(2.5) }) }).recordedEvidence).toBeUndefined()
+    } finally { db.close() }
+  })
 })

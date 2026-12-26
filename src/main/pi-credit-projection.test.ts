@@ -1,6 +1,6 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { creditUsageEvidence, isCreditUsageEvidence } from '../shared/credit-usage'
@@ -160,6 +160,24 @@ describe('Pi Credit delivery and historical projection', () => {
     const args = { ...f, turns: [{ runId: 'run-1', providerTurnId: 'u1' }] }
     expect((await readPiCreditUsage(args)).get('run-1')!.value!.amount).toBe(2.5)
     expect((await readPiCreditUsage(args)).get('run-1')!.value!.amount).toBe(7.5)
+  })
+
+  it('reads proven legacy pi:rotom rotom_ transcripts while plain Pi stays unavailable', async () => {
+    const f = fixture()
+    const rotomFile = join(dirname(f.sessionFile), `rotom_${f.sessionId}.jsonl`)
+    writeFileSync(rotomFile, readFileSync(f.sessionFile, 'utf8'))
+    rmSync(f.sessionFile)
+    const turns = [{ runId: 'run-1', providerTurnId: 'u1' }]
+    const legacy = await readPiCreditUsage({
+      cwd: f.cwd, sessionId: f.sessionId, sessionRoot: f.sessionRoot, providerId: 'pi', legacyRotom: true, turns
+    })
+    expect(legacy.get('run-1')!.value).toMatchObject({ amount: 2.5, knownRequests: 1, missingRequests: 0 })
+    const plain = await readPiCreditUsage({ cwd: f.cwd, sessionId: f.sessionId, sessionRoot: f.sessionRoot, providerId: 'pi', turns })
+    expect(plain.get('run-1')!.status).toBe('unavailable')
+    const [enriched] = await enrichPiHistoryCredits([f.turn], {
+      cwd: f.cwd, sessionId: f.sessionId, sessionRoot: f.sessionRoot, providerId: 'pi', legacyRotom: true
+    })
+    expect(enriched.items.at(-1)!.creditUsage!.value!.amount).toBe(2.5)
   })
 
   it('preserves a complete prefix with an explicitly incomplete tail', async () => {

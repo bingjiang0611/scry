@@ -28,6 +28,7 @@ vi.mock('../claude-locate', () => ({
 }))
 
 import { createQoderAdapter } from './qoder'
+import { createQoderSessionPool } from './qoder-session-pool'
 
 const cwd = process.cwd()
 const historyText = 'prior conversation summary'
@@ -104,6 +105,41 @@ describe('Qoder managed historical input', () => {
     expect(submitted.uuid).toMatch(/^[0-9a-f-]{36}$/)
     await handle.promise
     expect(sdk.startDaemon).toHaveBeenCalledOnce()
+  })
+
+  it('hands the note to the SDK once and verifies the digest of exactly the text in the transcript', async () => {
+    const { promise } = captureSubmitted()
+    const consume = vi.fn()
+    const prompt = '  next step\nwith indentation'
+    const text = '背景任务结果未知'
+    const expected = `${PREFIX}${text}\n\n${prompt}`
+    const textHash = createHash('sha256').update(expected).digest('hex')
+    const handle = startRun([], { prompt, restartNote: { text, consume }, expectedInputTextHash: textHash })
+    const submitted = await promise
+    expect(submitted.text).toBe(expected)
+    expect(consume).toHaveBeenCalledTimes(1)
+    sdk.getSessionMessages.mockResolvedValue([
+      { uuid: submitted.uuid, type: 'user', session_id: 'qoder-session-1', message: { role: 'user', content: [{ type: 'text', text: submitted.text }] } }
+    ])
+    await handle.promise
+    expect(handle.getInputReceipt?.()).toMatchObject({ status: 'accepted', textHash, contextHash: contentHash })
+    expect(consume).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([false, true])('keeps the note and unattempted receipt on daemon startup failure (pooled=%s)', async pooled => {
+    const consume = vi.fn()
+    const qoderSessions = pooled ? createQoderSessionPool({}) : undefined
+    try {
+      sdk.startDaemon.mockRejectedValueOnce(new Error('startup refused'))
+      const handle = createQoderAdapter(undefined, { qoderSessions }).run({
+        runId: 'refused', cwd, prompt: 'user message', attachments: [], trackInputReceipt: true,
+        restartNote: { text: 'check status', consume }, emit: () => {}
+      })
+      await expect(handle.promise).rejects.toThrow('startup refused')
+      expect(sdk.query).not.toHaveBeenCalled()
+      expect(consume).not.toHaveBeenCalled()
+      expect(handle.getInputReceipt?.()?.status).toBe('not_sent')
+    } finally { await qoderSessions?.disposeAll() }
   })
 
   it('accepts the input only when the transcript persists the same UUID, session and text', async () => {

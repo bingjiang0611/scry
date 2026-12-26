@@ -14,6 +14,8 @@ export const SESSION_READ_MAX_CHARS_PER_ITEM = 8000
 /** One page never exceeds this many characters; a 50-item page cannot balloon into a megabyte. */
 export const SESSION_READ_PAGE_CHARS = 20_000
 
+export const SESSION_GROUP_TIMEOUT_MS = 30_000
+export const SESSION_DELEGATE_WAIT_HEADROOM_MS = 1_000
 export const SESSION_WAIT_DEFAULT_TIMEOUT_MS = 20_000
 export const SESSION_WAIT_MAX_TIMEOUT_MS = 25_000
 

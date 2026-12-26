@@ -18,6 +18,8 @@ export function createControlEffectExecutor(deps: {
    * natively; the effect fails by name rather than pretending the discard happened.
    */
   rewindThread?(runId: string): Promise<'done' | 'retry' | 'failed'>
+  /** Scheme C: delegated conversation creation and first-run completion. */
+  delegateCreate?(effect: { effectId: string; payload: string; attempts: number; causationSeq?: number }): 'done' | 'retry' | 'defer' | 'failed' | Promise<'done' | 'retry' | 'defer' | 'failed'>
 }): RemoteEffectExecutor {
   return (effect) => {
     if (effect.kind === 'provider.run.stop') {
@@ -29,6 +31,10 @@ export function createControlEffectExecutor(deps: {
     if (effect.kind === 'provider.thread.rollback') {
       if (!effect.runId || !deps.rewindThread) return 'failed'
       return deps.rewindThread(effect.runId)
+    }
+    if (effect.kind === 'session.delegate.create') {
+      if (!deps.delegateCreate) return 'failed'
+      return deps.delegateCreate(effect)
     }
     if (effect.kind !== 'question.respond') return 'failed'
     if (!effect.runId) return 'failed'

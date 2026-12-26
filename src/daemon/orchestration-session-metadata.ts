@@ -4,6 +4,7 @@ import { findNativeSession } from '../host-runtime/orchestration/native-session-
 import type { OrchestrationCommand } from '../host-runtime/orchestration/orchestrator-commands'
 import type { AppSession } from '../main/app-store'
 import { registerAppCatalogSession } from './orchestration-catalog-access'
+import { syncDelegationDeliveries } from './session-delegation-delivery'
 
 /**
  * D4: rename, pin and archive used to mutate the catalog file only. Nothing reached the projection,
@@ -64,7 +65,8 @@ function commandFor(
 export function recordSessionMetadata(
   sink: EventSink | undefined,
   input: SessionMetadataRef & { change: SessionMetadataChange; actor: string },
-  now: number
+  now: number,
+  options: { pump?: () => void; log?: (line: string) => void } = {}
 ): SessionMetadataResult {
   if (!sink) return { status: 'unavailable', reason: 'orchestration_unavailable' }
   if (sink.isWriteIndeterminate()) return { status: 'unavailable', reason: 'orchestration_write_indeterminate' }
@@ -91,5 +93,15 @@ export function recordSessionMetadata(
   if (row.cwd === null) return { status: 'unavailable', reason: 'session_without_cwd' }
   const result = sink.execute(commandFor(row.sessionKey, row.cwd, input.change, input.actor, now))
   if (result.kind === 'rejected') return { status: 'unavailable', reason: result.reason }
+  if (input.change.kind === 'archive' && !input.change.archived) {
+    try {
+      syncDelegationDeliveries(sink, {
+        now,
+        ...(options.pump ? { pump: options.pump } : {})
+      })
+    } catch (error) {
+      options.log?.(`daemon.delegation-sync-failed trigger=restore ${error instanceof Error ? error.message : 'unknown'}`)
+    }
+  }
   return { status: 'recorded' }
 }

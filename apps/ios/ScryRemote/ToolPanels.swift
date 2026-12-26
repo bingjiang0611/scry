@@ -324,8 +324,13 @@ struct ToolPanelView: View {
           .foregroundStyle(Palette.dim)
         ForEach(Array(analytics.byModel.enumerated()), id: \.offset) { _, row in
           HStack(spacing: 8) {
-            Text(modelLabel(row)).font(.system(size: 12)).foregroundStyle(Palette.fg).lineLimit(1)
-              .frame(width: 110, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+              Text(modelLabel(row)).font(.system(size: 12)).foregroundStyle(Palette.fg).lineLimit(1)
+              if let identity = rowIdentity(provider: row.provider, agent: row.agent, gateway: row.gateway) {
+                Text(identity).font(.system(size: 10)).foregroundStyle(Palette.dim2).lineLimit(1)
+              }
+            }
+            .frame(width: 110, alignment: .leading)
             GeometryReader { geo in
               if let cost = row.costUsd, cost > 0 {
                 RoundedRectangle(cornerRadius: 3)
@@ -345,9 +350,14 @@ struct ToolPanelView: View {
       VStack(alignment: .leading, spacing: 6) {
         Text(ConnectionCopy.analyticsByProvider).font(.system(size: 11, weight: .bold)).tracking(0.6)
           .foregroundStyle(Palette.dim)
-        ForEach(analytics.byProvider, id: \.provider) { row in
+        ForEach(analytics.byProvider, id: \.identityKey) { row in
           HStack {
-            Text(ConnectionCopy.providerLabel(row.provider)).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.fg)
+            VStack(alignment: .leading, spacing: 2) {
+              Text(ConnectionCopy.providerLabel(row.provider)).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.fg)
+              if let identity = rowIdentity(provider: row.provider, agent: row.agent, gateway: row.gateway) {
+                Text(identity).font(.system(size: 10)).foregroundStyle(Palette.dim2).lineLimit(1)
+              }
+            }
             Spacer()
             Text("\(row.turns) 轮").font(.system(size: 11)).foregroundStyle(Palette.dim2)
             costText(row.costUsd)
@@ -355,6 +365,13 @@ struct ToolPanelView: View {
         }
       }
     }
+  }
+
+  private func rowIdentity(provider: String, agent: String?, gateway: String?) -> String? {
+    var parts: [String] = []
+    if let agent = agent, agent != provider { parts.append(ConnectionCopy.providerLabel(agent)) }
+    if let gateway = gateway, gateway != provider, gateway != agent { parts.append(gateway) }
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
   }
 
   @ViewBuilder private func dailyChart(_ analytics: G0Transport.ToolPanelPayload.Analytics) -> some View {
@@ -398,8 +415,13 @@ struct ToolPanelView: View {
           .foregroundStyle(Palette.dim)
         ForEach(Array(analytics.byModel.enumerated()), id: \.offset) { _, row in
           HStack(spacing: 6) {
-            Text(modelLabel(row)).font(.system(size: 12)).foregroundStyle(Palette.fg)
-              .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+              Text(modelLabel(row)).font(.system(size: 12)).foregroundStyle(Palette.fg)
+                .lineLimit(1)
+              if let identity = rowIdentity(provider: row.provider, agent: row.agent, gateway: row.gateway) {
+                Text(identity).font(.system(size: 10)).foregroundStyle(Palette.dim2).lineLimit(1)
+              }
+            }
             if row.approximate == true {
               Text(ConnectionCopy.analyticsApprox).font(.system(size: 10)).foregroundStyle(Palette.dim2)
             }

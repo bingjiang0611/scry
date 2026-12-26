@@ -1,9 +1,13 @@
 import { lstat, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { ProviderId } from '../shared/provider'
+import type { UsageAgentId } from '../shared/usage-identity'
 import { readPiCreditRequests } from './pi-credit-reader'
+import { isLegacyRotomReadProfile } from './legacy-rotom-binding'
+import { createPiProfileRuntime } from './bootstrap/pi-profiles'
 import { PI_CREDIT_COPY } from '../shared/constants/pi-credit-copy'
 import type { QoderCreditEvidence, UsageAnalytics, UsageAnalyticsAggregate } from '../shared/trace'
-import type { UsageAnalyticsDailyAgentRow, UsageAnalyticsDailyProviderRow } from '../shared/trace-usage'
+import type { UsageAnalyticsBreakdownRow, UsageAnalyticsDailyAgentRow, UsageAnalyticsDailyProviderRow } from '../shared/trace-usage'
 import { QODER_USD_PER_CREDIT } from '../shared/qoder-pricing'
 import { dedupeCreditRequests, isCreditUsageEvidence, type CreditRequest } from '../shared/credit-usage'
 import { qoderCreditRequests, type CreditTurn } from '../shared/qoder-credit-requests'
@@ -13,7 +17,7 @@ export { qoderCreditRequests } from '../shared/qoder-credit-requests'
 
 export interface QoderCreditScope {
   recordedEvidence?: QoderCreditEvidence
-  providerId?: 'qoder' | 'pi'
+  providerId?: 'qoder' | 'pi' | 'rotom'
   hasUsdCost?: number
   runId: string
   sessionId: string
@@ -30,6 +34,15 @@ const emptyEvidence = (): QoderCreditEvidence => ({
   source: 'qoder_native_transcript', completeness: 'partial'
 })
 
+const isPiRpcProvider = (providerId: ProviderId | undefined): boolean => providerId === 'pi' || providerId === 'rotom'
+const productLabel = (providerId: ProviderId | undefined): string => providerId === 'rotom' ? 'Rotom' : 'Pi'
+const copyFor = (providerId: ProviderId | undefined) => providerId === 'rotom'
+  ? {
+      entryBudgetReached: PI_CREDIT_COPY.entryBudgetReached.replace('Pi', 'Rotom'),
+      unreadable: PI_CREDIT_COPY.unreadable.replace('Pi', 'Rotom')
+    }
+  : PI_CREDIT_COPY
+
 const scopeKey = (scope: QoderCreditScope): string =>
   `${scope.providerId ?? 'qoder'}\0${scope.runId}\0${scope.sessionId}\0${scope.cwd}\0${scope.tsStart}\0${JSON.stringify(scope.recordedEvidence)}`
 
@@ -40,7 +53,7 @@ export function reconcileQoderCreditRows(scopes: QoderCreditScope[], rows: Qoder
   const previous = new Map(rows.map((row) => [scopeKey(row), row.evidence]))
   return scopes.map((scope) => ({ ...scope, evidence: scope.recordedEvidence?.credits != null
     ? scope.recordedEvidence : previous.get(scopeKey(scope)) ?? scope.recordedEvidence ?? {
-      ...emptyEvidence(), source: scope.providerId === 'pi' ? 'pi_qoder_credit_observation' : 'qoder_native_transcript'
+      ...emptyEvidence(), source: isPiRpcProvider(scope.providerId) ? 'pi_qoder_credit_observation' : 'qoder_native_transcript'
     } }))
 }
 
@@ -55,47 +68,77 @@ export async function readQoderCreditRows(args: {
 }): Promise<QoderCreditRow[]> {
   const recorded = args.scopes.filter((scope) => scope.recordedEvidence?.credits != null).map((scope) => ({ ...scope, evidence: scope.recordedEvidence! }))
   const pending = args.scopes.filter((scope) => scope.recordedEvidence?.credits == null)
-  const native = await readNativeQoderCreditRows({ ...args, scopes: pending.filter((scope) => scope.providerId !== 'pi') })
+  const native = await readNativeQoderCreditRows({ ...args, scopes: pending.filter((scope) => !isPiRpcProvider(scope.providerId)) })
   const sessions = new Map<string, QoderCreditScope[]>()
-  for (const scope of pending.filter((scope) => scope.providerId === 'pi')) {
-    const key = `${scope.cwd}\0${scope.sessionId}`
+  for (const scope of pending.filter((scope) => isPiRpcProvider(scope.providerId))) {
+    const key = `${scope.providerId ?? 'pi'}\0${scope.cwd}\0${scope.sessionId}`
     sessions.set(key, [...sessions.get(key) ?? [], scope])
   }
   const pi: QoderCreditRow[] = []
   let scanned = 0
+  let legacyRotomProfiles: ReturnType<typeof createPiProfileRuntime> | undefined
+  const resolveLegacyRotomProfile = async (id: string) => {
+    legacyRotomProfiles ??= createPiProfileRuntime({ userDataDir: args.userDataDir })
+    const profile = await legacyRotomProfiles.resolveLegacyRotomProfile(id)
+    return profile ? { id: profile.id } : undefined
+  }
   const budget = { remainingEntries: 1_000_000 }
   for (const scopes of sessions.values()) {
     const rows: QoderCreditRow[] = scopes.map((scope) => ({ ...scope,
       evidence: { ...(scope.recordedEvidence ?? emptyEvidence()), source: 'pi_qoder_credit_observation' } }))
     pi.push(...rows)
     if (++scanned > 200) {
-      for (const row of rows) row.evidence.omissionReason = 'Pi 计量扫描达到 200 个会话上限；未扫描轮次保留为不可用。'
+      for (const row of rows) row.evidence.omissionReason = `${productLabel(row.providerId)} 计量扫描达到 200 个会话上限；未扫描轮次保留为不可用。`
       continue
     }
+    const identity = scopes[0]
+    const providerId: 'pi' | 'rotom' = identity.providerId === 'rotom' ? 'rotom' : 'pi'
+    let archive: Awaited<ReturnType<typeof readTraceArchiveAsync>>
     try {
-      const identity = scopes[0]
-      const archive = await readTraceArchiveAsync({ ...identity, userDataDir: args.userDataDir, providerId: 'pi' })
-      if (!archive) continue
-      const turns = scopes.map((scope) => ({ runId: scope.runId,
-        providerTurnId: archive.turns.find((turn) => turn.runId === scope.runId)?.providerTurnId }))
-      const parsed = await readPiCreditRequests({ ...identity, turns, sessionRoot: args.piSessionRoot, budget })
-      for (const row of rows) {
-        const requests = parsed.requests.filter((request) => request.runId === row.runId)
-        if (requests.length) row.evidence = { ...emptyEvidence(), source: 'pi_qoder_credit_observation' }
-        if (parsed.incomplete) row.evidence.omissionReason = 'Pi 日志末尾尚未写完；仅计入完整记录前缀。'
-        if (parsed.matched.has(row.runId)) row.evidence.matchedTurns = 1
-        for (const request of requests) {
-          if (request.credits == null) row.evidence.missingRequests++
-          else {
-            row.evidence.credits = (row.evidence.credits ?? 0) + request.credits
-            row.evidence.knownRequests++
-          }
-        }
-        if (row.evidence.credits != null && !Number.isFinite(row.evidence.credits)) row.evidence.credits = null
-      }
+      archive = await readTraceArchiveAsync({ ...identity, userDataDir: args.userDataDir, providerId })
     } catch (error) {
-      for (const row of rows) row.evidence.omissionReason = error instanceof Error && error.message === 'Pi credit entry budget reached'
-        ? PI_CREDIT_COPY.entryBudgetReached : PI_CREDIT_COPY.unreadable
+      const copy = copyFor(providerId)
+      for (const row of rows) row.evidence.omissionReason = copy.unreadable
+      continue
+    }
+    if (!archive) continue
+    const grouped = new Map<boolean, Array<{ scope: QoderCreditScope; row: QoderCreditRow }>>()
+    for (const [index, scope] of scopes.entries()) {
+      const profile = archive.turns.find((turn) => turn.runId === scope.runId)?.agentProfileId
+      const legacyRotom = providerId === 'pi' && await isLegacyRotomReadProfile(profile ?? undefined, resolveLegacyRotomProfile)
+      const group = grouped.get(legacyRotom) ?? []
+      group.push({ scope, row: rows[index]! })
+      grouped.set(legacyRotom, group)
+    }
+    for (const [legacyRotom, group] of grouped) {
+      const turns = group.map(({ scope }) => ({ runId: scope.runId,
+        providerTurnId: archive.turns.find((turn) => turn.runId === scope.runId)?.providerTurnId }))
+      try {
+        const parsed = await readPiCreditRequests({
+          ...group[0]!.scope, providerId, ...(legacyRotom ? { legacyRotom: true } : {}),
+          turns, sessionRoot: args.piSessionRoot, budget
+        })
+        for (const { row } of group) {
+          const requests = parsed.requests.filter((request) => request.runId === row.runId)
+          if (requests.length) row.evidence = { ...emptyEvidence(), source: 'pi_qoder_credit_observation' }
+          if (parsed.incomplete) row.evidence.omissionReason = `${productLabel(row.providerId)} 日志末尾尚未写完；仅计入完整记录前缀。`
+          if (parsed.matched.has(row.runId)) row.evidence.matchedTurns = 1
+          for (const request of requests) {
+            if (request.credits == null) row.evidence.missingRequests++
+            else {
+              row.evidence.credits = (row.evidence.credits ?? 0) + request.credits
+              row.evidence.knownRequests++
+            }
+          }
+          if (row.evidence.credits != null && !Number.isFinite(row.evidence.credits)) row.evidence.credits = null
+        }
+      } catch (error) {
+        for (const { row } of group) {
+          const copy = copyFor(row.providerId)
+          row.evidence.omissionReason = error instanceof Error && error.message === 'Pi credit entry budget reached'
+            ? copy.entryBudgetReached : copy.unreadable
+        }
+      }
     }
   }
   return [...recorded, ...native, ...pi]
@@ -227,6 +270,29 @@ const emptyAggregate = (): UsageAnalyticsAggregate => ({
   exactCostRows: 0, providerReportedCostRows: 0, estimatedCostRows: 0, inferredCostRows: 0
 })
 
+type ProviderIdentity = { agent?: UsageAgentId; gateway?: string }
+
+type ProviderIdentityRow = UsageAnalyticsDailyProviderRow & ProviderIdentity
+
+const creditIdentity = (row: QoderCreditRow): { agent: UsageAgentId; gateway?: string } => {
+  const agent: UsageAgentId = row.providerId === 'pi' || row.providerId === 'rotom' ? row.providerId : 'qoder'
+  return agent === 'qoder' ? { agent } : { agent, gateway: 'qoder' }
+}
+
+const identityKey = (identity: ProviderIdentity): string => `${identity.agent ?? 'qoder'}\0${identity.gateway ?? ''}`
+
+const assignCredits = <R extends ProviderIdentity>(rows: QoderCreditRow[], targets: R[]): Map<R, QoderCreditRow[]> => {
+  const assigned = new Map<R, QoderCreditRow[]>(targets.map((row) => [row, []]))
+  for (const row of rows) {
+    const identity = creditIdentity(row)
+    const candidates = targets.filter((target) => (target.agent ?? 'qoder') === identity.agent)
+    const target = candidates.find((candidate) => (candidate.gateway ?? undefined) === identity.gateway)
+      ?? (candidates.length === 1 ? candidates[0] : undefined)
+    if (target) assigned.get(target)!.push(row)
+  }
+  return assigned
+}
+
 export function withQoderCredits(analytics: UsageAnalytics, rows: QoderCreditRow[]): UsageAnalytics {
   // A refresh starts from the bare SQLite snapshot. Do not project an already
   // enriched snapshot twice, including mixed canonical-USD/Credits sessions.
@@ -237,15 +303,22 @@ export function withQoderCredits(analytics: UsageAnalytics, rows: QoderCreditRow
   }
   const scoped = rows.filter((row) => analytics.days.includes(dayOf(row.tsStart)))
   const evidence = aggregateCredits(scoped)
-  const qoder = analytics.byProvider.find((row) => row.provider === 'qoder')
+  const providerTargets = analytics.byProvider.filter((row) => row.provider === 'qoder')
+  const providerAssignments = assignCredits(scoped, providerTargets)
+  const providerForCredit = new Map<QoderCreditRow, (typeof providerTargets)[number]>()
+  for (const [target, assigned] of providerAssignments) {
+    for (const row of assigned) providerForCredit.set(row, target)
+  }
   // A canonical USD cost takes precedence over the Credit equivalent. Never
   // add another estimate on top of Provider-reported dollars. This projection
   // is read-only; native Credits remain the metering evidence in the ledger.
-  const convertible = scoped.filter((row) => row.hasUsdCost === 0 || (row.hasUsdCost == null && qoder?.costUsd == null))
+  const convertible = scoped.filter((row) => row.hasUsdCost != null
+    ? row.hasUsdCost === 0
+    : providerForCredit.get(row)?.costUsd == null)
+  const convertibleRows = new Set(convertible)
   const converted = aggregateCredits(convertible)
   const convert = converted?.credits != null
-  const enrich = <T extends UsageAnalyticsAggregate>(row: T, credits: QoderCreditEvidence | undefined): T => {
-    const eligible = convertible.filter((item) => !('day' in row) || dayOf(item.tsStart) === row.day)
+  const enrich = <T extends UsageAnalyticsAggregate>(row: T, credits: QoderCreditEvidence | undefined, eligible: QoderCreditRow[]): T => {
     const amount = aggregateCredits(eligible)?.credits
     if (amount == null) return { ...row, qoderCredits: credits }
     const knownTurns = eligible.filter((item) => item.evidence.credits != null).length
@@ -256,38 +329,118 @@ export function withQoderCredits(analytics: UsageAnalytics, rows: QoderCreditRow
       estimatedCostRows: row.estimatedCostRows + knownTurns
     }
   }
-  const byProvider = analytics.byProvider.map((row) => row.provider === 'qoder' ? enrich(row, evidence) : row)
-  const projectedQoder = byProvider.find((row) => row.provider === 'qoder')
-  const creditsOn = (day: string) => aggregateCredits(scoped.filter((item) => dayOf(item.tsStart) === day))
-  // Q12：没有账本记录时，仅在当天有已知 Credits 且有可折算的金额时补点。
-  const qoderDay = (day: string): UsageAnalyticsDailyProviderRow | undefined => {
-    const existing = analytics.dailyByProvider.find((row) => row.provider === 'qoder' && row.day === day)
-    if (existing) return enrich(existing, creditsOn(day))
-    const credits = creditsOn(day)
-    if (credits?.credits == null) return undefined
-    const amount = aggregateCredits(convertible.filter((item) => dayOf(item.tsStart) === day))?.credits
-    if (amount == null) return undefined
-    return enrich({ day, provider: 'qoder', ...emptyAggregate() }, credits)
+  const enrichAssigned = <T extends UsageAnalyticsAggregate>(row: T, assigned: QoderCreditRow[]): T =>
+    enrich(row, aggregateCredits(assigned), assigned.filter((item) => convertibleRows.has(item)))
+  const byProviderBase = analytics.byProvider.map((row) => row.provider === 'qoder'
+    ? enrichAssigned(row, providerAssignments.get(row) ?? []) : row)
+  const providerGroups = new Map<string, { identity: { agent: UsageAgentId; gateway?: string }; credits: QoderCreditRow[] }>()
+  for (const credit of scoped) {
+    if (providerForCredit.has(credit)) continue
+    const identity = creditIdentity(credit)
+    const key = identityKey(identity)
+    const group = providerGroups.get(key)
+    if (group) group.credits.push(credit)
+    else providerGroups.set(key, { identity, credits: [credit] })
+  }
+  const synthesizedProviders: UsageAnalyticsBreakdownRow[] = []
+  for (const { identity, credits } of providerGroups.values()) {
+    const evidenceForGroup = aggregateCredits(credits)
+    if (evidenceForGroup?.credits == null) continue
+    const eligible = credits.filter((item) => convertibleRows.has(item))
+    if (aggregateCredits(eligible)?.credits == null) continue
+    synthesizedProviders.push(enrich({ provider: 'qoder', model: null, ...identity, ...emptyAggregate() } as UsageAnalyticsBreakdownRow, evidenceForGroup, eligible))
+  }
+  const byProvider = [...byProviderBase, ...synthesizedProviders]
+  const projectedQoder = byProvider.filter((row) => row.provider === 'qoder')
+  const existingAgents = new Set(analytics.byAgent.map((row) => row.agent))
+  const byAgentBase = analytics.byAgent.map((row) => {
+    const assigned = scoped.filter((item) => creditIdentity(item).agent === row.agent)
+    return assigned.length ? enrichAssigned(row, assigned) : row
+  })
+  const agentGroups = new Map<UsageAgentId, QoderCreditRow[]>()
+  for (const credit of scoped) {
+    const agent = creditIdentity(credit).agent
+    if (existingAgents.has(agent)) continue
+    agentGroups.set(agent, [...agentGroups.get(agent) ?? [], credit])
+  }
+  const synthesizedAgents = [...agentGroups]
+    .map(([agent, credits]) => ({ agent, credits, evidenceForGroup: aggregateCredits(credits) }))
+    .filter(({ evidenceForGroup }) => evidenceForGroup?.credits != null)
+    .map(({ agent, credits, evidenceForGroup }) => ({
+      agent,
+      evidenceForGroup,
+      eligible: credits.filter((item) => convertibleRows.has(item))
+    }))
+    .filter(({ eligible }) => aggregateCredits(eligible)?.credits != null)
+    .map(({ agent, evidenceForGroup, eligible }) =>
+      enrich({ agent, ...emptyAggregate() }, evidenceForGroup, eligible))
+  const byAgent = [...byAgentBase, ...synthesizedAgents]
+  const byDay = analytics.byDay.map((row) => enrichAssigned(row, scoped.filter((item) => dayOf(item.tsStart) === row.day)))
+
+  const dailyProviderRows = (day: string): ProviderIdentityRow[] => {
+    const dayCredits = scoped.filter((item) => dayOf(item.tsStart) === day)
+    const existing = analytics.dailyByProvider.filter((row) => row.provider === 'qoder' && row.day === day) as ProviderIdentityRow[]
+    const assignments = assignCredits(dayCredits, existing)
+    const assignedDay = new Set<QoderCreditRow>()
+    for (const assigned of assignments.values()) for (const credit of assigned) assignedDay.add(credit)
+    const rows = existing.map((row) => enrichAssigned(row, assignments.get(row) ?? []))
+    const groups = new Map<string, { identity: { agent: UsageAgentId; gateway?: string }; credits: QoderCreditRow[] }>()
+    for (const credit of dayCredits) {
+      if (assignedDay.has(credit)) continue
+      const identity = creditIdentity(credit)
+      const key = identityKey(identity)
+      const group = groups.get(key)
+      if (group) group.credits.push(credit)
+      else groups.set(key, { identity, credits: [credit] })
+    }
+    // Q12：没有账本记录时，仅在当天有已知 Credits 且有可折算的金额时补点。
+    for (const { identity, credits } of groups.values()) {
+      const evidenceForGroup = aggregateCredits(credits)
+      if (evidenceForGroup?.credits == null) continue
+      const eligible = credits.filter((item) => convertibleRows.has(item))
+      if (aggregateCredits(eligible)?.credits == null) continue
+      rows.push(enrich({ day, provider: 'qoder', ...identity, ...emptyAggregate() } as ProviderIdentityRow, evidenceForGroup, eligible))
+    }
+    return rows
   }
   const dailyByProvider = [...analytics.dailyByProvider.filter((row) => row.provider !== 'qoder'),
-    ...analytics.days.flatMap((day) => qoderDay(day) ?? [])]
-    .sort((a, b) => a.day.localeCompare(b.day) || a.provider.localeCompare(b.provider))
-  const dailyByAgent = [...analytics.dailyByAgent.filter((row) => row.agent !== 'qoder'),
-    ...analytics.days.flatMap((day): UsageAnalyticsDailyAgentRow[] => {
-      const row = dailyByProvider.find((entry) => entry.provider === 'qoder' && entry.day === day)
-      return row ? [{ ...row, agent: 'qoder' }] : []
-    })]
+    ...analytics.days.flatMap((day) => dailyProviderRows(day))]
+    .sort((a, b) => a.day.localeCompare(b.day) || a.provider.localeCompare(b.provider)
+      || ((a as ProviderIdentityRow).agent ?? '').localeCompare((b as ProviderIdentityRow).agent ?? '')
+      || ((a as ProviderIdentityRow).gateway ?? '').localeCompare((b as ProviderIdentityRow).gateway ?? ''))
+
+  const dailyAgentRows = (day: string): UsageAnalyticsDailyAgentRow[] => {
+    const dayCredits = scoped.filter((item) => dayOf(item.tsStart) === day)
+    const existing = analytics.dailyByAgent.filter((row) => row.day === day)
+    const rows = existing.map((row) => enrichAssigned(row, dayCredits.filter((item) => creditIdentity(item).agent === row.agent)))
+    const groups = new Map<UsageAgentId, QoderCreditRow[]>()
+    for (const credit of dayCredits) {
+      const agent = creditIdentity(credit).agent
+      groups.set(agent, [...groups.get(agent) ?? [], credit])
+    }
+    for (const [agent, credits] of groups) {
+      if (existing.some((row) => row.agent === agent)) continue
+      const evidenceForGroup = aggregateCredits(credits)
+      if (evidenceForGroup?.credits == null) continue
+      const eligible = credits.filter((item) => convertibleRows.has(item))
+      if (aggregateCredits(eligible)?.credits == null) continue
+      rows.push(enrich({ day, agent, ...emptyAggregate() }, evidenceForGroup, eligible))
+    }
+    return rows
+  }
+  const dailyByAgent = [...analytics.dailyByAgent.filter((row) => !analytics.days.includes(row.day)),
+    ...analytics.days.flatMap((day) => dailyAgentRows(day))]
     .sort((a, b) => a.day.localeCompare(b.day) || a.agent.localeCompare(b.agent))
   return {
     ...analytics,
-    totals: enrich(analytics.totals, evidence),
+    totals: enrich(analytics.totals, evidence, convertible),
     byProvider,
-    byAgent: analytics.byAgent.map((row) => row.agent === 'qoder' ? enrich(row, evidence) : row),
+    byAgent,
     // Credits are attributed to a Provider/turn, not to an auto-routed model.
-    byModel: convert && evidence?.credits != null && projectedQoder
-      ? [...analytics.byModel.filter((row) => row.provider !== 'qoder'), projectedQoder]
+    byModel: convert && evidence?.credits != null && projectedQoder.length > 0
+      ? [...analytics.byModel.filter((row) => row.provider !== 'qoder'), ...projectedQoder]
       : analytics.byModel,
-    byDay: analytics.byDay.map((row) => enrich(row, creditsOn(row.day))),
+    byDay,
     dailyByProvider,
     dailyByAgent
   }

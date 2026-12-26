@@ -1,8 +1,10 @@
 import { endTruncate } from './components/primitives/truncate'
 import type { TraceEvent } from '@shared/trace'
 import type { Turn } from './format'
+import { isRedactionPlaceholder, visibleTitle } from './task-title'
+import { AGENT_ACTIVITY_COPY } from './constants/copy'
 
-export type AgentRowStatus = 'running' | 'completed' | 'failed' | 'stopped' | 'unknown'
+export type AgentRowStatus = 'running' | 'waiting' | 'lost' | 'completed' | 'failed' | 'stopped' | 'unknown'
 
 export interface AgentRowActivity {
   id: string
@@ -19,7 +21,7 @@ export interface AgentRow {
   model?: string
   providerId?: string
   status: AgentRowStatus
-  statusSource: 'active_turn' | 'tool_result' | 'tool_error' | 'tool_stopped' | 'missing_terminal'
+  statusSource: 'active_turn' | 'provider_waiting' | 'provider_lost' | 'tool_result' | 'tool_error' | 'tool_stopped' | 'missing_terminal'
   toolCount: number
   startedAt?: string
   updatedAt?: string
@@ -118,7 +120,11 @@ function targetIds(event: TraceEvent): string[] {
 }
 
 function meaningfulName(value: string | undefined): string | undefined {
-  const name = endTruncate(value?.replace(/\s+/g, ' ').trim() ?? '', 80) || undefined
+  const normalized = value?.replace(/\s+/g, ' ').trim() ?? ''
+  // A Provider redaction placeholder is not a task or Agent name; fall back to a
+  // stable identity instead of printing prompt-redaction text to users.
+  if (isRedactionPlaceholder(normalized)) return undefined
+  const name = endTruncate(normalized, 80) || undefined
   if (!name || /^(agent|task|subagent|子 agent)$/i.test(name)) return undefined
   return name
 }
@@ -128,13 +134,22 @@ function eventModel(event: TraceEvent): string | undefined {
   return typeof model === 'string' && model.trim() ? model.trim() : undefined
 }
 
-function observedAgentStatus(event: TraceEvent): string | undefined {
+function observedAgentStatus(event: TraceEvent | undefined): string | undefined {
+  if (!event) return undefined
   const status = record(event.runtimeMetadata).agentStatus
   return typeof status === 'string' ? status : undefined
 }
 
 function isLaunchStatus(status: string | undefined): boolean {
   return status === 'async_launched' || status === 'remote_launched' || status === 'running' || status === 'in_progress'
+}
+
+function isWaitingStatus(status: string | undefined): boolean {
+  return status === 'waiting' || status === 'awaiting_input' || status === 'awaiting_approval' || status === 'blocked'
+}
+
+function isLostStatus(status: string | undefined): boolean {
+  return status === 'lost' || status === 'disconnected' || status === 'unreachable'
 }
 
 function terminalStatus(event: TraceEvent): Extract<AgentRowStatus, 'completed' | 'failed' | 'stopped'> {
@@ -187,20 +202,20 @@ function updateIdentity(agent: AgentAccumulator, indexed: IndexedEvent): void {
 }
 
 function toolDetail(event: TraceEvent): string | undefined {
-  if (event.filePath) return event.filePath.split('/').filter(Boolean).pop() ?? event.filePath
+  if (event.filePath) return visibleTitle(event.filePath.split('/').filter(Boolean).pop())
   const input = record(event.input)
   for (const key of ['command', 'pattern', 'path', 'query', 'description']) {
     const value = input[key]
-    if (typeof value !== 'string' || !value.trim()) continue
-    const firstLine = value.trim().split(/\r?\n/, 1)[0]
-    return endTruncate(firstLine, 88)
+    if (typeof value !== 'string') continue
+    const firstLine = visibleTitle(value.trim().split(/[\r\n]/, 1)[0])
+    if (firstLine) return endTruncate(firstLine, 88)
   }
   return undefined
 }
 
 function textDetail(value: string | undefined): string | undefined {
   const compact = value?.replace(/\s+/g, ' ').trim()
-  return compact ? endTruncate(compact, 88) : undefined
+  return compact && !isRedactionPlaceholder(compact) ? endTruncate(compact, 88) : undefined
 }
 
 function activityFor(indexed: IndexedEvent, terminal: boolean): AgentRowActivity | undefined {
@@ -209,25 +224,29 @@ function activityFor(indexed: IndexedEvent, terminal: boolean): AgentRowActivity
   if (event.kind === 'agent') {
     label = `启动子 Agent · ${meaningfulName(event.name) ?? '未命名'}`
   } else if (event.stage === 'tool_result') {
-    const name = event.tool ?? event.name ?? (terminal ? '任务' : '工具')
     const status = observedAgentStatus(event)
     const isAgent = event.tool === 'Agent' || event.tool === 'Task'
     if (isAgent && !terminal) {
       label = event.isError
         ? '子 Agent 启动失败'
-        : status === 'remote_launched'
-          ? '远程 Agent 已启动'
-          : status === 'async_launched'
-            ? '后台 Agent 已启动'
-            : '子 Agent 已启动'
+        : isWaitingStatus(status)
+          ? '子 Agent 等待中'
+          : isLostStatus(status)
+            ? '子 Agent 失联'
+            : status === 'remote_launched'
+              ? '远程 Agent 已启动'
+              : status === 'async_launched'
+                ? '后台 Agent 已启动'
+                : '子 Agent 已启动'
     } else if (isAgent) {
       const outcome = terminalStatus(event)
       label = outcome === 'failed' ? 'Agent 失败' : outcome === 'stopped' ? 'Agent 已停止' : 'Agent 完成'
     } else {
-      label = `${name} ${event.isError ? '失败' : '完成'}`
+      label = AGENT_ACTIVITY_COPY.toolResult(meaningfulName(event.name) ?? meaningfulName(event.tool), terminal, !!event.isError)
     }
   } else if (event.kind === 'tool' || event.kind === 'skill') {
-    const name = event.tool ?? event.name ?? event.stage
+    const name = visibleTitle(event.tool, event.name, event.stage)
+    if (!name) return undefined
     const detail = toolDetail(event)
     label = `${name}${detail ? ` · ${detail}` : ''}`
   } else if (event.kind === 'model') {
@@ -247,6 +266,10 @@ function activityFor(indexed: IndexedEvent, terminal: boolean): AgentRowActivity
             : undefined
       )
       label = `后台 Agent 活动${detail ? ` · ${detail}` : ''}`
+    } else if (activity === 'waiting' || activity === 'blocked') {
+      label = '子 Agent 等待中'
+    } else if (activity === 'lost' || activity === 'disconnected') {
+      label = '子 Agent 失联'
     } else {
       label = activity === 'interacted'
         ? '与其他 Agent 交互'
@@ -403,7 +426,7 @@ export function deriveAgentRows(turns: readonly Turn[], options: DeriveAgentRows
       const { event } = item
       if (event.stage !== 'tool_result' || !event.toolUseId) return false
       const key = callKey(event.runId, event.toolUseId)
-      if (!agent.spawnCalls.has(key) || isLaunchStatus(observedAgentStatus(event))) return false
+      if (!agent.spawnCalls.has(key) || isLaunchStatus(observedAgentStatus(event)) || isWaitingStatus(observedAgentStatus(event)) || isLostStatus(observedAgentStatus(event))) return false
       // Codex first completes the spawn command itself, then emits a second,
       // child-scoped Agent result when that child turn really settles.
       const isCodex = event.providerId === 'codex' || event.runtimeProvider === 'codex_cli' ||
@@ -425,18 +448,36 @@ export function deriveAgentRows(turns: readonly Turn[], options: DeriveAgentRows
       activeRunId && statusRunId === activeRunId && !scopedTerminal
     )
     const settledStatus = scopedTerminal ? terminalStatus(scopedTerminal.event) : undefined
-    const status: AgentRowStatus = active
-      ? 'running'
-      : settledStatus ?? 'unknown'
-    const statusSource: AgentRow['statusSource'] = active
-      ? 'active_turn'
-      : settledStatus === 'failed'
-        ? 'tool_error'
-        : settledStatus === 'stopped'
-          ? 'tool_stopped'
-          : settledStatus === 'completed'
-            ? 'tool_result'
-            : 'missing_terminal'
+    const lastObserved = events.reduce<IndexedEvent | undefined>((latest, item) => {
+      if (!statusRunId || item.event.runId !== statusRunId || !observedAgentStatus(item.event)) return latest
+      return latest ? later(latest, item) : item
+    }, undefined)
+    const latestInRun = events.reduce<IndexedEvent | undefined>((latest, item) => {
+      if (!statusRunId || item.event.runId !== statusRunId) return latest
+      return latest ? later(latest, item) : item
+    }, undefined)
+    const observed = observedAgentStatus(lastObserved?.event)
+    const observedIsCurrent = lastObserved !== undefined &&
+      lastObserved === latestInRun &&
+      !terminals.includes(lastObserved) &&
+      (!scopedTerminal || later(lastObserved, scopedTerminal) === lastObserved)
+    const pendingStatus: AgentRowStatus | undefined = observedIsCurrent
+      ? isWaitingStatus(observed) ? 'waiting' : isLostStatus(observed) ? 'lost' : undefined
+      : undefined
+    const status: AgentRowStatus = pendingStatus ?? (active ? 'running' : settledStatus ?? 'unknown')
+    const statusSource: AgentRow['statusSource'] = pendingStatus === 'waiting'
+      ? 'provider_waiting'
+      : pendingStatus === 'lost'
+        ? 'provider_lost'
+        : active
+          ? 'active_turn'
+          : settledStatus === 'failed'
+            ? 'tool_error'
+            : settledStatus === 'stopped'
+              ? 'tool_stopped'
+              : settledStatus === 'completed'
+                ? 'tool_result'
+                : 'missing_terminal'
 
     const toolCalls = new Set<string>()
     for (const item of events) {

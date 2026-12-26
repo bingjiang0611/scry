@@ -323,6 +323,292 @@ describe('deriveAgentRows', () => {
     expect(html).not.toContain('100%')
   })
 
+
+  it('distinguishes waiting and temporarily lost children from running and ended rows', () => {
+    const waiting = turn([
+      event({ id: 'start', kind: 'agent', stage: 'agent:wait', tool: 'Agent', toolUseId: 'wait', name: 'wait' }),
+      event({ id: 'wait', kind: 'tool', stage: 'tool_result', tool: 'Agent', toolUseId: 'wait',
+        ts: '2026-08-09T08:00:01.000Z', runtimeMetadata: { agentStatus: 'waiting' } })
+    ], { done: false })
+    const [waitRow] = deriveAgentRows([waiting], { busy: true })
+    expect(waitRow).toMatchObject({ status: 'waiting', statusSource: 'provider_waiting' })
+    expect(waitRow.terminalEvent).toBeUndefined()
+    const waitHtml = renderToStaticMarkup(createElement(AgentsSurface, { turns: [waiting], busy: true }))
+    expect(waitHtml).toContain('等待中')
+    expect(waitHtml).toContain('等待 1')
+    expect(waitHtml).not.toContain('状态未知')
+
+    const lost = turn([
+      event({ id: 'start', kind: 'agent', stage: 'agent:lost', tool: 'Agent', toolUseId: 'lost', name: 'lost' }),
+      event({ id: 'lost', kind: 'tool', stage: 'tool_result', tool: 'Agent', toolUseId: 'lost',
+        ts: '2026-08-09T08:00:01.000Z', runtimeMetadata: { agentStatus: 'disconnected' } })
+    ], { done: false })
+    const [lostRow] = deriveAgentRows([lost], { busy: false })
+    expect(lostRow).toMatchObject({ status: 'lost', statusSource: 'provider_lost' })
+    expect(lostRow.terminalEvent).toBeUndefined()
+    const lostHtml = renderToStaticMarkup(createElement(AgentsSurface, { turns: [lost], busy: false }))
+    expect(lostHtml).toContain('已失联')
+    expect(lostHtml).toContain('失联 1')
+    expect(lostHtml).not.toContain('已完成')
+    expect(lostHtml).not.toContain('运行中')
+  })
+
+  it.each(['waiting', 'disconnected'] as const)('父 turn 已结束或报错时仍保留 Provider 上报的 %s 状态，不推断子 Agent 终态', (agentStatus) => {
+    const expectedStatus = agentStatus === 'waiting' ? 'waiting' : 'lost'
+    const expectedSource = agentStatus === 'waiting' ? 'provider_waiting' : 'provider_lost'
+    for (const finishing of [{ done: true }, { done: true, error: 'provider failed' }] as const) {
+      const finished = turn([
+        event({ id: 'start', kind: 'agent', stage: 'agent:worker', tool: 'Agent', toolUseId: 'worker', name: 'worker' }),
+        event({ id: 'pending', kind: 'tool', stage: 'tool_result', tool: 'Agent', toolUseId: 'worker',
+          ts: '2026-08-09T08:00:01.000Z', runtimeMetadata: { source: 'provider_agent_result', agentStatus } })
+      ], finishing)
+
+      const [row] = deriveAgentRows([finished], { busy: false })
+      expect(row).toMatchObject({ id: 'run-1:worker', status: expectedStatus, statusSource: expectedSource })
+      expect(row.terminalEvent).toBeUndefined()
+      const html = renderToStaticMarkup(createElement(AgentsSurface, { turns: [finished], busy: false }))
+      expect(html).toContain(agentStatus === 'waiting' ? '等待中' : '已失联')
+      expect(html).not.toContain('状态未知')
+    }
+  })
+
+  it('keeps the current active run running when an earlier run reported waiting or lost', () => {
+    for (const agentStatus of ['waiting', 'disconnected']) {
+      const earlier = turn([
+        event({ id: 'start', kind: 'agent', stage: 'agent:worker', tool: 'Agent', toolUseId: 'worker',
+          runId: 'run-1', agentId: 'child-1', name: 'worker' }),
+        event({ id: 'stale', kind: 'tool', stage: 'tool_result', tool: 'Agent', toolUseId: 'worker',
+          runId: 'run-1', agentId: 'child-1', ts: '2026-08-09T08:00:01.000Z', runtimeMetadata: { agentStatus } })
+      ], { runId: 'run-1', done: true })
+      const current = turn([
+        event({ id: 'current-tool', kind: 'tool', stage: 'tool:Read', tool: 'Read', toolUseId: 'read',
+          runId: 'run-2', agentId: 'child-1', ts: '2026-08-09T08:00:02.000Z' })
+      ], { runId: 'run-2', done: false })
+
+      const rows = deriveAgentRows([earlier, current], { busy: true })
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({ id: 'child-1', status: 'running', statusSource: 'active_turn' })
+      const html = renderToStaticMarkup(createElement(AgentsSurface, { turns: [earlier, current], busy: true }))
+      expect(html).toContain('data-status="running"')
+      expect(html).toContain('运行 1')
+      expect(html).not.toContain('data-status="waiting"')
+      expect(html).not.toContain('data-status="lost"')
+      expect(html).not.toContain('等待 1')
+      expect(html).not.toContain('失联 1')
+    }
+  })
+
+  it('still reports waiting and lost when the current active run carries that Provider status', () => {
+    const waiting = turn([
+      event({ id: 'start', kind: 'agent', stage: 'agent:wait', tool: 'Agent', toolUseId: 'wait',
+        runId: 'run-2', agentId: 'wait-agent', name: 'wait' }),
+      event({ id: 'wait', kind: 'tool', stage: 'tool_result', tool: 'Agent', toolUseId: 'wait',
+        runId: 'run-2', agentId: 'wait-agent', ts: '2026-08-09T08:00:01.000Z', runtimeMetadata: { agentStatus: 'waiting' } })
+    ], { runId: 'run-2', done: false })
+    const [waitRow] = deriveAgentRows([turn([], { runId: 'run-1', done: true }), waiting], { busy: true })
+    expect(waitRow).toMatchObject({ status: 'waiting', statusSource: 'provider_waiting' })
+
+    const lost = turn([
+      event({ id: 'start', kind: 'agent', stage: 'agent:lost', tool: 'Agent', toolUseId: 'lost',
+        runId: 'run-2', agentId: 'lost-agent', name: 'lost' }),
+      event({ id: 'lost', kind: 'tool', stage: 'tool_result', tool: 'Agent', toolUseId: 'lost',
+        runId: 'run-2', agentId: 'lost-agent', ts: '2026-08-09T08:00:01.000Z', runtimeMetadata: { agentStatus: 'disconnected' } })
+    ], { runId: 'run-2', done: false })
+    const [lostRow] = deriveAgentRows([turn([], { runId: 'run-1', done: true }), lost], { busy: true })
+    expect(lostRow).toMatchObject({ status: 'lost', statusSource: 'provider_lost' })
+  })
+
+  it('同一 run 的等待 Agent 在后续子 Agent 工具活动后恢复运行中', () => {
+    const active = turn([
+      event({ id: 'start', kind: 'agent', stage: 'agent:worker', tool: 'Agent', toolUseId: 'worker', name: 'worker' }),
+      event({ id: 'wait', kind: 'tool', stage: 'tool_result', tool: 'Agent', toolUseId: 'worker',
+        ts: '2026-08-09T08:00:01.000Z',
+        runtimeMetadata: { source: 'provider_agent_result', agentStatus: 'waiting' } }),
+      event({ id: 'child-bash', kind: 'tool', stage: 'tool:Bash', tool: 'Bash', toolUseId: 'bash-1',
+        parentToolUseId: 'worker', ts: '2026-08-09T08:00:02.000Z', input: { command: 'pwd' } }),
+      event({ id: 'child-bash-result', kind: 'tool', stage: 'tool_result', tool: 'Bash', toolUseId: 'bash-1',
+        ts: '2026-08-09T08:00:03.000Z', output: '/repo' })
+    ], { done: false })
+
+    const [row] = deriveAgentRows([active], { busy: true })
+    expect(row).toMatchObject({ status: 'running', statusSource: 'active_turn', toolCount: 1 })
+    expect(row.updatedAt).toBe('2026-08-09T08:00:03.000Z')
+    const html = renderToStaticMarkup(createElement(AgentsSurface, { turns: [active], busy: true }))
+    expect(html).toContain('data-status="running"')
+    expect(html).toContain('运行 1')
+    expect(html).not.toContain('data-status="waiting"')
+    expect(html).not.toContain('等待 1')
+  })
+
+  it.each(['waiting', 'disconnected'] as const)('同一 run 的 %s 状态被后续同 Agent 工具活动清除', (agentStatus) => {
+    const active = turn([
+      event({ id: 'start', kind: 'agent', stage: 'agent:worker', tool: 'Agent', toolUseId: 'worker',
+        agentId: 'child-1', name: 'worker' }),
+      event({ id: 'pending', kind: 'tool', stage: 'tool_result', tool: 'Agent', toolUseId: 'worker',
+        agentId: 'child-1', ts: '2026-08-09T08:00:01.000Z',
+        runtimeMetadata: { source: 'provider_agent_result', agentStatus } }),
+      event({ id: 'child-read', kind: 'tool', stage: 'tool:Read', tool: 'Read', toolUseId: 'read-1',
+        agentId: 'child-1', ts: '2026-08-09T08:00:02.000Z', input: { file_path: 'README.md' } }),
+      event({ id: 'child-read-result', kind: 'tool', stage: 'tool_result', tool: 'Read', toolUseId: 'read-1',
+        agentId: 'child-1', ts: '2026-08-09T08:00:03.000Z', output: 'ok' })
+    ], { done: false })
+
+    const [row] = deriveAgentRows([active], { busy: true })
+    expect(row).toMatchObject({ id: 'child-1', status: 'running', statusSource: 'active_turn', toolCount: 1 })
+    const html = renderToStaticMarkup(createElement(AgentsSurface, { turns: [active], busy: true }))
+    expect(html).toContain('data-status="running"')
+    expect(html).toContain('运行 1')
+    expect(html).not.toContain('data-status="waiting"')
+    expect(html).not.toContain('data-status="lost"')
+    expect(html).not.toContain('等待 1')
+    expect(html).not.toContain('失联 1')
+  })
+
+  it('同一 run 的迟到、兄弟 Agent 与根级事件不会清除当前等待或失联', () => {
+    for (const agentStatus of ['waiting', 'disconnected'] as const) {
+      const earlier = turn([
+        event({ id: 'older-run-tool', kind: 'tool', stage: 'tool:Read', tool: 'Read', toolUseId: 'old-read',
+          runId: 'run-1', agentId: 'child-1', ts: '2026-08-09T08:00:09.000Z' })
+      ], { runId: 'run-1', done: true })
+      const current = turn([
+        event({ id: 'start-1', kind: 'agent', stage: 'agent:child-1', tool: 'Agent', toolUseId: 'worker-1',
+          runId: 'run-2', agentId: 'child-1', name: 'child-1', ts: '2026-08-09T08:00:00.000Z' }),
+        event({ id: 'start-2', kind: 'agent', stage: 'agent:child-2', tool: 'Agent', toolUseId: 'worker-2',
+          runId: 'run-2', agentId: 'child-2', name: 'child-2', ts: '2026-08-09T08:00:00.000Z' }),
+        event({ id: 'pending', kind: 'tool', stage: 'tool_result', tool: 'Agent', toolUseId: 'worker-1',
+          runId: 'run-2', agentId: 'child-1', ts: '2026-08-09T08:00:05.000Z',
+          runtimeMetadata: { source: 'provider_agent_result', agentStatus } }),
+        event({ id: 'sibling-tool', kind: 'tool', stage: 'tool:Read', tool: 'Read', toolUseId: 'sibling-read',
+          runId: 'run-2', agentId: 'child-2', ts: '2026-08-09T08:00:06.000Z' }),
+        event({ id: 'root-tool', kind: 'tool', stage: 'tool:Bash', tool: 'Bash', toolUseId: 'root-bash',
+          runId: 'run-2', ts: '2026-08-09T08:00:07.000Z', input: { command: 'pwd' } }),
+        event({ id: 'late-child-1', kind: 'tool', stage: 'tool_result', tool: 'Read', toolUseId: 'late-read',
+          runId: 'run-2', agentId: 'child-1', ts: '2026-08-09T08:00:01.000Z', output: 'late' })
+      ], { runId: 'run-2', done: false })
+
+      const rows = deriveAgentRows([earlier, current], { busy: true })
+      expect(rows.map((row) => [row.id, row.status, row.statusSource])).toEqual([
+        ['child-1', agentStatus === 'waiting' ? 'waiting' : 'lost', agentStatus === 'waiting' ? 'provider_waiting' : 'provider_lost'],
+        ['child-2', 'running', 'active_turn']
+      ])
+    }
+  })
+
+  it.each([
+    ['waiting', 'waiting', 'provider_waiting'],
+    ['disconnected', 'lost', 'provider_lost']
+  ] as const)('当前 run 的 %s 状态不被旧 run 更晚时间戳的 agentStatus 覆盖', (currentStatus, expectedStatus, expectedSource) => {
+    const earlier = turn([
+      event({ id: 'old-start', kind: 'agent', stage: 'agent:worker', tool: 'Agent', toolUseId: 'worker',
+        runId: 'run-1', agentId: 'child-1', name: 'worker', ts: '2026-08-09T08:00:00.000Z' }),
+      event({ id: 'old-completed', kind: 'tool', stage: 'tool_result', tool: 'Agent', toolUseId: 'worker',
+        runId: 'run-1', agentId: 'child-1', ts: '2026-08-09T08:00:09.000Z',
+        runtimeMetadata: { agentStatus: 'completed' } })
+    ], { runId: 'run-1', done: true })
+    const current = turn([
+      event({ id: 'new-start', kind: 'agent', stage: 'agent:worker', tool: 'Agent', toolUseId: 'worker',
+        runId: 'run-2', agentId: 'child-1', name: 'worker', ts: '2026-08-09T08:00:00.000Z' }),
+      event({ id: 'new-pending', kind: 'tool', stage: 'tool_result', tool: 'Agent', toolUseId: 'worker',
+        runId: 'run-2', agentId: 'child-1', ts: '2026-08-09T08:00:05.000Z',
+        runtimeMetadata: { source: 'provider_agent_result', agentStatus: currentStatus } })
+    ], { runId: 'run-2', done: false })
+
+    const rows = deriveAgentRows([earlier, current], { busy: true })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ id: 'child-1', status: expectedStatus, statusSource: expectedSource })
+    expect(rows[0].terminalEvent).toBeUndefined()
+    const html = renderToStaticMarkup(createElement(AgentsSurface, { turns: [earlier, current], busy: true }))
+    expect(html).toContain(`data-status="${expectedStatus}"`)
+    expect(html).toContain(expectedStatus === 'waiting' ? '等待 1' : '失联 1')
+    expect(html).not.toContain('data-status="running"')
+    expect(html).not.toContain('运行 1')
+  })
+
+  it('缺 runId 的事件不能凭更晚时间戳覆盖当前 run，也不能独自生成等待或失联态', () => {
+    const current = turn([
+      event({ id: 'new-start', kind: 'agent', stage: 'agent:worker', tool: 'Agent', toolUseId: 'worker',
+        runId: 'run-2', agentId: 'child-1', name: 'worker', ts: '2026-08-09T08:00:00.000Z' }),
+      event({ id: 'new-pending', kind: 'tool', stage: 'tool_result', tool: 'Agent', toolUseId: 'worker',
+        runId: 'run-2', agentId: 'child-1', ts: '2026-08-09T08:00:05.000Z',
+        runtimeMetadata: { agentStatus: 'waiting' } })
+    ], { runId: 'run-2', done: false })
+    const legacy = event({ id: 'legacy', kind: 'tool', stage: 'tool_result', tool: 'Agent', toolUseId: 'legacy',
+      agentId: 'child-1', ts: '2026-08-09T08:00:09.000Z', runtimeMetadata: { agentStatus: 'waiting' } })
+    delete (legacy as { runId?: string }).runId
+    const earlier = turn([legacy], { runId: 'run-legacy', done: true })
+
+    const rows = deriveAgentRows([earlier, current], { busy: true })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ id: 'child-1', status: 'waiting', statusSource: 'provider_waiting' })
+
+    const [legacyOnly] = deriveAgentRows([earlier], { busy: false })
+    expect(legacyOnly).toMatchObject({ id: 'child-1', status: 'unknown', statusSource: 'missing_terminal' })
+  })
+
+  it.each(['waiting', 'disconnected'] as const)('旧 run 更晚时间戳的 %s 不会遮盖当前 run 已完成的终态', (agentStatus) => {
+    const earlier = turn([
+      event({ id: 'old-start', kind: 'agent', stage: 'agent:worker', tool: 'Agent', toolUseId: 'worker',
+        runId: 'run-1', agentId: 'child-1', name: 'worker', ts: '2026-08-09T08:00:00.000Z' }),
+      event({ id: 'old-pending', kind: 'tool', stage: 'tool_result', tool: 'Agent', toolUseId: 'worker',
+        runId: 'run-1', agentId: 'child-1', ts: '2026-08-09T08:00:09.000Z',
+        runtimeMetadata: { agentStatus } })
+    ], { runId: 'run-1', done: true })
+    const current = turn([
+      event({ id: 'new-start', kind: 'agent', stage: 'agent:worker', tool: 'Agent', toolUseId: 'worker',
+        runId: 'run-2', agentId: 'child-1', name: 'worker', ts: '2026-08-09T08:00:00.000Z' }),
+      event({ id: 'new-completed', kind: 'tool', stage: 'tool_result', tool: 'Agent', toolUseId: 'worker',
+        runId: 'run-2', agentId: 'child-1', ts: '2026-08-09T08:00:05.000Z',
+        runtimeMetadata: { agentStatus: 'completed' } })
+    ], { runId: 'run-2', done: false })
+
+    const [row] = deriveAgentRows([earlier, current], { busy: true })
+    expect(row).toMatchObject({ id: 'child-1', status: 'completed', statusSource: 'tool_result' })
+    expect(row.terminalEvent?.id).toBe('new-completed')
+  })
+
+  it('同一 run 的终态仍优先于更早的等待证据', () => {
+    const [row] = deriveAgentRows([turn([
+      event({ id: 'start', kind: 'agent', stage: 'agent:worker', tool: 'Agent', toolUseId: 'worker', name: 'worker' }),
+      event({ id: 'wait', kind: 'tool', stage: 'tool_result', tool: 'Agent', toolUseId: 'worker',
+        ts: '2026-08-09T08:00:01.000Z', runtimeMetadata: { agentStatus: 'waiting' } }),
+      event({ id: 'done', kind: 'tool', stage: 'tool_result', tool: 'Agent', toolUseId: 'worker',
+        ts: '2026-08-09T08:00:02.000Z', runtimeMetadata: { agentStatus: 'completed' } })
+    ], { done: false })], { busy: true })
+
+    expect(row).toMatchObject({ status: 'completed', statusSource: 'tool_result' })
+    expect(row.terminalEvent?.id).toBe('done')
+  })
+
+  it('drops redaction placeholders from Agent names and activity details without inventing text', () => {
+    const [row] = deriveAgentRows([turn([
+      event({ id: 'start', kind: 'agent', stage: 'agent:redacted', tool: 'Agent', toolUseId: 'worker-1',
+        name: '[prompt redacted]', input: { description: '**Prompt redacted**' } })
+    ])], { busy: false })
+    const html = renderToStaticMarkup(createElement(AgentsSurface, { turns: [turn([row.sourceEvent])], busy: false }))
+    expect(row.name).not.toMatch(/redacted/i)
+    expect(html).not.toMatch(/redacted/i)
+    expect(html).not.toContain('[prompt redacted]')
+  })
+
+  it('uses the tool name or a neutral activity label when the result name is redacted', () => {
+    const items = [
+      event({ id: 'start', kind: 'agent', stage: 'agent:review', agentId: 'worker', name: 'review' }),
+      event({ id: 'read', kind: 'tool', stage: 'tool_result', agentId: 'worker', tool: 'Read', name: '[REDACTED]' }),
+      event({ id: 'fail', kind: 'tool', stage: 'tool_result', agentId: 'worker', name: '[prompt redacted]', isError: true })
+    ]
+    const [row] = deriveAgentRows([turn(items)], { busy: true })
+    expect(row.recentActivity.map(({ label }) => label)).toEqual(expect.arrayContaining(['Read 完成', '工具 失败']))
+    expect(renderToStaticMarkup(createElement(AgentsSurface, { turns: [turn(items)], busy: true }))).not.toMatch(/redacted/i)
+  })
+
+  it('drops placeholders on the visible first line of a child tool detail', () => {
+    const [row] = deriveAgentRows([turn([
+      event({ id: 'tool', kind: 'tool', stage: 'tool:Bash', agentId: 'worker', tool: 'Bash',
+        input: { command: '[prompt redacted]\nprivate detail' } })
+    ])], { busy: true })
+    expect(row.recentActivity[0]?.label).toBe('Bash')
+  })
+
   it('Agent 名称和最近活动保留原文但仍限制展示长度', () => {
     const secret = 'sk-ant-abcdefghijklmnopqrstuvwxyz1234567890'
     const [row] = deriveAgentRows([turn([

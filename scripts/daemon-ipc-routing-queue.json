@@ -86,7 +86,7 @@
       "route": "new-op",
       "op": "restartNote",
       "method": "restartNote",
-      "why": "C4 重启提示存在宿主：App 只问有没有待续做的后台任务",
+      "why": "宿主分别确认是否还有后台任务提示，以及能否按原授权继续",
       "path": "navigation"
     },
     {
@@ -94,7 +94,7 @@
       "route": "new-op",
       "op": "restartNote",
       "method": "continueAfterRestart",
-      "why": "C4 显式继续由宿主提交并驱动派发；提示只能被消耗一次",
+      "why": "显式继续时由宿主重验授权，受理后提示只能消费一次",
       "path": "controls"
     }
   ]

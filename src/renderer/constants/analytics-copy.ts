@@ -1,3 +1,7 @@
+import type { QoderCreditEvidence } from '@shared/trace-usage'
+import type { UsageAgentId } from '@shared/usage-identity'
+import { uiProviderLabel } from './provider-copy'
+
 export const ANALYTICS_COPY = {
   title: '分析',
   tabsLabel: '分析视图',
@@ -41,6 +45,12 @@ export const ANALYTICS_COPY = {
   totalEvidence: (evidence: string, turns: number) => `${evidence}；${turns.toLocaleString()} 轮；不代表实际账单。部分覆盖只表示已知下界。`,
   lowerBoundNote: (known: number, total: number) => `已知下界 · ${known}/${total} 条明细已上报`,
   tokenEvidence: (known: number, total: number): string => total === 0 ? '无用量明细' : `${known}/${total} 条明细有 Token`,
+  creditSource: (source: QoderCreditEvidence['source'], agent?: UsageAgentId) => {
+    if (source === 'qoder_recorded_usage') return '已记录 Credits'
+    if (source === 'qoder_mixed_usage') return '多来源 Credits'
+    if (source === 'qoder_native_transcript') return '原生 Credits'
+    return agent === 'pi' || agent === 'rotom' ? `${uiProviderLabel(agent)} 请求计量 Credits` : '请求计量 Credits'
+  },
   creditAmount: (value: number | null) => {
     if (value == null) return 'Credit 不可用'
     if (value > 0 && value < 0.01) return '<0.01 Credits'

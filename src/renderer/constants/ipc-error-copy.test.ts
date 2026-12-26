@@ -48,4 +48,16 @@ describe('IPC error copy', () => {
     expect(ipcErrorMessage(new Error("Error invoking remote method 'x:y': Error: "))).toBe('未知错误')
     expect(ipcErrorMessage('plain')).toBe('plain')
   })
+
+  it('attributes failures without echoing a bare host path or placeholder', () => {
+    const pathError = new Error("Error invoking remote method 'session:start': Error: 打开 /Users/owner/private/plan.md 失败")
+    expect(ipcErrorMessage(pathError)).toBe('打开 本地文件「plan.md」 失败')
+    expect(ipcErrorMessage(new Error('读取 /Users/owner/private/plan.md'))).not.toContain('/Users/owner')
+    expect(ipcErrorMessage(new Error('读取 file:///Users/owner/a.txt 失败'))).toBe('读取 本地文件「a.txt」 失败')
+    expect(ipcErrorMessage(new Error('https://example.com/a/b 失败'))).toContain('https://example.com/a/b')
+    expect(ipcErrorMessage(new Error('[prompt redacted]'))).toBe('未知错误')
+    expect(ipcErrorMessage(new Error('[prompt redacted]\n/Users/owner/secret'))).toBe('未知错误')
+    expect(ipcErrorMessage(new Error("Error invoking remote method 'agent:start': Error: [REDACTED]\r\nmore"))).toBe('未知错误')
+    expect(ipcErrorMessage(new Error('第一行\n/Users/owner/secret'))).toBe('第一行')
+  })
 })

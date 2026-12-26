@@ -8,15 +8,17 @@ import { recordTerminalWithSink } from '../host-runtime/orchestration/authority-
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { LOCAL_USER_ACTOR } from '../host-runtime/orchestration/types'
 import type { AgentCallerIdentity } from '../shared/session-messaging'
+import { capabilityReady, type ProviderContext } from '../shared/provider'
 import type {
   FleetNotification,
   ScheduleRun
 } from '../shared/fleet'
 import { fleetOccurrenceId } from './fleet-store'
-import { createIphoneAuthority, createMcpAuthority } from './fleet-policy'
+import { createDesktopAuthority, createIphoneAuthority, createMcpAuthority } from './fleet-policy'
 import {
   createFleetRuntime,
   type FleetRuntime,
+  type FleetRuntimeExecutionDeps,
   type FleetRuntimeCallers
 } from './fleet-runtime'
 import type { FleetLocalMachineObservation } from './fleet-machine'
@@ -168,6 +170,9 @@ function makeInstance(
   voterIds: readonly string[] | (() => readonly string[]) = [A, B, C],
   options?: {
     resolveRepository?: (repository: string) => Promise<string>
+    desktop?: FleetRuntimeCallers['desktop']
+    providers?: FleetLocalMachineObservation['providers']
+    runControls?: FleetRuntimeExecutionDeps['runControls']
     onPump?: (sink: EventSink) => void
     reopen?: string
     onError?: (error: unknown, context: string) => void
@@ -192,6 +197,7 @@ function makeInstance(
   const iphonePaired = { revoked: false }
   const activeAgents = new Map<string, { workspaceCwd: string; permissionMode: 'default' | 'auto_accept_edits' | 'auto_review' | 'full_access' }>()
   const callers: FleetRuntimeCallers = {
+    ...(options?.desktop ? { desktop: options.desktop } : {}),
     iphone: ({ deviceId }) => {
       if (deviceId !== 'iphone-device-1' && deviceId !== 'iphone-device-2') return null
       return createIphoneAuthority({
@@ -227,9 +233,13 @@ function makeInstance(
     transport: network.transportFor(id),
     clock: () => clock.now,
     voterIds: typeof voterIds === 'function' ? voterIds : () => voterIds,
-    localProbes: { observe: async () => observationFor(workspace) },
+    localProbes: { observe: async () => ({
+      ...observationFor(workspace),
+      ...(options?.providers ? { providers: options.providers } : {})
+    }) },
     execution: {
       sink,
+      ...(options?.runControls ? { runControls: options.runControls } : {}),
       prepareTrustGate: () => undefined,
       commit,
       authorizeWorkspace: (cwd) => {
@@ -1229,6 +1239,53 @@ describe('fleet runtime composition', () => {
       limit: 5
     } as never) as { session: { status: string; activeRunId: string | null } }
     expect(read.session).toMatchObject({ status: 'idle', activeRunId: null })
+  })
+
+  it.each([false, true])('uses only the selected machine catalog for scheduled Rotom (ambiguous=%s)', async (ambiguous) => {
+    const clock: Clock = { now: 1_710_000_000_000 }
+    const network = makeNetwork([A, B])
+    const probes: ProviderContext[] = []
+    const a = makeInstance(network, A, clock, [A, B], {
+      desktop: () => createDesktopAuthority({ machineId: A, permissionMode: 'full_access' }),
+      runControls: async (context) => { probes.push(context); throw new Error('wrong machine') }
+    })
+    const b = makeInstance(network, B, clock, [A, B], {
+      providers: [{ providerId: 'rotom', availability: 'ready', models: null }],
+      runControls: async (context) => {
+        probes.push(context)
+        return capabilityReady(context, 'read', {
+          models: ['upstream-b', ambiguous ? 'upstream-c' : 'upstream-b'].map((providerId) => ({
+            model: { id: 'model', providerId }, label: 'Shared', efforts: []
+          })),
+          permissions: [{ id: 'full_access', label: 'Full', description: 'Full' }]
+        })
+      }
+    })
+    const { schedule } = await a.runtime.desktopPort.request({
+      op: 'schedule.create', clientRequestId: 'remote-model',
+      draft: {
+        name: 'remote model', prompt: 'check the repository', trigger: { kind: 'once', at: clock.now + 10_000 },
+        workspace: { kind: 'machine_paths', paths: { [B]: b.workspace } },
+        placement: { mode: 'fixed', machineIds: [B] },
+        models: { preferred: { provider: 'rotom', model: 'model' }, fallbacks: [] },
+        notification: { policy: 'never', channels: [] }, overlap: 'skip', dependsOn: []
+      }
+    })
+    await a.runtime.sync()
+    expect(probes).toHaveLength(0)
+    clock.now += 10_000
+    await a.runtime.tick()
+    await a.runtime.tick()
+    const { runs } = await a.runtime.desktopPort.request({ op: 'schedule.history', scheduleId: schedule.id })
+    expect(probes).toEqual([{ providerId: 'rotom', agentProfileId: 'rotom:default', cwd: b.workspace }])
+    expect(a.sink.listEvents()).toHaveLength(0)
+    if (ambiguous) {
+      expect(runs).toMatchObject([{ status: 'failed', sessionKey: null, runId: null, error: 'model_selection_required' }])
+      expect(b.sink.listEvents()).toHaveLength(0)
+    } else {
+      expect(runs).toMatchObject([{ status: 'running', machineId: B }])
+      expect(b.sink.getRun(runs[0]!.runId!)).toMatchObject({ modelId: 'model', modelProviderId: 'upstream-b' })
+    }
   })
 
   it('elects a strict three-voter issuer and runs on another machine without the target winning the claim', async () => {

@@ -1,8 +1,13 @@
 import type { DeleteSessionResult, ProviderId } from './provider'
 import type { AgentStartRequest } from './runtime'
+import type { AgentPermissionMode } from './runtime-types'
 import type { AgentTurnRecord } from './turn-record'
 import type { ContentRef } from './tool-content'
 import type { ManifestRef } from './content-manifest'
+
+export function startsWithSlashCommand(prompt: string): boolean {
+  return prompt.trimStart().startsWith('/')
+}
 
 export interface ConversationArchiveRef {
   sessionId: string
@@ -20,6 +25,7 @@ export interface ConversationBinding extends ConversationTarget {
   nativeSessionId?: string
   historyOnly?: true
   retiredReason?: string
+  migratedFrom?: string
 }
 
 export interface ConversationItemRef {
@@ -166,6 +172,17 @@ export interface ConversationFork {
   inheritedItems: ConversationItemRef[]
 }
 
+export interface ConversationDelegation {
+  taskId: string
+  parentSessionKey: string
+  parentRunId: string
+  commandId: string
+  intentHash: string
+  providerId: ProviderId
+  agentProfileId: string | null
+  permissionMode: AgentPermissionMode
+}
+
 export interface Conversation {
   version: 1
   id: string
@@ -179,6 +196,7 @@ export interface Conversation {
   adoptionFingerprint?: string
   deletion?: { status: 'pending' | 'complete'; fingerprint: string; result?: ConversationDeletionResult; retainedCopies?: boolean }
   fork?: ConversationFork
+  delegation?: ConversationDelegation
   bindings: ConversationBinding[]
   turns: ConversationTurn[]
 }
@@ -293,11 +311,16 @@ export function sameConversationTarget(a: ConversationTarget, b: ConversationTar
     a.continuationKey === b.continuationKey
 }
 
-export function conversationCoverage(conversation: Pick<Conversation, 'turns' | 'fork' | 'steerProjections'>, bindingId: string): ConversationItemRef[] {
+export function conversationCoverage(conversation: Pick<Conversation, 'turns' | 'fork' | 'steerProjections' | 'bindings'>, bindingId: string): ConversationItemRef[] {
   const covered = new Map<string, ConversationItemRef>()
   const discarded = new Set(conversation.turns.filter(turn => turn.discardedAt !== undefined).map(turn => turn.runId))
   const projections = new Map(conversation.steerProjections?.map(refs => [refs[0].runId, refs]))
   const originals = new Map(conversation.turns.filter(turn => projections.has(turn.runId)).map(turn => [turn.runId, turn.items]))
+  const bindingIds = new Set<string>()
+  for (let currentId: string | undefined = bindingId; currentId && !bindingIds.has(currentId);) {
+    bindingIds.add(currentId)
+    currentId = conversation.bindings.find(binding => binding.id === currentId)?.migratedFrom
+  }
   const native = (items: ConversationItemRef[]) => {
     const keys = projections.size ? new Set(items.map(conversationItemKey)) : undefined
     for (const item of items) {
@@ -309,11 +332,11 @@ export function conversationCoverage(conversation: Pick<Conversation, 'turns' | 
       } else covered.set(conversationItemKey(item), item)
     }
   }
-  if (conversation.fork?.status === 'accepted' && conversation.fork.bindingId === bindingId) {
+  if (conversation.fork?.status === 'accepted' && bindingIds.has(conversation.fork.bindingId)) {
     native(conversation.fork.inheritedItems)
   }
   for (const turn of conversation.turns) {
-    if (turn.discardedAt !== undefined || turn.bindingId !== bindingId) continue
+    if (turn.discardedAt !== undefined || !bindingIds.has(turn.bindingId)) continue
     if (turn.origin === 'imported') {
       if (turn.uncertainReason === undefined) native(turn.nativeItems)
     } else if (turn.delivery.status === 'accepted') {
@@ -331,7 +354,7 @@ export function planConversationContinuation(
   target: ConversationTarget,
   snapshotRefs?: readonly ConversationItemRef[],
   syncedThroughOrdinal?: number | null,
-  options?: { freshSession?: boolean }
+  options?: { freshSession?: boolean; legacyBindingId?: string }
 ): ConversationContinuation {
   if (conversation.deletion) return { kind: 'blocked', reason: '统一对话正在删除或已删除，不能恢复执行' }
   if (conversation.fork && conversation.fork.status !== 'accepted') return { kind: 'blocked', reason: conversation.fork.reason ?? '原生分支尚未确认，不能发送或重试创建' }
@@ -343,12 +366,21 @@ export function planConversationContinuation(
   }
   const binding = options?.freshSession === true
     ? undefined
-    : [...conversation.bindings].reverse().find((candidate) =>
-      candidate.nativeSessionId !== undefined && candidate.retiredReason === undefined &&
-      sameConversationTarget(candidate, target))
+    : options?.legacyBindingId !== undefined
+      ? conversation.bindings.find((candidate) => candidate.id === options.legacyBindingId &&
+        candidate.nativeSessionId !== undefined && candidate.retiredReason === undefined &&
+        candidate.providerId === 'pi' && candidate.agentProfileId !== undefined)
+      : [...conversation.bindings].reverse().find((candidate) =>
+        candidate.nativeSessionId !== undefined && candidate.retiredReason === undefined &&
+        sameConversationTarget(candidate, target))
   const covered = new Set(binding ? conversationCoverage(conversation, binding.id).map(conversationItemKey) : [])
+  const coveredBindingIds = new Set<string>()
+  for (let currentId: string | undefined = binding?.id; currentId && !coveredBindingIds.has(currentId);) {
+    coveredBindingIds.add(currentId)
+    currentId = conversation.bindings.find(candidate => candidate.id === currentId)?.migratedFrom
+  }
   const omittedRuns = new Set(binding ? turns.flatMap(turn =>
-    turn.bindingId === binding.id && turn.origin === 'dispatch' && turn.delivery.status === 'accepted'
+    coveredBindingIds.has(turn.bindingId) && turn.origin === 'dispatch' && turn.delivery.status === 'accepted'
       ? turn.omittedItems.map(item => item.runId) : []) : [])
   const scoped = syncedThroughOrdinal === null || syncedThroughOrdinal === undefined
     ? conversation

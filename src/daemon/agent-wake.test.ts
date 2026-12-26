@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
+import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { submitAgentWake } from './agent-wake'
 
 let dirs: string[] = []
@@ -15,15 +16,26 @@ function sinkWithSession(): EventSink {
   const userData = mkdtempSync(join(tmpdir(), 'scry-wake-'))
   dirs.push(userData)
   const sink = EventSink.open({ userDataDir: userData })
-  sink.execute({
-    type: 'session.create',
-    commandId: 'create-1',
-    actor: 'system',
-    scope: 'system',
-    at: 1,
-    payload: { sessionKey: 'native-1', provider: 'pi', profile: null, cwd: '/w' }
-  } as never)
-  return sink
+  try {
+    const payload = { sessionKey: 'native-1', provider: 'pi', profile: null, cwd: '/w' }
+    const created = sink.execute({
+      type: 'session.create',
+      commandId: 'create-1',
+      actor: 'system',
+      scope: 'system',
+      at: 1,
+      payload,
+      payloadSha256: sha256Hex(canonicalJson(payload))
+    })
+    expect(created.kind).toBe('accepted')
+    expect(sink.getSession('native-1')).toMatchObject({
+      sessionKey: 'native-1', provider: 'pi', profile: null, cwd: '/w'
+    })
+    return sink
+  } catch (error) {
+    sink.close()
+    throw error
+  }
 }
 
 const wake = {

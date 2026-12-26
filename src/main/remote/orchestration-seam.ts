@@ -20,7 +20,7 @@ export interface OrchestrationOutboxGate {
   /** Expired rows are reported with the claim so their runs can be cancelled, never dropped. */
   claim(owner: string, now: number): {
     expired: Array<{ effectId: string; runId: string | null }>
-    effect?: { effectId: string; kind: string; runId: string | null; payload: string; attempts: number }
+    effect?: { effectId: string; kind: string; runId: string | null; payload: string; attempts: number; causationSeq?: number }
   }
   succeed(effectId: string, owner: string, now: number): boolean
   fail(effectId: string, owner: string, now: number, reason: string): boolean
@@ -32,6 +32,10 @@ export interface OrchestrationOutboxGate {
   /** Clears every backoff after the condition that held the rows has actually changed. */
   wake?(): void
   retry(effectId: string, owner: string, now: number, reason: string): { status: string; delayMs?: number }
+  /** Confirms an expired pending row was cancelled so it can be voided. */
+  voidExpired(effectId: string, now: number): boolean
+  /** Settles an expired pending row whose authority outcome was a refusal or non-cancellation terminal. */
+  failExpired(effectId: string, now: number, reason: string): boolean
 }
 
 /** D3: the lineage of a session that already exists natively (fork, side chat or remote fork). */
@@ -59,11 +63,8 @@ export interface OrchestrationAuthorityHooks {
    * session with an `origin: 'agent'` run through D1's queue instead of holding the answered run open.
    */
   wakeBackground?(input: { runId: string; taskIds: string[]; reason: 'continuation' | 'terminal' | 'cleared' }): void
-  /**
-   * C4: the note a restart owes this session's next turn. Reading it removes it, so one turn gets
-   * told and later turns do not.
-   */
-  takeRestartBackgroundNote?(runId: string): string | undefined
+  /** Only the Provider's input attempt consumes the note reserved for a user turn. */
+  restartNoteForRun?(runId: string): import('../providers/types').ProviderInputNote | undefined
   /**
    * D4: rename, pin and archive are decided by the authority so the projection and every device
    * see the change, and the event names the caller that asked for it.
@@ -154,4 +155,14 @@ export interface OrchestrationAuthorityHooks {
     abortLive: () => boolean
   }): { status: 'requested' | 'already_requested' | 'not_running' }
   isWriteIndeterminate(): boolean
+  /**
+   * Scheme C: confirm the reserved child conversation exists and record the delegation completion.
+   * The durable outbox owns the retry; this hook only reports the outcome of one attempt.
+   */
+  createDelegation?(input: {
+    effectId: string
+    payload: string
+    attempts: number
+    causationSeq?: number
+  }): 'done' | 'retry' | 'defer' | 'failed' | Promise<'done' | 'retry' | 'defer' | 'failed'>
 }

@@ -90,6 +90,15 @@ describe('orchestration injection', () => {
     expect(injection.extraArgs()).toEqual({})
   })
 
+  it('declares Rotom its own env injection rather than inheriting Pi implicitly', async () => {
+    const injection = await prepareOrchestrationInjection(input({ providerId: 'rotom', providerSessionKey: 'rotom-session' }))
+    expect(INJECTION_TIER.rotom).toBe('env')
+    expect(injection.env()).toEqual({ SCRY_MCP_URL: URL, SCRY_MCP_TOKEN: CREDENTIAL, SCRY_MCP_GROUP: ORCHESTRATION_SERVER_NAME })
+    expect(orchestrationEnvFor(injection)).toEqual(injection.env())
+    expect(orchestrationConfigArg(injection)).toEqual({})
+    await injection.dispose()
+  })
+
   it('gives OpenCode a config fragment for its own 0600 file, not a second file of ours', async () => {
     const injection = await prepareOrchestrationInjection(input({ providerId: 'opencode' }))
     const fragment = injection.configFragment() as { mcp: Record<string, Record<string, unknown>> }

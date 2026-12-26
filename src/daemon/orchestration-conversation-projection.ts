@@ -16,6 +16,9 @@ export function createConversationProjectionAccess(getSink: () => EventSink | un
     const { id: sessionKey, cwd } = conversation
     const current = sink.getSession(sessionKey)
     if (current && (current.cwd !== cwd || ((current.catalog || current.conversationId) && current.conversationId !== sessionKey))) return null
+    // A delegated draft stays a reserved task until session.delegation.complete emits session.created.
+    // Projecting it early would occupy the child identity and block that completion.
+    if (!current && conversation.delegation && conversation.turns.length === 0) return null
     if (conversation.deletion || (!current && sink.handle.db.prepare(
       "SELECT 1 FROM orch_event WHERE session_key = ? AND cwd = ? AND type = 'session.deleted' LIMIT 1"
     ).get(sessionKey, cwd))) return null

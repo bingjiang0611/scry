@@ -349,6 +349,67 @@ describe('P4-1 off <-> shadow/on incremental import (plan §9 rule 1)', () => {
     })
   })
 
+  it('F30: imports routing.permissionMode and model fields without widening a default run', () => {
+    withTempDir((userData) => {
+      const ledgerDir = makeLedgerDir(userData)
+      const t0 = 1_700_000_000_000
+      const runExplicit = SessionLedger.newRunId()
+      const runImplicit = SessionLedger.newRunId()
+      {
+        const store = new SessionLedgerFileStore(ledgerDir)
+        try {
+          const ledger = new SessionLedger({ store, clock: () => t0 })
+          ledger.recordIntent({
+            intentId: SessionLedger.newIntentId(),
+            runId: runExplicit,
+            detail: JSON.stringify({
+              providerId: 'codex',
+              cwd: '/tmp/ws-permission',
+              prompt: 'explicit tier',
+              permissionMode: 'full_access',
+              modelId: 'gpt-5',
+              modelProviderId: 'openai',
+              effort: 'high'
+            })
+          })
+          ledger.markDispatched(runExplicit)
+          ledger.markSettled(runExplicit)
+          ledger.recordIntent({
+            intentId: SessionLedger.newIntentId(),
+            runId: runImplicit,
+            detail: JSON.stringify({ providerId: 'codex', cwd: '/tmp/ws-permission', prompt: 'no tier' })
+          })
+          ledger.markDispatched(runImplicit)
+          ledger.markSettled(runImplicit)
+        } finally {
+          store.close()
+        }
+      }
+
+      const sink = EventSink.open({ userDataDir: userData })
+      try {
+        importLegacyStateIncrementally({
+          sink,
+          userDataDir: userData,
+          now: t0 + 1_000,
+          pendingTtlMs: 60_000,
+          reconcileOpenRuns: true
+        })
+        expect(sink.getRun(runExplicit)).toMatchObject({
+          permissionMode: 'full_access',
+          modelId: 'gpt-5',
+          modelProviderId: 'openai',
+          effort: 'high'
+        })
+        // An intent without a permissionMode must not gain a wider tier on import.
+        expect(sink.getRun(runImplicit)?.permissionMode).toBeNull()
+        expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+      } finally {
+        sink.close()
+      }
+    })
+  })
+
   it('reproduces and prevents PK collision when live turn 4 interleaves before deferred backfill of pre-fix turns 1-3', async () => {
     const userData = mkdtempSync(join(tmpdir(), 'scry-legacy-interleave-test-'))
     try {

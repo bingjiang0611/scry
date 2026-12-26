@@ -354,6 +354,7 @@ describe('owned development instances', () => {
       expect(stageProviderHome({ homeDir: home, instanceRoot: root, only: 'codex', copyAuth: true, sourceEnv: { CODEX_HOME: source } }).copied).toEqual(['.codex/auth.json'])
       expect(existsSync(join(home, '.codex/sessions.jsonl'))).toBe(false)
       expect(() => stageProviderHome({ homeDir: home, instanceRoot: root, only: 'antigravity' })).toThrow('cannot use this staged login')
+      expect(() => stageProviderHome({ homeDir: home, instanceRoot: root, only: 'rotom' })).toThrow('cannot use this staged login')
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
 })

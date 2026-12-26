@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import type { ActiveRun } from '../../shared/trace'
 import type { AgentDataUpdated, AgentStartRequest } from '../../shared/runtime'
 import { createAppSessionStore, mergeProjectMetas, type AppSession, type ProjectMeta } from '../app-store'
@@ -14,6 +15,9 @@ import type { AppRunStartOptions } from './run-frontdoor'
 import type { createWorkspaceRuntime } from './workspace-runtime'
 import type { Conversation, ConversationTurn } from '../../shared/conversation'
 import type { ReadConversationProjection } from '../conversation-service-deps'
+import { createPiProfileRuntime } from './pi-profiles'
+import { verifyPiNativeSessionIdentity } from '../pi-native-history'
+import { resolveLegacyRotomBinding } from '../legacy-rotom-binding'
 
 /**
  * 该轮是否就是旧入口要写的那个原生 session：run、归档与绑定三种身份都算。
@@ -161,6 +165,8 @@ export function createSessionCatalog({
     await conversationStore().assertLegacyWriteAllowed(scope, deletion)
   }
   let conversationServiceInstance: ConversationService | undefined
+  const legacyRotomProfiles = createPiProfileRuntime({ userDataDir })
+  const piSessionRoot = join(homeDir, '.pi', 'agent', 'sessions')
   const conversationService = (): ConversationService => conversationServiceInstance ??= new ConversationService({
     store: conversationStore(),
     readProjection: projection?.readConversation,
@@ -168,6 +174,19 @@ export function createSessionCatalog({
     forkNative: forkManagedConversation,
     supportsHistoricalInput: (providerId) => getProviderRegistry().get(providerId).historicalContext === true,
     ...(handoffCursor === undefined ? {} : { handoffCursor }),
+    legacyRotomBinding: (input) => resolveLegacyRotomBinding(input, {
+      resolveLegacyRotomProfile: async (id) => {
+        const profile = await legacyRotomProfiles.resolveLegacyRotomProfile(id)
+        return profile ? { id: profile.id } : undefined
+      },
+      verifyNativeSession: ({ cwd, nativeSessionId, legacyRotom }) => verifyPiNativeSessionIdentity({
+        sessionRoot: piSessionRoot, cwd, sessionId: nativeSessionId, ...(legacyRotom ? { legacyRotom: true } : {})
+      }),
+      unsettledRuns: () => unsettledRuns().map((run) => ({
+        runId: run.runId, providerId: run.providerId, agentProfileId: run.agentProfileId,
+        cwd: run.cwd, externalSessionId: run.externalSessionId
+      }))
+    }),
     supportsHistoryReader: (providerId) => getProviderRegistry().get(providerId).historyReader === true,
     startAppRun: async (request, options) => {
       const result = await startAppRun(request, options)

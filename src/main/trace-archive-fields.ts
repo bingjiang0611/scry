@@ -46,6 +46,7 @@ export function assertProvider(expectation: ArchiveTurnExpectation, raw: { provi
     throw new Error('trace archive belongs to another Provider')
   }
   if (raw.runtimeProvider !== undefined &&
+    !(raw.runtimeProvider === 'pi_rpc' && expectation.providerId === 'rotom') &&
     providerIdForRuntime(raw.runtimeProvider as RuntimeProvider) !== expectation.providerId) {
     throw new Error('trace archive runtime belongs to another Provider')
   }
@@ -80,7 +81,10 @@ export function assertArchiveIdentity(rootValues: Map<string, unknown>, expectat
   if (sessionId !== expectation.sessionId && external !== expectation.sessionId) {
     throw new Error('trace archive belongs to another session')
   }
-  assertProvider(expectation, { providerId: rootValues.get('providerId'), runtimeProvider: rootValues.get('runtimeProvider') })
+  // The root may follow its events in the stream. Require explicit Rotom ownership before accepting the file.
+  const providerId = rootValues.get('providerId')
+  if (expectation.providerId === 'rotom' && providerId === undefined) throw new Error('trace archive has no Rotom Provider identity')
+  assertProvider(expectation, { providerId, runtimeProvider: rootValues.get('runtimeProvider') })
 }
 
 /** A primitive token value, or undefined for the structural tokens around it. */

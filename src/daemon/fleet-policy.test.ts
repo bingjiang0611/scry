@@ -85,7 +85,7 @@ describe('fleet policy authorities', () => {
 
 describe('fleet policy request authorization', () => {
   it('lets MCP callers manage every business op inside their workspace', () => {
-    const authority = { ...mcp(), callerProvider: 'pi' as const, permissionMode: 'full_access' as const }
+    const authority = { ...mcp(), callerProvider: 'rotom' as const, permissionMode: 'full_access' as const }
     const results = [
       authorize(authority, { op: 'machine.list' }),
       authorize(authority, { op: 'machine.select', placement: { mode: 'prefer', machineIds: ['mac2'] }, workspace: { kind: 'machine_paths', paths: { mac2: '/repo/mine' } } }),

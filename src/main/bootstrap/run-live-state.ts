@@ -199,13 +199,13 @@ export async function createLiveRunState(deps: {
       : decorated
     if (ev.backgroundWork) {
       const sessionId = ev.backgroundWork.sessionId ?? observedSessionId
-      if (providerId === 'pi' && sessionId) {
+      if ((providerId === 'pi' || providerId === 'rotom') && sessionId) {
         void persistPiTaskStatus({
-          userDataDir: deps.userDataDir, providerId: 'pi', agentProfileId, cwd: catalogCwd, sessionId
+          userDataDir: deps.userDataDir, providerId, agentProfileId, cwd: catalogCwd, sessionId
         }, ev.backgroundWork, runId).catch(() => undefined)
       }
       const conversationId = managedConversation?.conversationId ?? runState.conversationId
-      if (ev.backgroundWork.providerId === 'pi' && (rendererCanReceive() || renderer.acceptsNotices?.())) {
+      if ((ev.backgroundWork.providerId === 'pi' || ev.backgroundWork.providerId === 'rotom') && (rendererCanReceive() || renderer.acceptsNotices?.())) {
         for (const entry of backgroundWorkByRun(ev.backgroundWork)) {
           if (entry.runId !== runId && entry.work.tasks.length > 0) {
             renderer.send('agent:backgroundWork', {
@@ -233,7 +233,7 @@ export async function createLiveRunState(deps: {
     if (ev.backgroundWork && (rendererCanReceive() || renderer.acceptsNotices?.())) {
       const work = backgroundWorkForRun(ev.backgroundWork, runId)
       const conversationId = managedConversation?.conversationId ?? runState.conversationId
-      if (work.providerId !== 'pi' || work.tasks.length > 0) {
+      if ((work.providerId !== 'pi' && work.providerId !== 'rotom') || work.tasks.length > 0) {
         renderer.send('agent:backgroundWork', {
           runId,
           work: conversationId ? { ...work, conversationId } : work
@@ -296,7 +296,7 @@ export async function createLiveRunState(deps: {
     )
     runState.attachments = attachments
     if (managedConversation) {
-      const prepared = managedConversation.prepareInput(attachments)
+      const prepared = managedConversation.prepareInput(attachments, options.restartNote?.text)
       runtimePrompt = prepared.prompt
       managedInputTextHash = prepared.inputTextHash
     } else runtimePrompt = providerAttachmentPrompt(providerId, runtimePrompt, attachments)

@@ -20,6 +20,7 @@ import type { EventSink } from './event-sink'
 import type { Evidence } from '../../shared/turn-record-contracts'
 import { findNativeSession, scopedNativeSessionKey } from './native-session-lookup'
 import { parseIntentRouting, type LegacyCommitSample } from './intent-routing'
+import { isTerminalRunLifecycle } from './run-transitions'
 import {
   DEFAULT_PENDING_TTL_MS,
   INLINE_BODY_MAX_BYTES,
@@ -250,7 +251,7 @@ export class AuthorityEngine {
     const run = this.sink.getRun(input.runId)
     if (!run) return { ok: false, action: 'fail', reason: 'invalid_target' }
     const preDispatched = this.#preDispatchedRuns.delete(input.runId)
-    if (run.stopState === 'requested') {
+    if (run.stopState === 'requested' && !isTerminalRunLifecycle(run.lifecycle)) {
       this.recordTerminal({
         runId: input.runId,
         step: 'cancelled',
@@ -276,7 +277,7 @@ export class AuthorityEngine {
     const effectiveExpiresAt = run.lifecycle === 'queued'
       ? null
       : expiresAt ?? (intentAt !== null ? intentAt + this.#pendingTtlMs : null)
-    if ((intentAt !== null && now < intentAt) || (effectiveExpiresAt !== null && now > effectiveExpiresAt)) {
+    if ((intentAt !== null && now < intentAt) || (effectiveExpiresAt !== null && now >= effectiveExpiresAt)) {
       this.recordTerminal({
         runId: input.runId,
         step: 'cancelled',
@@ -393,6 +394,7 @@ export class AuthorityEngine {
     commandSuffix: string
     nativeSessionId?: string
     attachNative?: true
+    legacyRotomFrom?: string
     catalogRunId?: string
     questionId?: string
     questionKind?: string

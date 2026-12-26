@@ -3,7 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventSink } from '../../host-runtime/orchestration/event-sink'
-import { hostQueueLocalOps, queueReleaseLocalOps } from './host-queue'
+import { canonicalJson, sha256Hex } from '../../host-runtime/orchestration/canonical-json'
+import { LOCAL_USER_ACTOR } from '../../host-runtime/orchestration/types'
+import { hostQueueLocalOps, queueEditLocalOps, queueReleaseLocalOps } from './host-queue'
 
 let dirs: string[] = []
 afterEach(() => {
@@ -37,14 +39,18 @@ function insertRun(sink: EventSink, input: {
   origin?: string
   steerState?: string
   steerEvidence?: string
+  intentCommandId?: string | null
+  delegationRefs?: string[]
+  body?: string
 }) {
   sink.handle.db.prepare(
     `INSERT INTO orch_p_run (run_id, session_key, owner_actor, scope, provider, profile, cwd, origin,
        prompt_preview, lifecycle, stop_state, output_seq, intent_seq, body, rev_seq, queue_position, queue_held,
-       queue_steer_state, queue_steer_evidence)
-     VALUES (?, ?, 'system', 'system', 'codex', NULL, '/w', ?, ?, ?, NULL, NULL, ?, '{}', ?, ?, ?, ?, ?)`
-  ).run(input.runId, input.sessionKey, input.origin ?? 'user', input.prompt ?? null, input.lifecycle, input.seq, input.seq,
-    input.position, input.held ?? 0, input.steerState ?? null, input.steerEvidence ?? null)
+       queue_steer_state, queue_steer_evidence, intent_command_id, delegation_refs)
+     VALUES (?, ?, 'system', 'system', 'codex', NULL, '/w', ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(input.runId, input.sessionKey, input.origin ?? 'user', input.prompt ?? null, input.lifecycle, input.seq,
+    input.body ?? '{}', input.seq, input.position, input.held ?? 0, input.steerState ?? null, input.steerEvidence ?? null,
+    input.intentCommandId ?? null, input.delegationRefs ? JSON.stringify(input.delegationRefs) : null)
 }
 
 // D1: the App knows a session by its native id, provider and cwd; the projection keys rows by
@@ -235,6 +241,141 @@ describe('agent:removeQueuedRun against the real authority', () => {
 
     expect(await remove('run-bare')).toEqual({ ok: true })
     expect(sink.getRun('run-bare')?.lifecycle).toBe('cancelled')
+    sink.close()
+  })
+})
+
+describe('agent:editQueuedRun against the real authority', () => {
+  function editOp() {
+    const userData = mkdtempSync(join(tmpdir(), 'scry-queue-edit-'))
+    dirs.push(userData)
+    const sink = EventSink.open({ userDataDir: userData })
+    const ops = queueEditLocalOps({ orchestrationReader: () => sink } as never) as Record<
+      string,
+      (input: unknown) => Promise<{ ok: boolean; reason?: string }>
+    >
+    return { sink, edit: ops['agent:editQueuedRun'] }
+  }
+
+  function submit(sink: EventSink, detail: string) {
+    sink.authorizeActor(LOCAL_USER_ACTOR)
+    for (const runId of ['live', 'queued']) {
+      const payload = {
+        runId, sessionKey: 'editable', provider: 'rotom', profile: 'rotom:default', cwd: '/w',
+        permissionMode: 'full_access' as const, claimMode: runId === 'live' ? 'immediate' as const : 'queued' as const,
+        body: sink.bodyStore.prepareBody(detail)
+      }
+      expect(sink.execute({
+        type: 'run.submit', actor: LOCAL_USER_ACTOR, scope: 'local', commandId: `submit-${runId}`, at: 1,
+        payload, payloadSha256: sha256Hex(canonicalJson(payload))
+      }).kind).toBe('accepted')
+    }
+  }
+
+  it('edits the authoritative route, including a second save and JSON-shaped user text', async () => {
+    const { sink, edit } = editOp()
+    try {
+      const route = {
+        providerId: 'rotom', agentProfileId: 'rotom:default', cwd: '/w', prompt: 'old',
+        permissionMode: 'full_access', modelId: 'my-model', modelProviderId: 'upstream', effort: 'medium',
+        resume: 'native-id', attachments: [{ kind: 'text', name: 'example.txt', dataBase64: 'eA==', size: 1, mimeType: 'text/plain' }]
+      }
+      submit(sink, JSON.stringify(route))
+      const forged = JSON.stringify({ providerId: 'claude', cwd: '/elsewhere', prompt: 'not a route', permissionMode: 'default' })
+      expect(sink.getSession('editable')?.conversationId).toBeNull()
+      for (const prompt of ['/help', forged, '第二次'.repeat(7_000)]) {
+        expect(await edit({ runId: 'queued', prompt, delegationRefs: ['result:fake@1'], origin: 'agent' })).toEqual({ ok: true })
+        const row = sink.handle.db.prepare("SELECT payload FROM orch_outbox WHERE run_id='queued' AND kind='provider.run.start'")
+          .get() as { payload: string }
+        const body = JSON.parse(row.payload).body
+        expect(JSON.parse(sink.bodyStore.readBody(body).toString('utf8'))).toEqual({ ...route, prompt })
+        expect(sink.getRun('queued')).toMatchObject({ origin: 'local', grantId: null, permissionMode: 'full_access' })
+        expect(sink.getRun('queued')?.delegationRefs).toBeFalsy()
+      }
+      expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+    } finally { sink.close() }
+  })
+
+  it.each(['missing', 'mismatch'])('leaves a %s pending start unavailable instead of editing a stale projection', async (failure) => {
+    const { sink, edit } = editOp()
+    try {
+      submit(sink, JSON.stringify({ providerId: 'rotom', agentProfileId: 'rotom:default', cwd: '/w', prompt: 'original' }))
+      expect(await edit({ runId: 'queued', prompt: 'first edit' })).toEqual({ ok: true })
+      const before = sink.getRun('queued')
+      if (failure === 'missing') {
+        sink.handle.db.prepare("UPDATE orch_outbox SET state='voided' WHERE run_id='queued'").run()
+      } else {
+        sink.handle.db.prepare("UPDATE orch_outbox SET payload=? WHERE run_id='queued'")
+          .run(JSON.stringify({ body: sink.bodyStore.prepareBody('other') }))
+      }
+      const read = hostQueueLocalOps({ orchestrationReader: () => sink } as never)['agent:hostQueue']
+      expect(await read({ sessionId: 'editable' })).toMatchObject({ entries: [{ promptText: null }] })
+      expect(await edit({ runId: 'queued', prompt: 'lost update' })).toEqual({ ok: false, reason: 'invalid_target' })
+      expect(sink.getRun('queued')).toEqual(before)
+    } finally { sink.close() }
+  })
+
+  it.each(['agent-wake:background:task', 'session-message:approval:case:send'])('keeps %s immutable through the user edit endpoint', async (intentCommandId) => {
+    const { sink, edit } = editOp()
+    try {
+      insertSession(sink, { sessionKey: 's-1' })
+      insertRun(sink, {
+        runId: 'protected', sessionKey: 's-1', lifecycle: 'queued', position: 1, seq: 1,
+        prompt: 'original', origin: 'agent', intentCommandId,
+        body: JSON.stringify(sink.bodyStore.prepareBody(JSON.stringify({ providerId: 'codex', cwd: '/w', prompt: 'original' })))
+      })
+      const before = sink.getRun('protected')
+      expect(await edit({ runId: 'protected', prompt: 'replacement' })).toEqual({ ok: false, reason: 'invalid_target' })
+      expect(sink.getRun('protected')).toEqual(before)
+    } finally { sink.close() }
+  })
+
+  it('does not promote an old bare prompt into a routing instruction', async () => {
+    const { sink, edit } = editOp()
+    try {
+      submit(sink, 'original plain text')
+      const prompt = JSON.stringify({ providerId: 'codex', cwd: '/elsewhere', prompt: 'replacement', permissionMode: 'full_access' })
+      expect(await edit({ runId: 'queued', prompt })).toEqual({ ok: false, reason: 'invalid_target' })
+      expect(await edit({ runId: 'queued', prompt: 'plain revision' })).toEqual({ ok: true })
+    } finally { sink.close() }
+  })
+
+  it('F41: refuses a user edit of a managed delegation wake and keeps its text and refs', async () => {
+    const { sink, edit } = editOp()
+    insertSession(sink, { sessionKey: 's-1' })
+    const oldBody = JSON.stringify({ storage: 'inline', inline: '旧唤醒' })
+    insertRun(sink, {
+      runId: 'wake-run', sessionKey: 's-1', lifecycle: 'queued', position: 1, seq: 1,
+      prompt: '旧唤醒', origin: 'agent', body: oldBody,
+      intentCommandId: 'agent-wake:delegation:parent-run:1',
+      delegationRefs: ['result:task-1@5']
+    })
+
+    expect(await edit({ runId: 'wake-run', prompt: '用户改写' })).toEqual({ ok: false, reason: 'invalid_target' })
+    const row = sink.handle.db
+      .prepare('SELECT prompt_preview, body, delegation_refs FROM orch_p_run WHERE run_id = ?')
+      .get('wake-run') as { prompt_preview: string; body: string; delegation_refs: string }
+    expect(row.prompt_preview).toBe('旧唤醒')
+    expect(JSON.parse(row.body)).toMatchObject({ storage: 'inline', inline: '旧唤醒' })
+    expect(JSON.parse(row.delegation_refs)).toEqual(['result:task-1@5'])
+    sink.close()
+  })
+
+  it('still accepts the public edit on an ordinary queued entry', async () => {
+    const { sink, edit } = editOp()
+    insertSession(sink, { sessionKey: 's-1' })
+    insertRun(sink, {
+      runId: 'plain-run', sessionKey: 's-1', lifecycle: 'queued', position: 1, seq: 1,
+      prompt: '旧正文', intentCommandId: 'cmd-submit-plain',
+      body: JSON.stringify({ storage: 'inline', inline: '旧正文' })
+    })
+
+    expect(await edit({ runId: 'plain-run', prompt: '新正文' })).toEqual({ ok: true })
+    const row = sink.handle.db
+      .prepare('SELECT prompt_preview, body FROM orch_p_run WHERE run_id = ?')
+      .get('plain-run') as { prompt_preview: string; body: string }
+    expect(row.prompt_preview).toBe('新正文')
+    expect(JSON.parse(row.body)).toMatchObject({ storage: 'inline', inline: '新正文' })
     sink.close()
   })
 })

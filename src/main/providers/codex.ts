@@ -164,6 +164,7 @@ export function createCodexAdapter(
       async fork(forkRequest) {
         if (!forkRequest.previousForkTurnId) throw new Error('Codex 分支缺少上一轮 turn ID')
         const access = codexAccess(forkRequest.permissionMode)
+        await forkRequest.beforeFork?.()
         const thread = await request<CodexThreadResponse>('thread/fork', {
           threadId: forkRequest.sourceSessionId,
           lastTurnId: forkRequest.previousForkTurnId,

@@ -1,3 +1,4 @@
+import { SESSION_DELEGATION_LIMITS } from '../../../shared/session-delegation'
 import type { SessionMessageMode, ToolGroupId } from '../../../shared/session-messaging'
 import type { ToolCallContext, ToolGroup, ToolResult } from '../tool-group'
 import { fleetFailure, parseFleetToolRequest } from './fleet'
@@ -26,6 +27,7 @@ import {
   SESSION_READ_MAX_CHARS_PER_ITEM,
   SESSION_READ_MAX_LIMIT,
   SESSION_READ_PAGE_CHARS,
+  SESSION_GROUP_TIMEOUT_MS,
   SESSION_WAIT_DEFAULT_TIMEOUT_MS,
   SESSION_WAIT_MAX_TIMEOUT_MS
 } from './session-tool-limits'
@@ -68,6 +70,21 @@ function intArg(args: Args, key: string, min: number, max: number): number | und
 function unknownKeys(args: Args, allowed: readonly string[]): void {
   const extra = Object.keys(args).filter((key) => !allowed.includes(key))
   if (extra.length > 0) throw new Error(`unknown argument: ${extra.join(', ')}`)
+}
+
+type SessionTarget = { taskId: string } | { sessionKey: string; machineId: string | undefined }
+
+function sessionTarget(args: Args): SessionTarget {
+  const sessionKey = stringArg(args, 'sessionKey', 512)
+  const taskId = stringArg(args, 'taskId', 512)
+  const machineId = stringArg(args, 'machineId', 128)
+  if (taskId !== undefined) {
+    if (sessionKey !== undefined) throw new Error('sessionKey and taskId are exclusive')
+    if (machineId !== undefined) throw new Error('machineId requires sessionKey and cannot target a delegated task')
+    return { taskId }
+  }
+  if (sessionKey === undefined) throw new Error('sessionKey or taskId is required')
+  return { sessionKey, machineId }
 }
 
 function isLive(lifecycle: string): boolean {
@@ -165,8 +182,8 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
   async function read(call: ToolCallContext): Promise<ToolResult> {
     const args = argsObject(call.args)
     const callerSessionKey = call.caller.sessionKey
-    unknownKeys(args, ['sessionKey', 'view', 'afterSeq', 'beforeSeq', 'limit', 'maxCharsPerItem', 'itemId', 'textOffset', 'machineId'])
-    const sessionKey = stringArg(args, 'sessionKey', 512, true) as string
+    unknownKeys(args, ['sessionKey', 'taskId', 'view', 'afterSeq', 'beforeSeq', 'limit', 'maxCharsPerItem', 'itemId', 'textOffset', 'machineId'])
+    const target = sessionTarget(args)
     const view = stringArg(args, 'view', 16)
     if (view !== undefined && view !== 'turns' && view !== 'activity') return toolError('invalid_request', 'view must be turns or activity')
     const afterSeq = intArg(args, 'afterSeq', 0, Number.MAX_SAFE_INTEGER)
@@ -177,8 +194,48 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
       intArg(args, 'maxCharsPerItem', 1, SESSION_READ_MAX_CHARS_PER_ITEM) ?? SESSION_READ_DEFAULT_CHARS_PER_ITEM
     const itemId = stringArg(args, 'itemId', 1024)
     const textOffset = intArg(args, 'textOffset', 0, Number.MAX_SAFE_INTEGER)
+    if ('taskId' in target) {
+      const { taskId } = target
+      if (view !== undefined || afterSeq !== undefined || beforeSeq !== undefined || itemId !== undefined || args.limit !== undefined) {
+        return toolError('invalid_request', 'taskId reads accept only maxCharsPerItem and textOffset')
+      }
+      if (!deps.commands.readTask) return toolError('orchestration_unavailable', 'task reads are unavailable')
+      if (call.signal?.aborted) return toolError('invalid_request', '调用已中断，未确认委派结果')
+      const reply = await deps.commands.readTask({
+        caller: call.caller,
+        taskId,
+        maxCharsPerItem,
+        ...(textOffset !== undefined ? { textOffset } : {}),
+        ...(call.signal ? { signal: call.signal } : {})
+      })
+      if ('error' in reply) return toolError(reply.error.code, reply.error.message)
+      const result = reply.result
+      // A delegation result version is a task version, not a session snapshot seq: a task read
+      // advertises no session item, and pages truncated text with taskId + result.nextTextOffset.
+      return toolText({
+        session: {
+          sessionKey: reply.task.sessionKey,
+          title: reply.task.title,
+          provider: null,
+          profile: null,
+          cwd: null,
+          activeRunId: reply.task.activeRunIds[0] ?? null,
+          status: reply.task.status
+        },
+        task: reply.task,
+        ...(result ? { result } : {}),
+        items: [],
+        nextSeq: null,
+        hasMore: result?.nextTextOffset !== null && result?.nextTextOffset !== undefined,
+        confirmed: reply.confirmed,
+        ...(reply.alreadyConfirmed ? { alreadyConfirmed: true } : {}),
+        ...(reply.wakeStarted ? { wakeStarted: true } : {}),
+        ...(reply.wakeRunId ? { wakeRunId: reply.wakeRunId } : {}),
+        requests: deps.requests?.(callerSessionKey, reply.task.sessionKey ?? undefined)
+      })
+    }
+    const { sessionKey, machineId } = target
     if (textOffset !== undefined && itemId === undefined) return toolError('invalid_request', 'textOffset requires itemId')
-    const machineId = stringArg(args, 'machineId', 128)
 
     if (machineId !== undefined) {
       const parsed = parseFleetToolRequest<'session.read'>({
@@ -300,10 +357,58 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
       : toolError(result.code, result.message, result.retryAfterMs !== undefined ? { retryAfterMs: result.retryAfterMs } : {})
   }
 
+  async function delegate(call: ToolCallContext): Promise<ToolResult> {
+    const args = argsObject(call.args)
+    unknownKeys(args, ['clientRequestId', 'task', 'title', 'providerId', 'agentProfileId', 'model', 'effort', 'mode'])
+    const clientRequestId = stringArg(args, 'clientRequestId', SESSION_DELEGATION_LIMITS.clientRequestIdChars, true) as string
+    const task = stringArg(args, 'task', SESSION_DELEGATION_LIMITS.taskBytes, true) as string
+    if (Buffer.byteLength(task, 'utf8') > SESSION_DELEGATION_LIMITS.taskBytes) {
+      return toolError('invalid_request', 'task exceeds the 16 KiB payload limit')
+    }
+    const title = stringArg(args, 'title', SESSION_DELEGATION_LIMITS.titleChars)
+    const providerId = stringArg(args, 'providerId', 80)
+    const agentProfileId = stringArg(args, 'agentProfileId', SESSION_DELEGATION_LIMITS.profileChars)
+    const effort = stringArg(args, 'effort', SESSION_DELEGATION_LIMITS.effortChars)
+    const mode = stringArg(args, 'mode', 16)
+    if (mode !== undefined && mode !== 'async' && mode !== 'wait') return toolError('invalid_request', 'mode must be async or wait')
+    let model: { id: string; providerId?: string } | undefined
+    if (args.model !== undefined) {
+      if (!args.model || typeof args.model !== 'object' || Array.isArray(args.model)) return toolError('invalid_request', 'model must be an object')
+      const raw = args.model as Record<string, unknown>
+      if (Object.keys(raw).some((key) => key !== 'id' && key !== 'providerId')) return toolError('invalid_request', 'unknown model field')
+      if (typeof raw.id !== 'string' || raw.id.length === 0 || raw.id.length > SESSION_DELEGATION_LIMITS.modelIdChars) return toolError('invalid_request', 'model.id invalid')
+      if (raw.providerId !== undefined && (typeof raw.providerId !== 'string' || raw.providerId.length === 0 || raw.providerId.length > SESSION_DELEGATION_LIMITS.modelIdChars)) {
+        return toolError('invalid_request', 'model.providerId invalid')
+      }
+      model = { id: raw.id, ...(typeof raw.providerId === 'string' ? { providerId: raw.providerId } : {}) }
+    }
+    if (!deps.commands.delegate) return toolError('orchestration_unavailable', '会话委派不可用')
+    if (call.signal?.aborted) return toolError('invalid_request', '调用已中断，未接受委派')
+    const result = await deps.commands.delegate({
+      caller: call.caller,
+      request: {
+        clientRequestId,
+        task,
+        ...(title !== undefined ? { title } : {}),
+        ...(providerId !== undefined ? { providerId } : {}),
+        ...(agentProfileId !== undefined ? { agentProfileId } : {}),
+        ...(model !== undefined ? { model } : {}),
+        ...(effort !== undefined ? { effort } : {}),
+        ...(mode !== undefined ? { mode } : {})
+      },
+      ...(call.signal ? { signal: call.signal } : {})
+    })
+    if (result.status === 'rejected') {
+      const { code, message, ...extra } = result
+      return toolError(code, message, extra)
+    }
+    return toolText(result)
+  }
+
   async function wait(call: ToolCallContext): Promise<ToolResult> {
     const args = argsObject(call.args)
-    unknownKeys(args, ['sessionKey', 'runId', 'sinceSeq', 'timeoutMs', 'until', 'machineId'])
-    const sessionKey = stringArg(args, 'sessionKey', 512, true) as string
+    unknownKeys(args, ['sessionKey', 'taskId', 'runId', 'sinceSeq', 'timeoutMs', 'until', 'machineId'])
+    const target = sessionTarget(args)
     const runId = stringArg(args, 'runId', 512)
     const sinceSeq = intArg(args, 'sinceSeq', 0, Number.MAX_SAFE_INTEGER)
     const timeoutMs = intArg(args, 'timeoutMs', 1, SESSION_WAIT_MAX_TIMEOUT_MS) ?? SESSION_WAIT_DEFAULT_TIMEOUT_MS
@@ -311,7 +416,22 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
     if (until !== undefined && until !== 'turn_settled' && until !== 'session_idle') {
       return toolError('invalid_request', 'until must be turn_settled or session_idle')
     }
-    const machineId = stringArg(args, 'machineId', 128)
+    if ('taskId' in target) {
+      const { taskId } = target
+      if (runId !== undefined || sinceSeq !== undefined || until !== undefined) {
+        return toolError('invalid_request', 'taskId waits accept only timeoutMs')
+      }
+      if (!deps.commands.waitTask) return toolError('orchestration_unavailable', 'task waits are unavailable')
+      const reply = await deps.commands.waitTask({
+        caller: call.caller,
+        taskId,
+        timeoutMs,
+        ...(call.signal ? { signal: call.signal } : {})
+      })
+      if ('error' in reply) return toolError(reply.error.code, reply.error.message)
+      return toolText(reply)
+    }
+    const { sessionKey, machineId } = target
     if (machineId !== undefined) {
       const parsed = parseFleetToolRequest<'session.wait'>({
         op: 'session.wait',
@@ -346,6 +466,7 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
     for (;;) {
       const state = deps.source.readState(sessionKey, call.caller.sessionKey)
       if (!state) return toolError('session_not_found', 'no session matches this key')
+      if (call.signal?.aborted) return toolText({ ...state, timedOut: false, next: 'call_again' })
       const changed = state.seq > startSeq
       if (changed && conditionMet(state, until as SessionWaitUntil | undefined, runId)) {
         return toolText({ ...state, timedOut: false, next: 'end_turn' })
@@ -354,19 +475,33 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
       // A timeout is not the condition the caller asked about. Even when the version moved, an
       // unobserved condition must not end the caller's turn: it says call_again (§7).
       if (remaining <= 0) return toolText({ ...state, timedOut: true, next: 'call_again' })
-      await deps.source.waitForChange(remaining)
+      if (call.signal) await deps.source.waitForChange(remaining, call.signal)
+      else await deps.source.waitForChange(remaining)
     }
   }
 
   async function interrupt(call: ToolCallContext): Promise<ToolResult> {
     const args = argsObject(call.args)
-    unknownKeys(args, ['sessionKey', 'runId', 'reason', 'scope', 'machineId'])
-    const sessionKey = stringArg(args, 'sessionKey', 512, true) as string
+    unknownKeys(args, ['sessionKey', 'taskId', 'runId', 'reason', 'scope', 'machineId'])
+    const target = sessionTarget(args)
     const runId = stringArg(args, 'runId', 512)
     const reason = stringArg(args, 'reason', SESSION_INTERRUPT_MAX_REASON)
     const scope = stringArg(args, 'scope', 16)
     if (scope !== undefined && scope !== 'run' && scope !== 'session') return toolError('invalid_request', 'scope must be run or session')
-    const machineId = stringArg(args, 'machineId', 128)
+    if ('taskId' in target) {
+      const { taskId } = target
+      if (runId !== undefined) return toolError('invalid_request', 'taskId and runId are exclusive')
+      if (scope === 'session') return toolError('invalid_request', 'taskId interrupt only supports scope run')
+      // The compatibility `reason` was validated above and is deliberately dropped here: task
+      // cancellation records only its fixed control marker and never stores caller text.
+      const reply = await deps.commands.interrupt({
+        caller: call.caller,
+        taskId,
+        scope: 'run'
+      })
+      return reply.status === 'accepted' ? toolText(reply.result) : toolError(reply.code, reply.message)
+    }
+    const { sessionKey, machineId } = target
     if (machineId !== undefined) {
       const parsed = parseFleetToolRequest<'session.interrupt'>({
         op: 'session.interrupt',
@@ -409,7 +544,7 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
       perRun: 600,
       perMinute: 120,
       maxConcurrent: 4,
-      timeoutMs: 30_000
+      timeoutMs: SESSION_GROUP_TIMEOUT_MS
     },
     providers: {},
     async handle(call: ToolCallContext): Promise<ToolResult> {
@@ -417,6 +552,7 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
         if (call.tool === 'scry_session_list') return await list(call)
         if (call.tool === 'scry_session_read') return await read(call)
         if (call.tool === 'scry_session_send') return await send(call)
+        if (call.tool === 'scry_session_delegate') return await delegate(call)
         if (call.tool === 'scry_session_wait') return await wait(call)
         if (call.tool === 'scry_session_interrupt') return await interrupt(call)
         return toolError('invalid_request', `unknown tool: ${call.tool}`)

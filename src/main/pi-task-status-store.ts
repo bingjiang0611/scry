@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { BackgroundTask, BackgroundWork } from '../shared/background-work'
+import { isActiveBackgroundTask, type BackgroundTask, type BackgroundWork } from '../shared/background-work'
+import type { ProviderId } from '../shared/provider'
 import type { TraceEvent } from '../shared/trace'
 import { writeOwnedFileAtomicallyAsync } from './transcript-archive-paths'
 
 export interface PiTaskStatusIdentity {
   userDataDir: string
-  providerId: 'pi'
+  providerId: ProviderId
   agentProfileId?: string | null
   cwd: string
   sessionId: string
@@ -27,7 +28,7 @@ interface TaskOrder {
 export interface PiTaskStatusSnapshot {
   version: 1
   sessionId: string
-  providerId: 'pi'
+  providerId: ProviderId
   cwd: string
   agentProfileId?: string
   updatedAt: number
@@ -35,7 +36,7 @@ export interface PiTaskStatusSnapshot {
   runs: Record<string, StoredRun>
 }
 
-const TERMINAL = new Set<BackgroundTask['state']>(['complete', 'failed', 'stopped', 'rejected'])
+const TERMINAL = new Set<BackgroundTask['state']>(['complete', 'failed', 'stopped', 'rejected', 'lost'])
 const writes = new Map<string, Promise<void>>()
 
 function isTerminal(task: BackgroundTask): boolean {
@@ -47,7 +48,7 @@ function key(task: BackgroundTask, fallbackRunId?: string): string {
 }
 
 function active(task: BackgroundTask): boolean {
-  return !isTerminal(task) && task.state !== undefined
+  return task.state !== undefined && isActiveBackgroundTask(task)
 }
 
 function sorted(tasks: BackgroundTask[]): BackgroundTask[] {
@@ -67,7 +68,7 @@ function compareOrder(left: TaskOrder, right: TaskOrder): number {
 }
 
 function terminalRow(task: BackgroundTask): BackgroundTask {
-  return isTerminal(task) ? { ...task, canStop: false } : task
+  return active(task) ? task : { ...task, canStop: false }
 }
 
 function mergeTask(
@@ -230,7 +231,7 @@ export function taskStatusPath(identity: PiTaskStatusIdentity): string {
 function valid(identity: PiTaskStatusIdentity, value: unknown): value is PiTaskStatusSnapshot {
   if (!value || typeof value !== 'object') return false
   const record = value as Partial<PiTaskStatusSnapshot>
-  return record.version === 1 && record.providerId === 'pi' && record.sessionId === identity.sessionId &&
+  return record.version === 1 && record.providerId === identity.providerId && record.sessionId === identity.sessionId &&
     record.cwd === identity.cwd &&
     typeof record.updatedAt === 'number' && typeof record.revision === 'number' &&
     Boolean(record.runs) && typeof record.runs === 'object'
@@ -279,7 +280,7 @@ async function write(identity: PiTaskStatusIdentity, work: BackgroundWork, fallb
   if (!changed) return
   const revision = Math.max(work.revision ?? 0, existing?.revision ?? 0)
   const snapshot: PiTaskStatusSnapshot = {
-    version: 1, sessionId: identity.sessionId, providerId: 'pi', cwd: identity.cwd,
+    version: 1, sessionId: identity.sessionId, providerId: identity.providerId, cwd: identity.cwd,
     ...(identity.agentProfileId ? { agentProfileId: identity.agentProfileId } : {}),
     updatedAt: now, revision, runs
   }
@@ -321,8 +322,12 @@ export function applyPiTaskStatusToTurns<T extends { runId?: string; items: Trac
     const storedRun = snapshot.runs[turn.runId]
     const stored = storedRun?.work
     if (!stored || stored.tasks.length === 0) continue
+    const providers = new Set(turn.items.flatMap((item) => [
+      item.providerId, item.backgroundWork?.providerId
+    ]).filter(Boolean))
+    if (providers.size > 0 && !providers.has(snapshot.providerId)) continue
     let last: TraceEvent | undefined
-    for (const item of turn.items) if (item.backgroundWork?.providerId === 'pi') last = item
+    for (const item of turn.items) if (item.backgroundWork?.providerId === snapshot.providerId) last = item
     if (last) {
       last.backgroundWork = mergeStoredRun(last.backgroundWork, storedRun)
       continue

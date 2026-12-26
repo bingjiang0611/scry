@@ -21,7 +21,10 @@ export function remoteDraftKey(connectionId: string, cwd: string, externalSessio
 }
 
 export function remoteAgentId(provider: Pick<RemoteProviderRef, 'id' | 'agentProfileId'>): string {
-  return provider.agentProfileId ? `${provider.id}:${provider.agentProfileId}` : provider.id
+  // Registered profile ids already carry their Provider prefix (for example
+  // `rotom:default`). Keep the registered identity instead of stacking a second prefix.
+  if (!provider.agentProfileId) return provider.id
+  return provider.agentProfileId.startsWith(`${provider.id}:`) ? provider.agentProfileId : `${provider.id}:${provider.agentProfileId}`
 }
 
 export function remotePermissionOption(option: { id: string; label: string; description?: string }, host: string): AgentRunControlCatalog['permissions'][number] {

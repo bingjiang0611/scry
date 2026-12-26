@@ -60,29 +60,10 @@ extension RemoteRunStore {
           self.recordSuccess()
           self.providerDiscoverySupported = discovery.capability == 2
           self.providersLoadedAt = Date()
+          let previousRequest = self.providerControlsRequestID
           self.applyProviderCatalog(list)
-          let usable = list.filter { $0.available }
-          if let chosen = self.chosenProvider {
-            if let refreshed = usable.first(where: { Self.sameProviderContext($0, chosen) }) {
-              // Metadata has no controls. Keep the observed catalog and user
-              // choices until a selected-context reply can validate them.
-              if discovery.capability != 2 { self.chosenProvider = refreshed }
-            } else {
-              self.providerControlsRequestID += 1
-              self.providerControlsTask?.cancel(); self.providerControlsTask = nil
-              self.providerControlsLoaded = false
-              self.providerControlsCwd = nil
-              self.providerControlsLoading = false
-              self.chosenProvider = nil
-              self.chosenModelId = nil
-              self.chosenEffort = nil
-              self.permissionMode = "default"
-            }
-          }
-          self.applyPreferredProvider(self.latestProviderPreference.id,
-                                      agentProfileId: self.latestProviderPreference.agentProfileId)
-          self.restoreActiveContext()
-          if let provider = self.chosenProvider, let cwd = self.chosen?.path {
+          if self.providerControlsRequestID == previousRequest,
+             let provider = self.chosenProvider, let cwd = self.chosen?.path {
             self.loadProviderControls(providerId: provider.id, cwd: cwd, agentProfileId: provider.agentProfileId)
           }
         }
@@ -102,13 +83,11 @@ extension RemoteRunStore {
     providers = usable.isEmpty ? .empty : .loaded(usable)
     if let selected = chosenProvider {
       if let refreshed = usable.first(where: { Self.sameProviderContext($0, selected) }) {
-        chosenProvider = refreshed
-        // Keep unavailable model/effort choices visible and block sending,
-        // rather than silently replacing a conversation's selection with auto.
-        if !(refreshed.permissions ?? []).contains(where: { $0.id == permissionMode }) {
-          permissionMode = refreshed.permissions?.first(where: { $0.id == "default" })?.id ?? refreshed.permissions?.first?.id ?? "default"
-        }
+        // A v2 list has identities only. Keep the selected controls visible
+        // until the scoped reply validates them, including the chosen permission.
+        if providerDiscoverySupported != true { chosenProvider = refreshed }
       } else {
+        invalidateProviderReads()
         chosenProvider = nil
         chosenModelId = nil
         chosenEffort = nil

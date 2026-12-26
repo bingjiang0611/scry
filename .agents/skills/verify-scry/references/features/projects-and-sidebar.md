@@ -3,6 +3,7 @@
 ## Sub-features
 
 - 项目列表：本地项目按最近活动/置顶排序，可折叠；没有项目时显示「选择文件夹」空态。每个会话行统一 52px 两行：第一行标题/草稿，第二行以 Provider 标开头（worktree 后接 branch 标、再是项目名/时间或状态），行内不显示 gutter 状态图标。
+- 协作分组：属于同一协作树的会话按真实父子关系折叠到父行下（保留根行位置），显示 Provider 与协作状态和活动任务数；活动子会话按 cwd/Provider/profile 或会话身份自动展开所在组，显式展开收起可切换且不误开同 cwd 其他 Provider 或非活动组；没有匹配关系的行原位显示。
 - 项目行操作：hover 出现「新建会话」`+` 和 `···` 菜单；菜单可置顶、重命名、在 Finder 中显示、移除项目。
 - 项目搜索：按项目名、路径或会话预览过滤；清空搜索回到全量。
 - 失败与降级：`projects.json` 读取失败显示重试，不伪装成空列表；会话索引降级有单独提示。
@@ -14,7 +15,7 @@
 
 ## 怎么验证
 
-- 单测：`npx vitest run src/renderer/sidebar-view.test.ts src/renderer/components/RemoteLocation.test.tsx src/renderer/components/WorkspacePicker.test.tsx src/main/bootstrap/project-channels.test.ts src/daemon/host-process-project.test.ts src/daemon/host-process-known-projects.test.ts src/daemon/host-process-remote-session-actions.test.ts`
+- 单测：`npx vitest run src/renderer/components/SidebarProjects.collaboration.test.tsx src/renderer/sidebar-view.test.ts src/renderer/components/RemoteLocation.test.tsx src/renderer/components/WorkspacePicker.test.tsx src/main/bootstrap/project-channels.test.ts src/daemon/host-process-project.test.ts src/daemon/host-process-known-projects.test.ts src/daemon/host-process-remote-session-actions.test.ts`
 - 真实 App：用临时 `userData/projects.json` 预置 `[{"cwd":"<临时工作区>","lastOpenedAt":1}]` 启动 test 实例，确认项目出现。
 - 点 `+` 后应生成绑定该 cwd 的新会话草稿/首条发送上下文，而不只是切换视图。
 - 重命名/移除后关闭再打开或重读 `userData/projects.json`，确认持久化结果确实变化；移除项目后目录和会话历史仍在。
@@ -28,3 +29,5 @@
 - 不要为测试手动点原生文件夹选择器；预置 `projects.json` 并注明未覆盖该入口。
 - 排序和折叠同时受置顶、pin 和会话索引影响，只测一个项目容易漏混排或重复行。
 - 项目读取失败和「确实没有项目」是两种状态，后者不能拿前者掩盖。
+- 侧栏协作分组不能改变无关系行的顺序或隐藏子会话；折叠后的子行仍要可访问，等待/失联状态不能显示成已完成，中断不能显示成已停止。
+- 活动子会话必须自动展开且只展开所属组；同 cwd、同 sessionId 的不同 Provider 不能互相误开，显式收起后切换到子会话仍应重新可见，非活动组保持折叠。

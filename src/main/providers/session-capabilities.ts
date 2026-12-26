@@ -72,6 +72,14 @@ export const PROVIDER_SESSION_CAPABILITIES: Record<ProviderId, ProviderSessionCa
     backgroundWork: 'native',
     backgroundWake: true
   },
+  rotom: {
+    nativeSteer: true,
+    nativeResume: true,
+    resumeFailureVerified: false,
+    sessionPermissionRules: false,
+    backgroundWork: 'native',
+    backgroundWake: true
+  },
   antigravity: ANTIGRAVITY
 }
 

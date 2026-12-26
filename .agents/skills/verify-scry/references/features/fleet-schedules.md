@@ -4,7 +4,8 @@
 
 - 定时计划：列表、创建、编辑（触发、工作区、模型、权限上限、依赖）、暂停/恢复、删除；计划带 revision，写操作按 `clientRequestId` 幂等。
 - 触发方式：一次（`once`）、固定间隔（`interval`，最小 1 秒）、五字段 cron（带时区）；恢复或改触发后从当前时间重新计算下次运行，不补跑错过的触发。
-- 手机和桌面在保存或恢复计划时就会检查首选和备用模型所需权限。当前桌面端使用默认权限，Pi 需要完全访问。手机权限来自配对主机，不能改写桌面计划的授权。
+- 定时任务与对话共用 Provider 列表。Rotom 和 Pi 各走自己的默认 Profile，额度不可读时不猜。当前授权不支持的档位不能启动会话，也不能自行升级为完全访问。
+- 手机和桌面在保存或恢复计划时就会检查首选和备用模型所需权限。当前桌面端使用默认权限，Pi 和 Rotom 需要完全访问。手机权限来自配对主机，不能改写桌面计划的授权。
 - 手动运行与历史：按计划运行、查看结果、刷新进度或明确停止。操作被受理时仍显示运行中，主机确认终态后再显示结束或已停止。结果未知时不自动重发。 旧计划因模型权限不符被明确拒绝时，直接提示更换模型。只有结果没确认时才提示刷新历史。
 - 通知中心：会话内通知列表、未读计数和标记已读；通知归档在删除计划后仍可读取。
 - iOS：ScryRemote 的 Fleet 列表、编辑器、历史、会话与通知界面，以及 APNs 推送注册（Swift 侧已接线，推送服务端与路由未在本轮集成验证）。
@@ -24,6 +25,7 @@
 - 真实 host 单元测试（Node 24）：`src/daemon/host-process-fleet-real.test.ts` 经 `createDaemonHostProcess`、真实 SQLite/orchestrator/outbox 与 smoke Provider，在隔离实例里先验证 `machine.list`、`schedule.create` 落库和重启 daemon 后 `schedule.list` 仍可读；再验证到时触发的 `once` 计划 dispatch 到 Provider、Provider 失败记为失败、重启后不重复投递，并核对 `session.read` 读回用户提示与精确助手正文（不含工具结果/凭据）、重启后仍可读。对未归档正文的旧会话，`session.read` 只返回预览，不重复拼接 prompt。
 - 定时 MCP 通知（Node 24）：`src/daemon/host-process-fleet-mcp.test.ts` 经真实 daemon 内置 `scry_mcp` 端点验证计划运行成功调用 `scry_schedule_notify` 且只记一条通知；普通会话、非 `agent` 通知策略及停止运行后的凭据均被拒绝。
 - 运行 `src/daemon/fleet-trust.test.ts`。让信任记录写入失败，检查执行记录一起回滚。用同一请求恢复，修改工作区配置后重启，原执行必须被拒绝。
+- 在 `fleet-host-adapter.test.ts` 和 `fleet-runtime.test.ts` 核对 Pi 和 Rotom 的首轮会话。只有执行机能在已授权工作区查询默认 Profile。确认上游唯一后才可建档并发出一次首轮请求。上游重名、不可用或认证占用时拒绝启动，重试沿用原选择。
 - 渲染层：`npx vitest run src/renderer/fleet-form.test.ts src/renderer/fleet-store.test.ts src/renderer/components/FleetView.test.tsx --maxWorkers=1`。 测试中重置状态后再返回旧请求，核对新会话列表、详情和入口仍保留。
 - 机器配对 CLI：`scry-host fleet-pair/join/approve/status/forget`（见 `docs/agent/fleet-peer-pairing.md`）；测试里若 shell 带 `SCRY_HOST_CHILD` 需先 `env -u SCRY_HOST_CHILD -u SCRY_DAEMON_LAUNCHED_BY -u SCRY_DAEMON_STARTED_BY`，否则 CLI 会按「Agent 子进程」拒绝执行。
 - 真实用户环境 App（未验收）：自动化 smoke 只覆盖隔离实例的未来计划管理；真实用户数据下的创建、执行、通知交互仍未验收。可用 `./bin/scry-dev app start --provider smoke --home empty` 启动 test 实例按侧栏路径手工核对。

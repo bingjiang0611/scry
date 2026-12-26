@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3'
-import { canonicalJson } from './canonical-json'
-import type { OrchestrationEventRow } from './types'
+import { canonicalJson, truncatePreview } from './canonical-json'
+import { USER_TEXT_PREVIEW_MAX_CHARS, type OrchestrationEventRow } from './types'
 
 /** A Provider's refusal text is user-visible, but it must not grow a projection row without bound. */
 const STEER_MESSAGE_MAX_CHARS = 512
@@ -40,14 +40,37 @@ export function applyQueueEvent(db: Database.Database, event: OrchestrationEvent
     // carries the prompt the worker will hand to the Provider; leaving it stale would dispatch the
     // text the user replaced.
     const preview = typeof event.payload?.promptPreview === 'string' ? event.payload.promptPreview : null
+    const userTextPreview = typeof event.payload?.userTextPreview === 'string'
+      ? truncatePreview(event.payload.userTextPreview, USER_TEXT_PREVIEW_MAX_CHARS)
+      : null
     // The entry now says something else, so the receipt for the old text stops applying to it.
     db.prepare('UPDATE orch_p_run SET queue_steer_evidence = NULL WHERE run_id = ?').run(event.runId)
     const body = (event.payload?.body ?? undefined) as
       | { storage: 'inline' | 'external'; sha256: string; bytes: number; inline?: string }
       | undefined
+    const wakeRefs = Array.isArray(event.payload?.delegationRefs)
+      && event.payload.delegationRefs.every((ref) => typeof ref === 'string')
+      ? canonicalJson(event.payload.delegationRefs)
+      : null
     if (preview !== null) {
       db.prepare('UPDATE orch_p_run SET prompt_preview = ?, rev_seq = ? WHERE run_id = ?').run(
         preview,
+        event.seq,
+        event.runId
+      )
+    }
+    if (userTextPreview !== null) {
+      // The turn row is the user's own message: keeping the old preview would show the text the
+      // edit replaced. Its rev_seq advances with the edit so incremental readers see the new text.
+      db.prepare('UPDATE orch_p_turn SET user_text_preview = ?, rev_seq = ? WHERE run_id = ?').run(
+        userTextPreview,
+        event.seq,
+        event.runId
+      )
+    }
+    if (wakeRefs !== null) {
+      db.prepare('UPDATE orch_p_run SET delegation_refs = ?, rev_seq = ? WHERE run_id = ?').run(
+        wakeRefs,
         event.seq,
         event.runId
       )

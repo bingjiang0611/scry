@@ -421,11 +421,9 @@ struct MessageComposer: View {
   }
 
   private var permissionLabel: String {
-    permissionOptions.first(where: { $0.id == selectedPermission })?.label ?? ConnectionCopy.defaultApproval
+    permissionOptions.first(where: { $0.id == selectedPermission })?.label
+      ?? (permissionOptions.isEmpty ? ConnectionCopy.defaultApproval : ConnectionCopy.choosePermission)
   }
-
-  // Explicit switch offered next to the blocked reason. Never selects a permission
-  // on its own: the user's tap is what authorizes full access.
 
   private var modelLabel: String {
     guard let selectedModelId else { return ConnectionCopy.automaticModel }
