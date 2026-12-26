@@ -1,10 +1,6 @@
 import Foundation
 import RemoteTransport
 
-// AppModel stores attachment drafts, but this command-line check does not build
-// UIKit views or exercise attachment behavior. All refresh/cache code is real.
-struct DraftAttachment: Equatable {}
-
 @main
 struct CatalogRefreshChecks {
   @MainActor static func main() async {

@@ -45,7 +45,7 @@ struct RemotePairingClient {
     // outerCA empty: the outer TLS trust decision is the endpoint's OuterTLS mode
     // (system roots for public wss), not a code-carried CA. Inner mTLS pins the
     // host anchor and presents the self-signed bootstrap cert for possession proof.
-    try G0ProbeIdentity(outerCA: Data(), innerCA: Data(code.anchorPEM.utf8),
+    G0ProbeIdentity(outerCA: Data(), innerCA: Data(code.anchorPEM.utf8),
                         certificate: material.bootstrapPEM, privateKey: material.privateKeyPEM)
   }
 

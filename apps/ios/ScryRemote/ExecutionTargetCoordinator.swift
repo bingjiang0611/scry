@@ -135,6 +135,12 @@ final class ExecutionTargetCoordinator {
     ExecutionTargetScope(gatewayHostId: connections.load()?.hostId ?? "local", label: gatewayLabel, gatewayIdentity: gatewayIdentity)
   }
   var selectedStore: RemoteRunStore { store(for: selectedScope) }
+  var toolPanelScope: ExecutionTargetScope {
+    switch homeFilter {
+    case .all: return selectedScope.isLocal ? localScope : selectedScope
+    case let .target(scope): return scope
+    }
+  }
   var newTaskStore: RemoteRunStore { store(for: newTaskScope) }
   var targetScopes: [ExecutionTargetScope] { [localScope] + discoveredTargets }
   var visibleScopes: [ExecutionTargetScope] {

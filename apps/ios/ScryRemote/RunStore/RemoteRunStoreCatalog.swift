@@ -51,14 +51,15 @@ extension RemoteRunStore {
           }
         }
         let retainCompleteList = await MainActor.run { self?.catalog.hasVisibleValue ?? false }
-        let onPage: @Sendable ([G0Transport.RunSessionRef]) async -> Void = { [weak self] page in
+        let store = self
+        let onPage: @Sendable ([G0Transport.RunSessionRef]) async -> Void = { page in
           await progress.markPage()
           await MainActor.run {
-            guard let self, self.isCurrentCatalogRequest(requestID, dataGeneration: requestDataGeneration) else { return }
-            self.recordSuccess()
+            guard let store, store.isCurrentCatalogRequest(requestID, dataGeneration: requestDataGeneration) else { return }
+            store.recordSuccess()
             // Keep a complete old list during refresh. On a cold start, pages
             // can become readable but never acquire a full-refresh timestamp.
-            if !retainCompleteList { self.catalog = page.isEmpty ? .empty : .loaded(page) }
+            if !retainCompleteList { store.catalog = page.isEmpty ? .empty : .loaded(page) }
           }
         }
         let list: [G0Transport.RunSessionRef]

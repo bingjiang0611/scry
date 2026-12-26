@@ -16,6 +16,7 @@ struct MessageComposer: View {
   // send never looks like a dead button; nil when sending is possible or the
   // only missing piece is draft text.
   var sendBlockReason: String?
+  var onRestoreContext: (() -> Void)?
   var projectLabel: String?
   var onProject: (() -> Void)?
   var providerId: String?
@@ -34,6 +35,7 @@ struct MessageComposer: View {
   var onEffort: ((String?) -> Void)?
   var permissionOptions: [G0Transport.RunControlOption] = []
   var selectedPermission = "default"
+  var permissionIssue: String?
   var onPermission: ((String) -> Void)?
   var slashCommands: [G0Transport.RunCommandRef] = []
   var slashCommandsLoading = false
@@ -60,7 +62,6 @@ struct MessageComposer: View {
 
   let maxCount = DraftAttachment.maxCount
   let maxEachBytes = DraftAttachment.maxEachBytes
-  let maxTotalBytes = DraftAttachment.maxTotalBytes
 
   private var slashToken: String? {
     guard text.hasPrefix("/") else { return nil }
@@ -99,7 +100,7 @@ struct MessageComposer: View {
         if let submissionError {
           Text(submissionError).font(Typography.meta).foregroundStyle(Palette.warnText).padding(.top, 8)
         }
-        if slashToken != nil && !disabled { slashMenu.padding(.bottom, 8) }
+        if slashToken != nil && !disabled && onRestoreContext == nil { slashMenu.padding(.bottom, 8) }
         if !attachments.isEmpty {
           ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 7) { ForEach(attachments) { attachmentChip($0) } }
@@ -114,7 +115,7 @@ struct MessageComposer: View {
         if dynamicTypeSize.isAccessibilitySize {
           HStack(spacing: 2) {
             attachmentPermissionMenu
-            permissionControl
+            sessionControl
             Spacer(minLength: 0)
             keyboardControl
           }
@@ -126,16 +127,25 @@ struct MessageComposer: View {
         } else {
           HStack(spacing: 2) {
             attachmentPermissionMenu
-            permissionControl
+            sessionControl
             Spacer(minLength: 0)
             if hasModelControl { modelEffortControl }
             keyboardControl
             sendControl
           }
         }
-        if let sendBlockReason { Text(ConnectionCopy.sendBlocked(sendBlockReason)).font(Typography.meta).foregroundStyle(Palette.bad)
-          .accessibilityIdentifier("send-blocked-reason") }
-        if let modelSelectionIssue { Text(modelSelectionIssue).font(Typography.meta).foregroundStyle(Palette.bad) }
+        if let sendBlockReason {
+          HStack(alignment: .center, spacing: 8) {
+            Text(ConnectionCopy.sendBlocked(sendBlockReason)).font(Typography.meta).foregroundStyle(Palette.bad)
+              .fixedSize(horizontal: false, vertical: true)
+              .accessibilityIdentifier("send-blocked-reason")
+            Spacer(minLength: 0)
+            if showsPermissionRecovery { permissionRecoveryControl }
+          }
+        } else if showsPermissionRecovery {
+          HStack { Spacer(minLength: 0); permissionRecoveryControl }
+        }
+        if let modelSelectionIssue, onRestoreContext == nil { Text(modelSelectionIssue).font(Typography.meta).foregroundStyle(Palette.bad) }
         if let attachmentError { Text(attachmentError).font(Typography.meta).foregroundStyle(Palette.bad) }
       }.padding(.horizontal, 10).padding(.bottom, 6)
     }
@@ -257,25 +267,62 @@ struct MessageComposer: View {
     }
   }
 
-  private var permissionControl: some View {
-    Picker(ConnectionCopy.permissionMenu(permissionLabel), selection: permissionSelection) {
-      ForEach(permissionOptions, id: \.id) { option in
-        Text(option.label).tag(option.id)
-      }
+  @ViewBuilder private var sessionControl: some View {
+    if let onRestoreContext {
+      Button(ConnectionCopy.restoreSessionControls, action: onRestoreContext)
+        .font(Typography.meta.weight(.semibold)).foregroundStyle(Palette.accentText)
+        .frame(minHeight: 44).disabled(disabled)
+        .accessibilityIdentifier("restore-session-controls")
+    } else {
+      permissionControl
     }
-    .pickerStyle(.menu)
-    .font(Typography.meta.weight(.medium))
-    .foregroundStyle(Palette.dim)
-    .lineLimit(1)
-    .frame(minHeight: 44)
+  }
+
+  private var permissionControl: some View {
+    Menu {
+      ForEach(permissionOptions, id: \.id) { option in
+        Button {
+          onPermission?(option.id)
+        } label: {
+          if option.id == selectedPermission { Label(option.label, systemImage: "checkmark") }
+          else { Text(option.label) }
+        }
+      }
+    } label: {
+      HStack(spacing: 4) {
+        Text(permissionLabel).lineLimit(1)
+        Image(systemName: "chevron.up.chevron.down").font(Typography.meta.weight(.semibold))
+      }
+      .font(Typography.meta.weight(.medium))
+      .foregroundStyle(permissionInvalid ? Palette.bad : Palette.dim)
+      .padding(.horizontal, 9).frame(minHeight: 32)
+      .background(permissionInvalid ? Palette.bad.opacity(0.12) : Palette.subtle, in: Capsule())
+      .overlay(Capsule().strokeBorder(permissionInvalid ? Palette.bad : Palette.border3,
+                                     lineWidth: permissionInvalid ? 1.5 : 1))
+      .fixedSize(horizontal: true, vertical: false)
+      .frame(minHeight: 44).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
     .disabled(disabled || permissionOptions.isEmpty)
     .accessibilityLabel(ConnectionCopy.permissionMenu(permissionLabel))
     .accessibilityValue(permissionLabel)
     .accessibilityIdentifier("permission-control")
   }
 
-  private var permissionSelection: Binding<String> {
-    Binding(get: { selectedPermission }, set: { onPermission?($0) })
+  private var permissionSupported: Bool {
+    permissionOptions.contains(where: { $0.id == selectedPermission })
+  }
+
+  private var permissionInvalid: Bool {
+    permissionIssue != nil || (!permissionOptions.isEmpty && !permissionSupported)
+  }
+
+  private var showsPermissionRecovery: Bool {
+    !disabled && onRestoreContext == nil && permissionInvalid && !permissionOptions.isEmpty
+  }
+
+  private var permissionRecoveryControl: some View {
+    PermissionRecoveryControl(options: permissionOptions) { onPermission?($0) }
   }
 
   @ViewBuilder private var keyboardControl: some View {
@@ -302,7 +349,7 @@ struct MessageComposer: View {
   }
 
   private var hasModelControl: Bool {
-    !modelOptions.isEmpty || !effortOptions.isEmpty || selectedModelId != nil || selectedEffort != nil
+    onRestoreContext == nil && (!modelOptions.isEmpty || !effortOptions.isEmpty || selectedModelId != nil || selectedEffort != nil)
   }
 
   private var modelEffortControl: some View {
@@ -342,6 +389,9 @@ struct MessageComposer: View {
     permissionOptions.first(where: { $0.id == selectedPermission })?.label ?? ConnectionCopy.defaultApproval
   }
 
+  // Explicit switch offered next to the blocked reason. Never selects a permission
+  // on its own: the user's tap is what authorizes full access.
+
   private var modelLabel: String {
     guard let selectedModelId else { return ConnectionCopy.automaticModel }
     return modelOptions.first(where: { $0.selectionId == selectedModelId })?.label ?? selectedModelId
@@ -353,4 +403,47 @@ struct MessageComposer: View {
   }
 
 
+}
+
+// One-tap explicit permission switch shown beside the unsupported-permission
+// notice. The user's tap calls choosePermission; nothing is auto-selected.
+struct PermissionRecoveryControl: View {
+  let options: [G0Transport.RunControlOption]
+  let onSelect: (String) -> Void
+
+  var body: some View {
+    if options.count == 1, let only = options.first {
+      Button { onSelect(only.id) } label: {
+        Text(ConnectionCopy.switchPermission(only.label))
+          .font(Typography.meta.weight(.semibold)).lineLimit(1)
+          .foregroundStyle(Palette.onAccent)
+          .padding(.horizontal, 10).frame(minHeight: 32)
+          .background(Palette.accentFill, in: Capsule())
+          .fixedSize(horizontal: true, vertical: false)
+          .frame(minHeight: 44).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("permission-recovery-button")
+    } else if options.count > 1 {
+      Menu {
+        ForEach(options, id: \.id) { option in
+          Button(option.label) { onSelect(option.id) }
+        }
+      } label: {
+        HStack(spacing: 4) {
+          Text(ConnectionCopy.choosePermission).lineLimit(1)
+          Image(systemName: "chevron.down").font(Typography.meta.weight(.semibold))
+        }
+        .font(Typography.meta.weight(.semibold))
+        .foregroundStyle(Palette.accentText)
+        .padding(.horizontal, 10).frame(minHeight: 32)
+        .background(Palette.subtle, in: Capsule())
+        .overlay(Capsule().strokeBorder(Palette.border2))
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(minHeight: 44).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("permission-recovery-menu")
+    }
+  }
 }

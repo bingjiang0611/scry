@@ -40,12 +40,7 @@ extension MessageComposer {
   // Errors are only set, never cleared, by an individual item, so a later
   // successful item in the same batch cannot hide an earlier rejection.
   @MainActor private func append(_ item: DraftAttachment) {
-    guard attachments.count < maxCount else { attachmentError = ConnectionCopy.attachmentCountLimit; return }
-    guard !item.name.isEmpty && item.name.count <= 160 else { attachmentError = ConnectionCopy.attachmentNameLimit; return }
-    guard item.data.count <= maxEachBytes else { attachmentError = ConnectionCopy.attachmentSizeLimit(item.name); return }
-    guard usedBytes + item.data.count <= maxTotalBytes else {
-      attachmentError = ConnectionCopy.attachmentTotalLimit; return
-    }
+    if let issue = item.additionIssue(to: attachments) { attachmentError = issue; return }
     attachments.append(item)
   }
 

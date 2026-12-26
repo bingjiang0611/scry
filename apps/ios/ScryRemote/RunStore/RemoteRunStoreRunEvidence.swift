@@ -47,18 +47,6 @@ extension RemoteRunStore {
     pending || (runId != nil && (!drained || interrupted))
   }
 
-  nonisolated static func followUpIdentity(current: SessionIdentity?, providerId: String,
-                                                    cwd: String, originalResume: String,
-                                                    scope: ExecutionTargetScope? = nil,
-                                                    agentProfileId: String? = nil) -> SessionIdentity {
-    current.flatMap { identity in
-      identity.providerId == providerId && identity.agentProfileId == agentProfileId && identity.cwd == cwd &&
-        identity.gatewayIdentity == scope?.gatewayIdentity && identity.gatewayHostId == scope?.gatewayHostId &&
-        identity.targetId == scope?.targetId && identity.targetBinding == scope?.binding ? identity : nil
-    } ?? SessionIdentity.opened(providerId: providerId, agentProfileId: agentProfileId, cwd: cwd,
-                                 externalSessionId: originalResume, scope: scope)
-  }
-
   func isCurrent(_ requestGeneration: Int, identity: SessionIdentity) -> Bool {
     Self.responseMatches(currentGeneration: generation, requestGeneration: requestGeneration,
                          currentIdentity: activeSessionIdentity, requestIdentity: identity)

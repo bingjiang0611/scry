@@ -1,38 +1,12 @@
 import SwiftUI
-import RemoteTransport
 #if canImport(UIKit)
 import UIKit
 #endif
 
-
-struct DraftAttachment: Identifiable, Equatable {
-  enum Kind { case image, text }
-  let id = UUID()
-  let kind: Kind
-  let name: String
-  let mimeType: String
-  let data: Data
-
-  var wireValue: RemoteRunClient.Attachment {
-    .init(kind: kind == .image ? .image : .text, name: name, mimeType: mimeType,
-          dataBase64: data.base64EncodedString(), size: data.count)
-  }
-
+extension DraftAttachment {
   var detail: String {
     let value = ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
     return kind == .image ? "图片 · \(value)" : "文本文件 · \(value)"
-  }
-
-  // Mirrors the host limits in src/main/remote/host-controller.ts.
-  static let maxCount = 4
-  static let maxEachBytes = 512 * 1024
-  static let maxTotalBytes = 700 * 1024
-
-  // Each image gets an even share of the budget still free for the images
-  // left in this batch. A fixed per-image target let the first two or three
-  // photos consume the whole 700 KB and the rest were rejected.
-  static func imageBudget(usedBytes: Int, remainingImages: Int) -> Int {
-    min(maxEachBytes, max(0, maxTotalBytes - usedBytes) / max(1, remainingImages))
   }
 
   #if canImport(UIKit)

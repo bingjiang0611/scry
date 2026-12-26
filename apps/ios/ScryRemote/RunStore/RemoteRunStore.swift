@@ -250,7 +250,16 @@ final class RemoteRunStore {
   let prefetchEnabled: Bool
   var pollTask: Task<Void, Never>?
   var deliveryTasks: [String: Task<Void, Never>] = [:]
+  // Task ownership tokens for reconcileUncertain so a superseded reconcile
+  // cannot remove the delivery task that replaced it.
+  var reconcileTokens: [String: UUID] = [:]
   var pausedDeliveries = Set<String>()
+  // Intent ids for which the Mac ledger explicitly returned no record (nil)
+  // during this session. That only means the ledger has no record; it does NOT
+  // prove execution never happened. It records that the user completed the
+  // verification step before discarding. Discarding leaves same-intentId dedupe
+  // protection (a later send gets a new intentId), so retry is preferred.
+  var reconciledUnrecordedIntents = Set<String>()
   // MainActor-local mirror of markers already written or reserved for write.
   // It prevents a later stale snapshot from erasing another item's marker.
   var attemptedDeliveryIntentIds = Set<String>()
@@ -258,6 +267,7 @@ final class RemoteRunStore {
   var catalogRequestID = 0
   var historyTask: Task<Void, Never>?
   var providersTask: Task<Void, Never>?
+  var providersRequestID = 0
   var providerControlsTask: Task<Void, Never>?
   var providerControlsRequestID = 0
   var providerControlsLoaded = false
@@ -331,9 +341,17 @@ final class RemoteRunStore {
   }
   var catalogFixture: CatalogFixture?
   var workspaceReaderFixture: ((RemoteRunClient, G0Transport.WorkspaceQuery) async throws -> G0Transport.WorkspaceResult)?
+  var intentStatusFixture: ((String) async throws -> G0Transport.RunSubmitOutcome?)?
+  var providerControlsFixture: ((String, String, String?) async throws -> G0Transport.RunProviderRef)?
+  var commandsFixture: ((String, String, String?) async throws -> G0Transport.RunCommandCatalog)?
+  var providersFixture: (() async throws -> (providers: [G0Transport.RunProviderRef], capability: Int?))?
   #endif
 
   let historyOnly: Bool
+  // True only when a test explicitly supplies storage outside the default
+  // app-support directory. Test launch flags may exercise that isolated
+  // fixture's files, never the real outbox/recovery records.
+  let usesIsolatedTestStorage: Bool
 
   convenience init(historyFor owner: RemoteRunStore) {
     self.init(connections: owner.connections, historyDisk: owner.historyDisk, historyOnly: true,
@@ -346,6 +364,10 @@ final class RemoteRunStore {
     let expectedGateway = targetScope?.isLocal == false
       ? targetScope?.gatewayIdentity ?? connections.load().map { RemoteHistoryCache.catalogKey(connection: $0) }
       : nil
+    let defaultStateDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+      .appendingPathComponent("ScryRemote", isDirectory: true)
+    let isolatedStorage = stateDirectory != nil &&
+      stateDirectory?.standardizedFileURL != defaultStateDirectory?.standardizedFileURL
     let namespacedDirectory: URL?
     if let stateDirectory, let targetScope, !targetScope.isLocal {
       let fields = [expectedGateway ?? "", targetScope.gatewayHostId, targetScope.targetId ?? "", targetScope.binding ?? "", targetScope.hostId]
@@ -363,15 +385,29 @@ final class RemoteRunStore {
     self.prefetchEnabled = prefetchEnabled
     self.stateDirectory = namespacedDirectory
     self.historyOnly = historyOnly
+    self.usesIsolatedTestStorage = isolatedStorage
     self.executionTargetAvailable = targetScope?.isLocal != false
     if historyOnly { return }
     #if DEBUG
     let args = ProcessInfo.processInfo.arguments
-    if args.contains("-uiPreview") || args.contains("-selfTest") || args.contains("-historyCacheTest") { return }
+    let skipsTestStateIO = args.contains("-uiPreview") ||
+      ((args.contains("-selfTest") || args.contains("-historyCacheTest")) && !isolatedStorage)
+    if skipsTestStateIO { return }
     #endif
     restoreOutbox()
     restoreRecoveryCheckpoint()
     for pending in outbox where pending.failure == nil && pending.uncertainty == nil && pending.attempted != true { startDelivery(pending) }
+  }
+
+  var skipsStateIOUnderTestMode: Bool {
+    #if DEBUG
+    let args = ProcessInfo.processInfo.arguments
+    if args.contains("-uiPreview") { return true }
+    if args.contains("-selfTest") || args.contains("-historyCacheTest") {
+      return mockMode || !usesIsolatedTestStorage
+    }
+    #endif
+    return false
   }
 
   var connectionSuccessRevision = 0

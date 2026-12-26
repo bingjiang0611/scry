@@ -20,7 +20,13 @@ extension RemoteRunStore {
     let requestDataGeneration = dataGeneration
     commandsTask = Task { [weak self] in
       do {
-        let catalog = try await client.commands(providerId: providerId, cwd: cwd, agentProfileId: agentProfileId)
+        let catalog: G0Transport.RunCommandCatalog
+        #if DEBUG
+        if let read = self?.commandsFixture { catalog = try await read(providerId, cwd, agentProfileId) }
+        else { catalog = try await client.commands(providerId: providerId, cwd: cwd, agentProfileId: agentProfileId) }
+        #else
+        catalog = try await client.commands(providerId: providerId, cwd: cwd, agentProfileId: agentProfileId)
+        #endif
         await MainActor.run {
           guard let self, self.dataGeneration == requestDataGeneration,
                 self.commandsRequestGeneration == requestGeneration else { return }

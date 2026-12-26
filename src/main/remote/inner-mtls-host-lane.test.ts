@@ -14,6 +14,8 @@ import { createHostController } from './host-controller-factory'
 import { RunOutputFileStore } from './run-output-file'
 import { InnerMtlsHost } from './inner-mtls-host'
 import { ExecutionTargetRouter } from './execution-targets'
+import { DesktopRemoteClient } from './desktop-client'
+import { decrypt, encrypt, setup, ssh } from './desktop-client-fixtures'
 import { ProviderOperationGate } from '../provider-operation-gate'
 import type { AgentQuestionRequest, AgentQuestionResponse } from '../../shared/runtime'
 
@@ -108,6 +110,77 @@ async function call(addr: { port: number; host: string }, caPEM: string, certPEM
 const routing = (over: Partial<RemoteIntentRouting> = {}) => JSON.stringify({ cwd: AUTHORIZED, providerId: 'claude', ...over })
 
 describe('InnerMtlsHost lane framing and targets', () => {
+  it.each(['retry', 'resolve'])('keeps a registered mobile intent recoverable after a forwarding loss (%s)', async (action) => {
+    const start = vi.fn(async () => {})
+    const destination = await harness(start)
+    const desktop = await pairDevice(destination.identity, destination.controller)
+    const fixture = await setup()
+    dirs.push(fixture.directory)
+    let client = fixture.client
+    cleanups.push(() => client.dispose())
+    const paired = await client.pair({ label: 'Execution Mac', ssh, invitation: fixture.invitation })
+    const id = paired.connection.id
+    await client.finishPairing(id)
+    await client.connect(id)
+    const { binding } = (await client.executionTargets())[0]!
+    const gateway = await harness(async () => {}, undefined, undefined, undefined, undefined, () => client)
+    const phone = await pairDevice(gateway.identity, gateway.controller)
+    const relay = (request: Record<string, unknown>) =>
+      call(gateway.addr, gateway.caPEM, phone.certPEM, phone.keyPEM, { op: 'target', target: { id, binding }, request })
+    const original = fixture.tlsRequest.getMockImplementation()!
+    const submissions: string[] = []
+    const lookups: string[] = []
+    fixture.tlsRequest.mockImplementation(async (options) => {
+      const request = options.request as { op: string; intentId: string }
+      if (request.op === 'submit') {
+        submissions.push(request.intentId)
+        if (submissions.length === 1) throw new Error('lost_before_target')
+      } else if (request.op === 'intentStatusAtLog') lookups.push(request.intentId)
+      else if (request.op !== 'resolveIntent') return original(options)
+      return call(destination.addr, destination.caPEM, desktop.certPEM, desktop.keyPEM, request)
+    })
+    const intentId = randomUUID()
+    const submit = { op: 'submit', intentId, detail: routing({ prompt: 'check once' }) }
+    const status = { op: 'intentStatusAtLog', intentId }
+    await expect(relay(status)).resolves.toEqual({ error: 'unknown_intent' })
+    await expect(relay(submit)).resolves.toMatchObject({ error: 'target_delivery_unknown' })
+    expect(start).not.toHaveBeenCalled()
+    await client.dispose()
+    client = new DesktopRemoteClient({ directory: fixture.directory, encrypt, decrypt }, {
+      openTunnel: fixture.openTunnel, tlsRequest: fixture.tlsRequest, openLane: fixture.openLane
+    })
+    await client.connect(id)
+    const [receipt] = await client.intents(id)
+    expect(receipt).toMatchObject({ status: 'unknown', origin: { phoneIntentId: intentId } })
+    const downstream = receipt.intentId
+    expect(downstream).not.toBe(intentId)
+    expect(lookups).toEqual([downstream])
+    await expect(relay(status)).resolves.toEqual({ error: 'unknown_receipts_pending' })
+    expect(lookups).toEqual([downstream, downstream])
+    await expect(relay({ ...status, knownLogId: 'other-log' })).resolves.toEqual({ error: 'orchestration_log_changed' })
+    await expect(relay({ op: 'resolveIntent', intentId: downstream })).resolves.toEqual({ error: 'invalid_target_request' })
+    await expect(relay({ ...submit, intentId: randomUUID() })).resolves.toEqual({ error: 'unknown_receipts_pending' })
+    await expect(client.submit(id, { context: { cwd: AUTHORIZED, providerId: 'claude' }, prompt: 'new' }))
+      .rejects.toThrow('unknown_receipts_pending')
+    expect(await client.intents(id)).toEqual([receipt])
+    expect(submissions).toEqual([downstream])
+    if (action === 'retry') {
+      const retried = await relay(submit)
+      expect(retried.status).toBe('recorded')
+      await expect(relay(status)).resolves.toMatchObject({ intent: { runId: retried.runId } })
+      await expect(relay(submit)).resolves.toMatchObject({ runId: retried.runId, status: 'duplicate' })
+      expect(submissions).toEqual([downstream, downstream])
+      await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1))
+    } else {
+      const resolved = await client.resolveIntent(id, downstream)
+      await expect(relay(status)).resolves.toMatchObject({ intent: { runId: resolved.runId, state: 'cancelled' } })
+      expect(start).not.toHaveBeenCalled()
+      expect(submissions).toEqual([downstream])
+      await expect(relay({ ...submit, intentId: randomUUID() })).resolves.toMatchObject({ status: 'recorded' })
+      await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1))
+    }
+  })
+
   it('serves execution target discovery and stamped mobile replies through the production mTLS wrapper', async () => {
     const target = { id: 'mac2-opaque', binding: 'b'.repeat(64) }
     const client = {

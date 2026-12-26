@@ -9,6 +9,7 @@ extension RemoteRunStore {
 
   func saveRecoveryCheckpoint(intentId: String?, routing: RemoteRunClient.Routing?,
                                       identity: SessionIdentity, runId: String?) -> Bool {
+    if skipsStateIOUnderTestMode { return true }
     guard let connection = loadConnection(), let url = recoveryURL else {
       submitError = "无法保存恢复记录：尚未配对或存储目录不可用"
       return false
@@ -46,9 +47,7 @@ extension RemoteRunStore {
   // Write the outbox before the first send: a message that is not on disk would
   // be forgotten by a killed app even though the host may never have received it.
   func persistOutbox(_ items: [PendingSubmission]) -> Bool {
-    #if DEBUG
-    if mockMode || ProcessInfo.processInfo.arguments.contains("-historyCacheTest") { return true }
-    #endif
+    if skipsStateIOUnderTestMode { return true }
     guard let url = outboxURL else {
       submitError = "无法保存待发送消息：存储目录不可用"
       return false
@@ -90,7 +89,11 @@ extension RemoteRunStore {
       }
       outbox = file.items.map { item in
         var restored = item
-        if restored.attempted != false && restored.uncertainty == nil {
+        if restored.failure != nil {
+          // Older versions could persist an attempted marker and a rejection
+          // together with a synthetic uncertainty. The host's rejection wins.
+          restored.uncertainty = nil
+        } else if restored.attempted != false && restored.uncertainty == nil {
           restored.uncertainty = restored.attempted == true ? "delivery_attempted" : "legacy_delivery_state_unknown"
         }
         return restored
@@ -102,12 +105,45 @@ extension RemoteRunStore {
   }
 
   func clearRecoveryCheckpoint() {
-    #if DEBUG
-    if mockMode || ProcessInfo.processInfo.arguments.contains("-historyCacheTest") { return }
-    #endif
+    if skipsStateIOUnderTestMode { return }
     guard let url = recoveryURL else { return }
     do { try Self.removeStateFile(at: url) }
     catch { submitError = "无法清除恢复记录：\(Self.describe(error))" }
+  }
+
+  // Remove active-run.json when it points at this unacknowledged intent (no
+  // bound run). A missing record is fine. Read failures fail closed without
+  // deleting: the file may belong to another focused run and only be
+  // temporarily unreadable. Corrupt JSON may be removed only for the focused
+  // entry (allowCorruptRemoval); background discards keep the file and refuse.
+  // Failure to delete reports false so callers can keep the outbox entry.
+  @discardableResult
+  func clearPendingRecoveryCheckpoint(intentId: String, allowCorruptRemoval: Bool) -> Bool {
+    if skipsStateIOUnderTestMode { return true }
+    guard let url = recoveryURL else { return true }
+    guard FileManager.default.fileExists(atPath: url.path) else { return true }
+    let data: Data
+    do {
+      data = try Data(contentsOf: url)
+    } catch {
+      return false
+    }
+    let shouldRemove: Bool
+    do {
+      let checkpoint = try JSONDecoder().decode(RecoveryCheckpoint.self, from: data)
+      shouldRemove = checkpoint.intentId == intentId && checkpoint.runId == nil
+    } catch {
+      guard allowCorruptRemoval else { return false }
+      shouldRemove = true
+    }
+    guard shouldRemove else { return true }
+    do {
+      try Self.removeStateFile(at: url)
+      return true
+    } catch {
+      submitError = "无法清除恢复记录：\(Self.describe(error))"
+      return false
+    }
   }
 
   static func removeStateFile(at url: URL) throws {
@@ -127,13 +163,24 @@ extension RemoteRunStore {
         submitError = "本地恢复记录不属于当前已配对主机"
         return
       }
-      activeSessionIdentity = checkpoint.identity
-      modelSelectionSession = checkpoint.identity
-      activeRouting = checkpoint.routing
-      contextNeedsRestore = true
-      prompt = checkpoint.routing?.prompt
-      sentAttachments = checkpoint.routing?.attachments.map(SentAttachment.init) ?? []
+      if checkpoint.runId == nil, let id = checkpoint.intentId,
+         outbox.contains(where: { $0.intentId == id && $0.failure != nil }) {
+        clearRecoveryCheckpoint()
+        return
+      }
+      func restoreContext(_ identity: SessionIdentity, _ routing: RemoteRunClient.Routing?) {
+        activeSessionIdentity = identity
+        modelSelectionSession = identity
+        activeRouting = routing
+        // A follow-up's known destination outlives its pending receipt. The
+        // next Provider session event can advance it, a reply cannot erase it.
+        liveExternalSessionId = routing?.resume ?? identity.externalSessionId
+        contextNeedsRestore = routing != nil
+        prompt = routing?.prompt
+        sentAttachments = routing?.attachments.map(SentAttachment.init) ?? []
+      }
       if let runId = checkpoint.runId {
+        restoreContext(checkpoint.identity, checkpoint.routing)
         self.runId = runId
         terminalDrainCompleted = false
         lifecycle = .recorded
@@ -155,6 +202,7 @@ extension RemoteRunStore {
           outbox.append(pending)
         }
         _ = persistOutbox(outbox)
+        restoreContext(pending.identity, pending.routing)
         pendingSubmission = pending
         terminalDrainCompleted = false
         lifecycle = .submitting

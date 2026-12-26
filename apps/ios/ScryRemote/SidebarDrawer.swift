@@ -131,7 +131,11 @@ struct SidebarDrawer: View {
                        canShowEmpty: run.hasConnection && failure == nil && !refreshing && catalogVerified,
                        onOpen: open, onNewTask: onNewSession,
                        onRowAction: handle,
-                       onOpenTool: { onCollapse(); model.route = .toolPanel($0) })
+                       onOpenTool: { kind in
+                         let scope = targets.toolPanelScope
+                         onCollapse()
+                         model.route = .toolPanel(kind, scope)
+                       })
           if run.hasConnection && targets.homeSessions.isEmpty && refreshing {
             PlaceholderRows(label: ConnectionCopy.readingSessions, count: 6, rowHeight: 48).padding(.top, 8)
           }
@@ -237,17 +241,27 @@ struct SidebarDrawer: View {
 
   private var header: some View {
     HStack(spacing: 0) {
-      Picker(selection: filterSelection) {
-        Text(ConnectionCopy.allHosts).tag("all")
+      Menu {
+        Button {
+          targets.selectFilter(.all)
+        } label: {
+          if allHostsSelected { Label(ConnectionCopy.allHosts, systemImage: "checkmark") }
+          else { Text(ConnectionCopy.allHosts) }
+        }
         ForEach(targets.targetScopes) { target in
-          Text(target.label).tag(target.id)
+          Button {
+            targets.selectFilter(.target(target))
+          } label: {
+            if isSelected(target) { Label(target.label, systemImage: "checkmark") }
+            else { Text(target.label) }
+          }
         }
       } label: {
         hostChip
       }
-      .pickerStyle(.menu)
       .accessibilityLabel(ConnectionCopy.filterHosts)
       .accessibilityValue(targets.filterLabel)
+      .accessibilityHint(hostStatusText)
 
       Spacer(minLength: 4)
       MoreMenu {
@@ -265,18 +279,38 @@ struct SidebarDrawer: View {
     .padding(.horizontal, 16).frame(minHeight: 48)
   }
 
-  private var filterSelection: Binding<String> {
-    Binding(get: {
-      switch targets.homeFilter {
-      case .all: return "all"
-      case let .target(scope): return scope.id
-      }
-    }, set: { value in
-      if value == "all" { targets.selectFilter(.all) }
-      else if let scope = targets.targetScopes.first(where: { $0.id == value }) {
-        targets.selectFilter(.target(scope))
-      }
-    })
+  private var allHostsSelected: Bool {
+    if case .all = targets.homeFilter { return true }
+    return false
+  }
+
+  private func isSelected(_ target: ExecutionTargetScope) -> Bool {
+    if case let .target(selected) = targets.homeFilter { return selected.id == target.id }
+    return false
+  }
+
+  // Honest reachability: a paired grant alone is not a green connection.
+  private var statusStore: RemoteRunStore {
+    switch targets.homeFilter {
+    case .all: return run
+    case let .target(scope): return targets.store(for: scope)
+    }
+  }
+  private var hostStatusColor: Color {
+    let store = statusStore
+    guard store.hasConnection else { return Palette.dim2 }
+    if store.reachable == false { return Palette.bad }
+    if !store.executionTargetAvailable { return Palette.warn }
+    if store.reachable == true { return Palette.ok }
+    return Palette.warn
+  }
+  private var hostStatusText: String {
+    let store = statusStore
+    guard store.hasConnection else { return ConnectionCopy.statusNotPaired }
+    if store.reachable == false { return ConnectionCopy.statusOffline }
+    if !store.executionTargetAvailable { return ConnectionCopy.statusTargetUnavailable }
+    if store.reachable == true { return ConnectionCopy.statusConnected }
+    return ConnectionCopy.statusUnverified
   }
 
   private var hostChip: some View {
@@ -284,14 +318,16 @@ struct SidebarDrawer: View {
       if refreshing {
         ProgressView().controlSize(.mini).accessibilityLabel(ConnectionCopy.refreshing)
       } else {
-        Circle().fill(run.hasConnection ? Palette.ok : Palette.dim2).frame(width: 7, height: 7).accessibilityHidden(true)
+        Circle().fill(hostStatusColor).frame(width: 7, height: 7).accessibilityHidden(true)
       }
       Text(targets.filterLabel).font(Typography.headerTitle).lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
       Image(systemName: Symbol.chevrons).font(Typography.meta).foregroundStyle(Palette.dim)
     }
     .foregroundStyle(Palette.fg)
     .padding(.horizontal, 14).frame(minHeight: 36)
     .background(Palette.panel2, in: Capsule())
+    .fixedSize(horizontal: true, vertical: false)
     .frame(minHeight: 44).contentShape(Rectangle())
   }
 
@@ -373,24 +409,26 @@ struct SidebarDrawer: View {
         VStack(alignment: .leading, spacing: 0) {
           sectionTitle(ConnectionCopy.pendingMessages(scope.label))
           ForEach(store.backgroundSends) { pending in
-            HStack(alignment: .top, spacing: 10) {
-              VStack(alignment: .leading, spacing: 4) {
-                Text(pending.routing.prompt).font(Typography.rowTitle).lineLimit(2)
-                Text(pending.uncertainty != nil ? ConnectionCopy.targetResultUnknown :
-                     pending.failure.map(ConnectionCopy.rejectedMessage) ??
-                     ConnectionCopy.rowContext(host: nil, project: projectName(pending.routing.cwd), provider: pending.routing.providerId))
-                  .font(Typography.meta).foregroundStyle(pending.failure == nil ? Palette.dim : Palette.bad).lineLimit(2)
+            VStack(alignment: .leading, spacing: 6) {
+              HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(pending.routing.prompt).font(Typography.rowTitle).lineLimit(2)
+                  Text(pending.uncertainty != nil ? ConnectionCopy.targetResultUnknown :
+                       pending.failure.map(ConnectionCopy.rejectedMessage) ??
+                       ConnectionCopy.rowContext(host: nil, project: projectName(pending.routing.cwd), provider: pending.routing.providerId))
+                    .font(Typography.meta).foregroundStyle(pending.failure == nil ? Palette.dim : Palette.bad).lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                if pending.uncertainty == nil, pending.failure == nil {
+                  ProgressView().controlSize(.small).accessibilityLabel(ConnectionCopy.sending)
+                } else if pending.uncertainty == nil {
+                  Button { store.discardRejectedSend(pending.intentId) } label: {
+                    Image(systemName: "xmark").font(Typography.meta.weight(.semibold)).frame(width: 44, height: 44)
+                  }.buttonStyle(.plain).foregroundStyle(Palette.dim).accessibilityLabel(ConnectionCopy.remove)
+                }
               }
-              Spacer(minLength: 8)
               if pending.uncertainty != nil {
-                Button(ConnectionCopy.reconcileResult) { store.reconcileUncertain(intentId: pending.intentId) }
-                  .font(.caption).frame(minHeight: 44)
-              } else if pending.failure == nil {
-                ProgressView().controlSize(.small).accessibilityLabel(ConnectionCopy.sending)
-              } else {
-                Button { store.discardRejectedSend(pending.intentId) } label: {
-                  Image(systemName: "xmark").font(Typography.meta.weight(.semibold)).frame(width: 44, height: 44)
-                }.buttonStyle(.plain).foregroundStyle(Palette.dim).accessibilityLabel(ConnectionCopy.remove)
+                UnknownSendRecoveryBar(store: store, intentId: pending.intentId, showReconcile: true)
               }
             }.padding(.vertical, 12)
           }

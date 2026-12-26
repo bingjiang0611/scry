@@ -70,7 +70,8 @@ extension G0Transport {
     mutating func advance(with reply: SubscriptionReply, cursor next: SubscriptionCursor) -> Bool {
       cursor = next
       let invalidated = reply.events?.contains {
-        ["turn.delivery", "run.settled", "run.failed", "run.cancelled", "run.interrupted", "session.discovered", "session.imported", "session.deleted", "session.withdrawn"].contains($0.type)
+        ["turn.delivery", "turn.discarded", "run.settled", "run.failed", "run.cancelled", "run.interrupted",
+         "run.rolled_back", "session.discovered", "session.imported", "session.deleted", "session.withdrawn"].contains($0.type)
       } == true
       if invalidated {
         changedAt = next

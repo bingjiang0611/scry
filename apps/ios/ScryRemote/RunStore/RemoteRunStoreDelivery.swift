@@ -34,22 +34,23 @@ extension RemoteRunStore {
                                           modelId: chosenModel?.id, modelProviderId: chosenModel?.providerId,
                                           effort: chosenEffort, permissionMode: permissionMode,
                                           attachments: attachments)
-    guard resetRun() else { return false }
-    return sendFocused(PendingSubmission(intentId: UUID().uuidString.lowercased(), routing: routing, identity: identity),
-                       attachments: attachments)
+    return sendFocused(PendingSubmission(intentId: UUID().uuidString.lowercased(), routing: routing, identity: identity))
   }
 
   // Persist first, then show and deliver. If the outbox cannot be written the
   // send is refused (the composer keeps the draft) instead of spinning on a
   // message a killed app would forget.
-  func sendFocused(_ pending: PendingSubmission, attachments: [RemoteRunClient.Attachment]) -> Bool {
-    guard persistOutbox(outbox + [pending]) else { return false }
+  func sendFocused(_ pending: PendingSubmission) -> Bool {
+    guard !hasUnresolvedRun, persistOutbox(outbox + [pending]) else { return false }
+    archiveActiveTurnIfNeeded()
+    clearRunState()
     outbox.append(pending)
     activeSessionIdentity = pending.identity
+    liveExternalSessionId = pending.reopenedIdentity?.externalSessionId
     modelSelectionSession = pending.identity
     rememberModelSelection()
     prompt = pending.routing.prompt
-    sentAttachments = attachments.map(SentAttachment.init)
+    sentAttachments = pending.routing.attachments.map(SentAttachment.init)
     activeRouting = pending.routing
     pendingSubmission = pending
     terminalDrainCompleted = false
@@ -78,8 +79,8 @@ extension RemoteRunStore {
     let queueBehindLiveRun = attempted.routing.queueBehindRunId != nil
     deliveryTasks[pending.intentId] = Task { [weak self] in
       let result = await Self.deliver(
-        submit: { try await client.submit(routing: attempted.routing, intentId: attempted.intentId, queue: queueBehindLiveRun) },
-        status: { try await client.intentStatus(intentId: attempted.intentId) },
+        submit: { try await client.submit(routing: attempted.routing, intentId: attempted.intentId, queue: queueBehindLiveRun).runId },
+        status: { try await client.intentStatus(intentId: attempted.intentId)?.runId },
         transportFailed: { error in
           guard let self, self.dataGeneration == requestGeneration else { return }
           self.recordFailure(error)
@@ -189,25 +190,24 @@ extension RemoteRunStore {
     for pending in outbox where pending.failure == nil && pending.uncertainty == nil { startDelivery(pending) }
   }
 
-  func deliveryFinished(_ pending: PendingSubmission, result: DeliveryResult<G0Transport.RunSubmitOutcome>,
-                                client: RemoteRunClient) {
+  func deliveryFinished(_ pending: PendingSubmission, result: DeliveryResult<String>, client: RemoteRunClient) {
     guard let index = outbox.firstIndex(where: { $0.intentId == pending.intentId }),
           outbox[index].failure == nil else { return }
     deliveryTasks.removeValue(forKey: pending.intentId)?.cancel()
     let focused = pendingSubmission?.intentId == pending.intentId
     var remaining = outbox
     switch result {
-    case let .accepted(outcome):
+    case let .accepted(runId):
       recordSuccess()
       remaining.remove(at: index)
-      if focused { adoptSubmission(outcome, pending: pending, client: client) }
+      if focused { adoptSubmission(runId: runId, pending: pending, client: client) }
     case let .uncertain(code):
       if code == "missing_credentials" { reachable = nil; connectionObservation = .unverified }
       else { recordFailure(G0Transport.RunError.host(code: code)) }
       remaining[index].uncertainty = code
       if focused {
         observationInterrupted = true
-        submitError = ConnectionCopy.targetResultUnknown
+        submitError = Self.uncertainRecoveryNotice
       }
     case let .rejected(code):
       // A definitive host reply is connection evidence even when it rejects
@@ -233,6 +233,7 @@ extension RemoteRunStore {
     // A stale file only causes a deduped resend after relaunch; keep going.
     _ = persistOutbox(remaining)
     outbox = remaining
+    reconciledUnrecordedIntents.formIntersection(Set(remaining.map(\.intentId)))
   }
 
   // Messages sent from a screen the user has since left. They keep sending in
@@ -245,7 +246,7 @@ extension RemoteRunStore {
 
   func backgroundSend(for identity: SessionIdentity?) -> PendingSubmission? {
     guard let identity else { return nil }
-    return backgroundSends.last { $0.identity == identity && $0.failure == nil }
+    return backgroundSends.last { $0.failure == nil && ($0.identity == identity || $0.reopenedIdentity == identity) }
   }
 
   // Only a host-rejected message can be dismissed; an unanswered one keeps sending.
@@ -254,17 +255,133 @@ extension RemoteRunStore {
     let remaining = outbox.filter { $0.intentId != intentId }
     _ = persistOutbox(remaining)
     outbox = remaining
+    reconciledUnrecordedIntents.remove(intentId)
   }
 
-  func adoptSubmission(_ outcome: G0Transport.RunSubmitOutcome, pending: PendingSubmission,
-                               client: RemoteRunClient) {
-    runId = outcome.runId
+  // Explicit user retry of an entry whose delivery receipt is unconfirmed. It
+  // reuses the SAME intentId so the host ledger dedupes any earlier attempt;
+  // relaunch never calls this on its own.
+  func retryUncertainSend(intentId: String) {
+    guard !historyOnly,
+          let index = outbox.firstIndex(where: { $0.intentId == intentId && $0.failure == nil && $0.uncertainty != nil }) else { return }
+    // A retry must have a usable transport before clearing the uncertainty
+    // pause; otherwise the item would be stuck in .submitting with no recovery.
+    #if DEBUG
+    let hasClient = mockMode || makeClient() != nil
+    #else
+    let hasClient = makeClient() != nil
+    #endif
+    guard hasClient else {
+      submitError = "尚未配对或缺少连接凭据，无法重新发送；已保留原消息与结果未知状态。"
+      return
+    }
+    var updated = outbox
+    updated[index].uncertainty = nil
+    updated[index].attempted = true
+    guard persistOutbox(updated) else { return }
+    outbox = updated
+    reconciledUnrecordedIntents.remove(intentId)
+    let pending = updated[index]
+    deliveryTasks[intentId]?.cancel()
+    deliveryTasks[intentId] = nil
+    reconcileTokens[intentId] = nil
+    pausedDeliveries.remove(intentId)
+    if pendingSubmission?.intentId == intentId {
+      pendingSubmission = pending
+      activeRouting = pending.routing
+      activeSessionIdentity = pending.identity
+      prompt = pending.routing.prompt
+      lifecycle = .submitting
+      observationInterrupted = false
+      terminalDrainCompleted = false
+      submitError = nil
+      _ = saveRecoveryCheckpoint(intentId: pending.intentId, routing: pending.routing,
+                                 identity: pending.identity, runId: nil)
+    } else if pending.routing.queueBehindRunId != nil {
+      queuedSendNotice = ConversationCopy.queuedForHost
+      queuedSendNoticeIdentity = pending.identity
+    }
+    startDelivery(pending)
+  }
+
+  struct DiscardedUncertainSend {
+    let prompt: String
+    let attachments: [RemoteRunClient.Attachment]
+  }
+
+  // Only an uncertain entry whose ledger status was explicitly checked during
+  // this session may be discarded. A nil ledger status proves only "no record",
+  // not non-execution; discarding exits same-intentId dedupe protection, so
+  // retrying with the same intentId is the preferred recovery.
+  func canDiscardUncertainSend(intentId: String) -> Bool {
+    reconciledUnrecordedIntents.contains(intentId) &&
+      outbox.contains { $0.intentId == intentId && $0.uncertainty != nil }
+  }
+
+  // Explicit user discard of an unconfirmed send (even with failure == nil).
+  // Only an entry whose ledger status the user has verified may be abandoned.
+  // A nil status means the Mac ledger has no record, not that execution never
+  // happened; discarding gives up same-intentId dedupe protection because a
+  // later send creates a new intentId, so retry is preferred. Returns the
+  // original prompt and attachments so the caller can keep the user's input in
+  // the draft, and releases the focused pause/checkpoint so the session is
+  // usable. Only cleanup success returns a value.
+  @discardableResult
+  func discardUncertainSend(intentId: String) -> DiscardedUncertainSend? {
+    guard canDiscardUncertainSend(intentId: intentId) else { return nil }
+    guard !historyOnly,
+          let index = outbox.firstIndex(where: { $0.intentId == intentId && $0.uncertainty != nil }) else { return nil }
+    let pending = outbox[index]
+    let wasFocused = pendingSubmission?.intentId == intentId
+    // Clear/validate the recovery checkpoint before removing the durable outbox
+    // entry: a leftover checkpoint would revive the discarded send on relaunch.
+    // Only the focused entry may remove a corrupt checkpoint; background
+    // entries must not delete a checkpoint that may belong to another run.
+    guard clearPendingRecoveryCheckpoint(intentId: intentId, allowCorruptRemoval: wasFocused) else { return nil }
+    var remaining = outbox
+    remaining.remove(at: index)
+    guard persistOutbox(remaining) else { return nil }
+    outbox = remaining
+    reconciledUnrecordedIntents.remove(intentId)
+    deliveryTasks[intentId]?.cancel()
+    deliveryTasks[intentId] = nil
+    reconcileTokens[intentId] = nil
+    pausedDeliveries.remove(intentId)
+    if wasFocused {
+      pendingSubmission = nil
+      if runId == nil {
+        lifecycle = .unknown
+        observationInterrupted = false
+        terminalDrainCompleted = false
+        // The user can finish reconciliation before the project and Provider
+        // reads return. Keep their original context until both are restored.
+        if !contextNeedsRestore { activeRouting = nil }
+        liveExternalSessionId = pending.reopenedIdentity?.externalSessionId
+        if liveExternalSessionId == nil {
+          activeSessionIdentity = nil
+          modelSelectionSession = nil
+        }
+        prompt = nil
+        sentAttachments = []
+      }
+      submitError = nil
+    }
+    if pending.routing.queueBehindRunId != nil, queuedSendNoticeIdentity == pending.identity {
+      queuedSendNotice = nil
+      queuedSendNoticeIdentity = nil
+    }
+    return DiscardedUncertainSend(prompt: pending.routing.prompt,
+                                  attachments: pending.routing.attachments)
+  }
+
+  private func adoptSubmission(runId: String, pending: PendingSubmission, client: RemoteRunClient) {
+    self.runId = runId
     terminalDrainCompleted = false
     let saved = saveRecoveryCheckpoint(intentId: pending.intentId, routing: pending.routing,
-                                       identity: pending.identity, runId: outcome.runId)
+                                       identity: pending.identity, runId: runId)
     pendingSubmission = nil
     if saved { submitError = nil }
     lifecycle = .recorded
-    startPolling(runId: outcome.runId, client: client, generation: generation, identity: pending.identity)
+    startPolling(runId: runId, client: client, generation: generation, identity: pending.identity)
   }
 }

@@ -104,6 +104,11 @@ extension RemoteRunStore {
         targetId: scope?.targetId, targetBinding: scope?.binding)
     }
 
+    func bound(to externalSessionId: String) -> SessionIdentity {
+      .opened(providerId: providerId, agentProfileId: agentProfileId, cwd: cwd,
+              externalSessionId: externalSessionId, scope: scope)
+    }
+
     static func new(providerId: String, agentProfileId: String? = nil, cwd: String,
                     scope: ExecutionTargetScope? = nil) -> SessionIdentity {
       SessionIdentity(providerId: providerId, agentProfileId: agentProfileId, cwd: cwd,
@@ -156,6 +161,13 @@ extension RemoteRunStore {
     // true remains retryable in-process but pauses after relaunch.
     var attempted: Bool? = false
     var id: String { intentId }
+
+    // A follow-up can retain the phone's original local identity even after
+    // the Mac supplied a resumable session. Reopening uses the latter.
+    var reopenedIdentity: SessionIdentity? {
+      guard let resume = routing.resume else { return identity.externalSessionId == nil ? nil : identity }
+      return identity.bound(to: resume)
+    }
   }
 
   enum DeliveryResult<Outcome> {
@@ -172,6 +184,11 @@ extension RemoteRunStore {
     let identity: SessionIdentity
     let runId: String?
   }
+
+  // Shown while an outbox entry has no confirmed receipt. The user can
+  // explicitly retry the same intentId (the host ledger dedupes it) or discard
+  // the entry and recover the prompt into the draft; neither action is implicit.
+  static let uncertainRecoveryNotice = "尚未确认这条消息的执行结果。已保留消息和原执行主机，不会自动改投或重发。可重新发送（同一请求 ID，Mac 会去重）或放弃并放回草稿。"
 
   // parent-facing contract for navigation and composer admission.
   var hasUnresolvedRun: Bool {

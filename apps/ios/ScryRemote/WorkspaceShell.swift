@@ -52,6 +52,21 @@ struct WorkspaceShell: View {
   private var displayHost: String {
     run.hasConnection ? targets.newTaskScope.label : ConnectionCopy.unconnected
   }
+  // Honest reachability: green only after a real exchange proved the host.
+  private var hostStatusColor: Color {
+    guard run.hasConnection else { return Palette.dim2 }
+    if run.reachable == false { return Palette.bad }
+    if !paired { return Palette.warn }
+    if run.reachable == true { return Palette.ok }
+    return Palette.warn
+  }
+  private var hostStatusText: String {
+    guard run.hasConnection else { return ConnectionCopy.statusNotPaired }
+    if run.reachable == false { return ConnectionCopy.statusOffline }
+    if !paired { return ConnectionCopy.statusTargetUnavailable }
+    if run.reachable == true { return ConnectionCopy.statusConnected }
+    return ConnectionCopy.statusUnverified
+  }
 
   var body: some View {
     GeometryReader { proxy in
@@ -138,7 +153,7 @@ struct WorkspaceShell: View {
         if targets.homeLoading {
           ProgressView().controlSize(.mini).accessibilityLabel(ConnectionCopy.refreshing)
         } else {
-          Circle().fill(run.hasConnection ? Palette.ok : Palette.dim2).frame(width: 7, height: 7)
+          Circle().fill(hostStatusColor).frame(width: 7, height: 7)
             .accessibilityHidden(true)
         }
         Text(displayHost).font(Typography.headerTitle).lineLimit(1)
@@ -152,6 +167,7 @@ struct WorkspaceShell: View {
     }
     .buttonStyle(.plain)
     .accessibilityLabel(displayHost)
+    .accessibilityValue(hostStatusText)
     .accessibilityHint(ConnectionCopy.selectExecutionHost)
   }
 
@@ -247,7 +263,8 @@ struct WorkspaceShell: View {
   }
 
   private var targetPicker: some View {
-    SelectionSheet(title: ConnectionCopy.selectExecutionHost, subtitle: ConnectionCopy.targetPickerSubtitle, onRefresh: {
+    SelectionSheet(title: ConnectionCopy.selectExecutionHost, subtitle: ConnectionCopy.targetPickerSubtitle,
+                   refreshLabel: ConnectionCopy.refreshHosts, onRefresh: {
       Task { await targets.refreshTargets() }
     }) {
       VStack(spacing: 0) {

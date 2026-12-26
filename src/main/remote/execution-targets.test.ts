@@ -155,4 +155,108 @@ describe('execution target production dispatcher', () => {
     await expect(fixture.router.dispatch(peer, { op: 'target', target,
       request: { op: 'submitAtLog', intentId, detail: request.detail } })).rejects.toThrow('invalid_target_request')
   })
+
+  it('forwards only the read-only desktop info capability probe and rejects privileged desktop queries', async () => {
+    const fixture = router()
+    await fixture.router.dispatch(peer, { op: 'target', target, request: { op: 'desktop', query: { kind: 'info' } } })
+    expect(fixture.client.mobileRequest).toHaveBeenCalledWith(target, { op: 'desktop', query: { kind: 'info' } }, expect.any(Function))
+    fixture.client.mobileRequest.mockClear()
+    for (const query of [
+      { kind: 'directory' }, { kind: 'workbench' }, { kind: 'history' }, { kind: 'trace' },
+      { kind: 'info', extra: true }, { kind: 'info', settledTail: true }
+    ]) {
+      await expect(fixture.router.dispatch(peer, { op: 'target', target, request: { op: 'desktop', query } }))
+        .rejects.toThrow('invalid_target_request')
+    }
+    await expect(fixture.router.dispatch(peer, { op: 'target', target, request: { op: 'desktop' } })).rejects.toThrow('invalid_target_request')
+    expect(fixture.client.mobileRequest).not.toHaveBeenCalled()
+  })
+
+  it('accepts legacy and detail-qualified provider requests with bounded fields', async () => {
+    const fixture = router()
+    const requests = [
+      { op: 'providers' },
+      { op: 'providers', detail: 'metadata' },
+      { op: 'providers', detail: 'selected', providerId: 'claude', cwd: '/mac2/project', agentProfileId: 'profile-b' },
+      { op: 'providers', detail: 'selected', providerId: 'claude', cwd: '/mac2/project' }
+    ]
+    for (const request of requests) {
+      await fixture.router.dispatch(peer, { op: 'target', target, request })
+      expect(fixture.client.mobileRequest).toHaveBeenLastCalledWith(target, request, expect.any(Function))
+    }
+    fixture.client.mobileRequest.mockClear()
+    for (const request of [
+      { op: 'providers', detail: 'full' },
+      { op: 'providers', detail: null },
+      { op: 'providers', detail: 'selected', providerId: 'claude' },
+      { op: 'providers', detail: 'selected', cwd: '/mac2/project' },
+      { op: 'providers', detail: 'selected', providerId: '', cwd: '/mac2/project' },
+      { op: 'providers', providerId: 'claude\0x' },
+      { op: 'providers', cwd: '/mac2/project', extra: true }
+    ]) {
+      await expect(fixture.router.dispatch(peer, { op: 'target', target, request })).rejects.toThrow('invalid_target_request')
+    }
+    expect(fixture.client.mobileRequest).not.toHaveBeenCalled()
+  })
+
+  it('forwards queued submit, tool panels, session delete and includeBackground turns', async () => {
+    const fixture = router()
+    const intentId = '123e4567-e89b-42d3-a456-426614174000'
+    const submit = { op: 'submitAtLog', intentId, knownLogId: 'expected-log', detail: '{"cwd":"/project"}', mode: 'queue' }
+    await fixture.router.dispatch(peer, { op: 'target', target, request: submit })
+    expect(fixture.client.mobileSubmit).toHaveBeenCalledWith(expect.objectContaining({ request: submit }))
+    await fixture.router.dispatch(peer, { op: 'target', target, request: { ...submit, op: 'submit', knownLogId: undefined } })
+    await expect(fixture.router.dispatch(peer, { op: 'target', target, request: { ...submit, mode: 'steer' } })).rejects.toThrow('invalid_target_request')
+
+    const panel = { op: 'toolPanel', kind: 'mcpTrust', providerId: 'claude' }
+    await fixture.router.dispatch(peer, { op: 'target', target, request: panel })
+    expect(fixture.client.mobileRequest).toHaveBeenLastCalledWith(target, panel, expect.any(Function))
+    for (const request of [
+      { op: 'toolPanel', kind: 'analytics', rangeDays: 30 },
+      { op: 'toolPanel', kind: 'llmPerformance' }
+    ]) await fixture.router.dispatch(peer, { op: 'target', target, request })
+    for (const request of [
+      { op: 'toolPanel', kind: 'analytics', rangeDays: 14 },
+      { op: 'toolPanel', kind: 'llmPerformance', rangeDays: 7 },
+      { op: 'toolPanel', kind: 'mcpTrust' },
+      { op: 'toolPanel', panel: 'analytics' },
+      { op: 'toolPanel', kind: 'unknown' }
+    ]) {
+      await expect(fixture.router.dispatch(peer, { op: 'target', target, request })).rejects.toThrow('invalid_target_request')
+    }
+
+    const deletion = { op: 'sessionDelete', request: { providerId: 'claude', cwd: '/mac2/project', externalSessionId: 'session', agentProfileId: 'profile-b', confirmed: true } }
+    await fixture.router.dispatch(peer, { op: 'target', target, request: deletion })
+    expect(fixture.client.mobileRequest).toHaveBeenLastCalledWith(target, deletion, expect.any(Function))
+    for (const request of [
+      { op: 'sessionDelete', request: { ...deletion.request, confirmed: false } },
+      { op: 'sessionDelete', request: { ...deletion.request, confirmed: undefined } },
+      { op: 'sessionDelete', request: { ...deletion.request, providerId: '' } },
+      { op: 'sessionDelete', request: { ...deletion.request, extra: true } },
+      { op: 'sessionDelete' }
+    ]) {
+      await expect(fixture.router.dispatch(peer, { op: 'target', target, request })).rejects.toThrow('invalid_target_request')
+    }
+
+    const turns = { op: 'historyTurnsPage', historyScope: 'session', agentProfileId: null, providerId: 'pi', cwd: '/mac2/project', externalSessionId: 'session', before: 0, limit: 3, snapshot: 'snap', includeBackground: true }
+    await fixture.router.dispatch(peer, { op: 'target', target, request: turns })
+    expect(fixture.client.mobileRequest).toHaveBeenLastCalledWith(target, turns, expect.any(Function))
+    await expect(fixture.router.dispatch(peer, { op: 'target', target, request: { ...turns, includeBackground: 'yes' } })).rejects.toThrow('invalid_target_request')
+
+    const context = { cwd: '/mac2/project', providerId: 'claude', externalSessionId: 'session' }
+    for (const action of [{ kind: 'rename', title: 'renamed' }, { kind: 'pin', pinned: true }, { kind: 'archive', archived: true }]) {
+      const request = { op: 'sessionAction', context, action }
+      await fixture.router.dispatch(peer, { op: 'target', target, request })
+      expect(fixture.client.mobileRequest).toHaveBeenLastCalledWith(target, request, expect.any(Function))
+    }
+    for (const request of [
+      { op: 'sessionAction', context: { ...context, cwd: '' }, action: { kind: 'pin', pinned: true } },
+      { op: 'sessionAction', context: { ...context, extra: true }, action: { kind: 'pin', pinned: true } },
+      { op: 'sessionAction', context, action: { kind: 'pin', pinned: 'yes' } },
+      { op: 'sessionAction', context, action: { kind: 'archive', archived: true, title: 'extra' } },
+      { op: 'sessionAction', context, action: { kind: 'delete' } }
+    ]) {
+      await expect(fixture.router.dispatch(peer, { op: 'target', target, request })).rejects.toThrow('invalid_target_request')
+    }
+  })
 })

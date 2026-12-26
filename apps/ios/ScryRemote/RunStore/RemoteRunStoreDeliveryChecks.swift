@@ -22,6 +22,51 @@ extension RemoteRunStore {
       from: JSONEncoder().encode(claimPending))
     checks.append(("delivery.queueClaimSurvivesOutboxRestore",
       restoredClaim.routing.queueBehindRunId == "run-live"))
+
+    let gatewayDirectory = directory.appendingPathComponent("gateway-receipt")
+    let forwarded = RemoteRunStore(connections: connections, historyDisk: disk,
+      stateDirectory: gatewayDirectory, targetScope: a)
+    let missing = PendingSubmission(intentId: "forwarded-intent", routing: routing, identity: identity,
+                                    uncertainty: "target_delivery_unknown", attempted: true)
+    let background = PendingSubmission(intentId: "background-intent", routing: routing, identity: identity,
+                                       uncertainty: "target_delivery_unknown", attempted: true)
+    forwarded.outbox = [missing, background]
+    forwarded.pendingSubmission = missing
+    guard forwarded.persistOutbox(forwarded.outbox),
+          forwarded.saveRecoveryCheckpoint(intentId: missing.intentId, routing: routing, identity: identity, runId: nil)
+    else { throw CocoaError(.fileWriteUnknown) }
+    forwarded.intentStatusFixture = { _ in nil }
+    forwarded.reconcileUncertain()
+    await forwarded.deliveryTasks[missing.intentId]?.value
+    checks.append(("delivery.gatewayRegistrationAbsentAllowsDiscard",
+      forwarded.canDiscardUncertainSend(intentId: missing.intentId) &&
+      forwarded.uncertainSendHint(intentId: missing.intentId) == ConnectionCopy.unrecordedIntent))
+    forwarded.intentStatusFixture = { _ in throw G0Transport.RunError.host(code: "unknown_receipts_pending") }
+    let focusedNotice = forwarded.submitError
+    forwarded.reconcileUncertain(intentId: background.intentId)
+    await forwarded.deliveryTasks[background.intentId]?.value
+    checks.append(("delivery.gatewayCheckScopedToOriginalIntent",
+      forwarded.submitError == focusedNotice && forwarded.canDiscardUncertainSend(intentId: missing.intentId) &&
+      forwarded.uncertainSendHint(intentId: background.intentId) == ConnectionCopy.gatewayReceiptPending))
+    forwarded.reconcileUncertain()
+    let protectedDuringCheck = !forwarded.canDiscardUncertainSend(intentId: missing.intentId)
+    await forwarded.deliveryTasks[missing.intentId]?.value
+    let refused = forwarded.discardUncertainSend(intentId: missing.intentId)
+    let resumed = RemoteRunStore(connections: connections, historyDisk: disk,
+      stateDirectory: gatewayDirectory, targetScope: a)
+    checks.append(("delivery.gatewayPendingPreservesRetryAfterRestart",
+      protectedDuringCheck && refused == nil && forwarded.submitError == ConnectionCopy.gatewayReceiptPending &&
+      resumed.pendingSubmission?.intentId == missing.intentId && resumed.outbox.first?.identity == identity &&
+      resumed.outbox.first?.routing == routing && resumed.deliveryTasks.isEmpty &&
+      resumed.uncertainSendHint(intentId: missing.intentId) == ConnectionCopy.gatewayReceiptPending &&
+      !resumed.canDiscardUncertainSend(intentId: missing.intentId)))
+    resumed.retryUncertainSend(intentId: missing.intentId)
+    checks.append(("delivery.gatewayRetryReusesOriginalIntent",
+      resumed.deliveryTasks[missing.intentId] != nil && resumed.outbox.first?.intentId == missing.intentId &&
+      resumed.outbox.first?.identity == identity && resumed.outbox.first?.routing == routing &&
+      resumed.outbox.first?.uncertainty == nil && resumed.deliveryTasks[background.intentId] == nil))
+    resumed.deliveryTasks[missing.intentId]?.cancel()
+    resumed.deliveryTasks[missing.intentId] = nil
     let firstAttemptDirectory = directory.appendingPathComponent("delivery-first-attempt-failure")
     try Data("not-a-directory".utf8).write(to: firstAttemptDirectory)
     let firstAttempt = RemoteRunStore(connections: connections, historyDisk: disk,

@@ -3,7 +3,8 @@
 
 These are source contracts, not SwiftUI behavior: the folder sheet must ask for
 its first listing, a blocked send must state why and offer a recovery that can
-actually succeed, and the model list must have a bounded viewport so it scrolls.
+actually succeed, queue-behind may only relax busy checks when allowed, and the
+model/effort pickers must use the system bounded menu picker.
 Behavior evidence lives in the B4-S report (simulator A/B + paired-device replay).
 """
 from pathlib import Path
@@ -41,9 +42,18 @@ checks.append(('no-model-claim-while-loading', 'if providerControlsLoading { ret
 checks.append(('composer-renders-the-block-reason', 'accessibilityIdentifier("send-blocked-reason")' in composer))
 checks.append(('composer-names-the-block-reason', 'sendBlockReason.map(ConnectionCopy.sendBlocked)' in composer))
 checks.append(('composer-sentence-is-framed', 'Text(ConnectionCopy.sendBlocked(sendBlockReason))' in composer))
-checks.append(('transcript-passes-the-block-reason', 'sendBlockReason: runBusy || run.controlsReady ? nil' in transcript))
-checks.append(('arrow-follows-real-readiness', 'sendDisabled: runBusy || !run.controlsReady ||' in transcript))
-checks.append(('chat-passes-the-block-reason', 'sendBlockReason: runBusy || run.chosen == nil || run.controlsReady ? nil' in chat))
+for name, source, queue, page in [('transcript', transcript, 'queueable', 'sessionIdentity'),
+                                  ('chat', chat, 'run.canQueueBehindLiveRun', 'run.activeSessionIdentity')]:
+    checks.append((f'{name}-passes-the-block-reason',
+                   f'contextIssue: String? {{ run.composerBlockReason(for: {page}) }}' in source
+                   and f'sendBlockReason: runBusy && !{queue} ? nil : contextIssue' in source))
+    checks.append((f'{name}-arrow-follows-real-readiness',
+                   f'sendDisabled: (runBusy && !{queue}) || contextIssue != nil ||' in source
+                   and 'onRestoreContext: contextChanged ?' in source
+                   and 'model.sendChatDraft(for:' in source))
+checks.append(('mismatched-context-has-recovery',
+               'accessibilityIdentifier("restore-session-controls")' in composer
+               and 'Button(ConnectionCopy.restoreSessionControls, action: onRestoreContext)' in composer))
 status_start = at(transcript, 'private var status: SessionStatusLine?')
 reload_start = at(transcript, 'private func reloadProviders')
 transcript_notice = transcript[status_start:reload_start] if min(status_start, reload_start) >= 0 else ''
@@ -58,12 +68,38 @@ checks.append(('recovery-resets-invalid-restored-controls',
                and 'useProviderDefaultsForRestoredControls()' in transcript))
 checks.append(('recovery-label-is-explicit', 'static let useProviderDefaults = "使用默认设置"' in (root / 'ConnectionCopy.swift').read_text()))
 
-# 3. The model list scrolls inside a bounded viewport instead of being laid out
-#    at full content height and clipped by the popover.
-checks.append(('model-list-has-bounded-height', re.search(r'\.frame\(height: modelListHeight\)', popover) is not None))
+# 3. The model/effort pickers use the system bounded `.menu` picker instead
+#    of a full-height custom list clipped by the popover.
+checks.append(('model-picker-uses-bounded-native-menu',
+               'Picker(ConnectionCopy.model, selection: modelSelection)' in popover
+               and re.search(r'\.pickerStyle\(\.menu\)', popover) is not None))
 checks.append(('model-list-has-no-fixed-ideal-height', '.fixedSize(horizontal: false, vertical: true)' not in popover))
-checks.append(('effort-list-has-bounded-height', '.frame(height: effortListHeight)' in popover))
+checks.append(('effort-picker-uses-bounded-native-menu',
+               'Picker(ConnectionCopy.reasoningEffort, selection: effortSelection)' in popover
+               and popover.count('.pickerStyle(.menu)') >= 2))
 checks.append(('model-rows-are-not-lazy', 'LazyVStack(spacing: 2)' not in popover))
+
+# 4. Permission control stays a labeled capsule (never a textless compact Picker)
+#    and offers an explicit one-tap switch when the Provider rejects the choice.
+perm_start = at(composer, 'private var permissionControl: some View')
+perm_end = at(composer, 'private var permissionSupported: Bool')
+permission_control = composer[perm_start:perm_end] if min(perm_start, perm_end) >= 0 else ''
+new_session = (root / 'NewSessionComposer.swift').read_text()
+checks.append(('permission-control-is-labeled-menu-capsule',
+               'Menu {' in permission_control
+               and 'Text(permissionLabel).lineLimit(1)' in permission_control
+               and 'chevron.up.chevron.down' in permission_control
+               and 'fixedSize(horizontal: true, vertical: false)' in permission_control
+               and 'Picker(ConnectionCopy.permissionMenu' not in composer))
+checks.append(('permission-control-highlights-unsupported-choice',
+               'permissionInvalid ? Palette.bad' in permission_control
+               and 'permissionIssue != nil' in composer))
+checks.append(('permission-recovery-is-explicit-tap',
+               'struct PermissionRecoveryControl: View' in composer
+               and 'Button { onSelect(only.id) }' in composer
+               and 'permissionIssue: run.permissionSelectionIssue' in chat
+               and 'permissionIssue: run.permissionSelectionIssue' in transcript
+               and 'permissionIssue: run.permissionSelectionIssue' in new_session))
 
 preview_ids = re.findall(r'modelId: "([^"]+)"', preview_providers)
 preview_models = re.findall(r'RunModelOption\(id: "([^"]+)"[^\n]+?label: "([^"]+)"', preview_providers)

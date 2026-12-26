@@ -6,18 +6,25 @@ import NIOTLS
 import NIOWebSocket
 @testable import RemoteTransport
 
+private final class SettledFlag: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value = false
+  func mark() { lock.lock(); value = true; lock.unlock() }
+  var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+}
+
 final class ProbeHandlerTests: XCTestCase {
   func testAlreadyClosedChannelSettlesRequest() throws {
     let channel = EmbeddedChannel()
     try channel.close().wait()
     let result = channel.eventLoop.makePromise(of: Data.self)
-    var settled = false
-    result.futureResult.whenComplete { _ in settled = true }
+    let settled = SettledFlag()
+    result.futureResult.whenComplete { _ in settled.mark() }
     try channel.pipeline.syncOperations.addHandler(ProbeHandler(request: Data(), result: result))
     channel.embeddedEventLoop.run()
-    XCTAssertTrue(settled, "Request installed after relay close must not hang forever")
+    XCTAssertTrue(settled.isSet, "Request installed after relay close must not hang forever")
     // Settle the failing implementation too, so this regression fails cleanly.
-    if !settled { result.fail(RelayTransportError.closed(code: nil, reason: "test cleanup")) }
+    if !settled.isSet { result.fail(RelayTransportError.closed(code: nil, reason: "test cleanup")) }
     XCTAssertThrowsError(try result.futureResult.wait())
     _ = try channel.finish(acceptAlreadyClosed: true)
   }
@@ -27,13 +34,13 @@ final class ProbeHandlerTests: XCTestCase {
       let channel = EmbeddedChannel()
       try channel.connect(to: SocketAddress(ipAddress: "127.0.0.1", port: 443)).wait()
       let result = channel.eventLoop.makePromise(of: Data.self)
-      var settled = false
-      result.futureResult.whenComplete { _ in settled = true }
+      let settled = SettledFlag()
+      result.futureResult.whenComplete { _ in settled.mark() }
       try channel.pipeline.syncOperations.addHandler(ProbeHandler(request: Data("request".utf8), result: result))
       if handshake { channel.pipeline.fireUserInboundEventTriggered(TLSUserEvent.handshakeCompleted(negotiatedProtocol: nil)) }
       channel.embeddedEventLoop.advanceTime(by: .seconds(handshake ? 31 : 11))
-      XCTAssertTrue(settled, "Missing peer must produce a bounded failure")
-      if !settled { try channel.close().wait() }
+      XCTAssertTrue(settled.isSet, "Missing peer must produce a bounded failure")
+      if !settled.isSet { try channel.close().wait() }
       XCTAssertThrowsError(try result.futureResult.wait())
       _ = try channel.finish(acceptAlreadyClosed: true)
     }

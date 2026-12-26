@@ -591,7 +591,11 @@ final class FleetStore {
       guard known.trigger == run.trigger, known.origin == run.origin, known.clientRequestId == run.clientRequestId
       else { throw FleetDecodeError.invalidReply("manual run identity changed") }
     }
-    return known.status.isTerminal ? known : run
+    if known.status.isTerminal { return known }
+    if run.status.isTerminal || run.stopPending || !known.stopPending { return run }
+    var latest = run
+    latest.stopReason = known.stopReason
+    return latest
   }
 
   private func mergeHistory(_ page: FleetScheduleRunPage, previous: [FleetScheduleRun],

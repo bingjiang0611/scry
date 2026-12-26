@@ -64,7 +64,6 @@ struct RootView: View {
   // new-session page injects `targets.newTaskStore` for itself.
   private var run: RemoteRunStore { model.route == .newSession ? targets.newTaskStore : targets.selectedStore }
   @Environment(\.scenePhase) private var scenePhase
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var transition = ConversationTransition()
   @State private var viewportWidth: CGFloat = 0
 
@@ -86,7 +85,10 @@ struct RootView: View {
           SessionTranscriptView().id(identity)
         }
       case .settings: SettingsView()
-      case let .toolPanel(kind): ToolPanelView(kind: kind)
+      case let .toolPanel(kind, scope):
+        ToolPanelView(kind: kind, panelHost: scope.label)
+          .environment(targets.store(for: scope))
+          .id(scope.id)
       case .fleet: FleetSchedulesView()
       case .notifications: FleetNotificationsView()
       }
@@ -195,14 +197,15 @@ struct RootView: View {
     // Route replacement can remove a focused TextField while the system is
     // resizing for its keyboard. An implicit animation of the entire root
     // loops SwiftUI layout on iOS 26.5; keep page replacement unanimated.
-    .animation(reduceMotion ? nil : Motion.animation(.page, reduceMotion: false), value: model.canShowWorkspace)
     // The run channel is the honest source of reachability: reflect a real
     // successful/failed host exchange into the paired link status so the UI never
     // shows "offline" while sending actually works.
-    .onChange(of: run.reachable) { if run.targetScope == nil, let ok = run.reachable { model.markReachable(ok) } }
+    .onChange(of: run.reachable) { _, reachable in
+      if run.targetScope == nil, let ok = reachable { model.markReachable(ok) }
+    }
     .onChange(of: run.connectionObservation) { _, observation in if run.targetScope == nil { model.markObservation(observation) } }
-    .onChange(of: run.liveExternalSessionId) {
-      if let external = run.liveExternalSessionId, let identity = run.activeSessionIdentity {
+    .onChange(of: run.liveExternalSessionId) { _, external in
+      if let external, let identity = run.activeSessionIdentity {
         model.bindDraft(externalSessionId: external, to: identity)
       }
     }
@@ -224,7 +227,7 @@ struct RootView: View {
       default: break
       }
     }
-    .onChange(of: model.canShowWorkspace) { paired in
+    .onChange(of: model.canShowWorkspace) { _, paired in
       model.showRunQuestion = paired && !run.pendingQuestions.isEmpty
       if paired { resumeRecoveredRun(); targets.foregrounded() } else { targets.backgrounded() }
     }

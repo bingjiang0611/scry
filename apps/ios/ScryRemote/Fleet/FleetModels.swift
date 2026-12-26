@@ -434,7 +434,7 @@ struct FleetScheduleRun: Decodable, Equatable, Identifiable, Sendable {
   let sessionKey: String?
   let runId: String?
   let model: FleetModelChoice?
-  let stopReason: String?
+  var stopReason: String?
   let error: String?
   let clientRequestId: String?
   let origin: FleetOrigin

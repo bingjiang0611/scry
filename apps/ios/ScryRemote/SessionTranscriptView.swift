@@ -19,10 +19,11 @@ struct SessionTranscriptView: View {
   // One stop confirmation for every run, wherever it was started.
   private enum StopTarget { case focused, live(G0Transport.LiveRun) }
   private var composer: Binding<AppModel.ComposerDraft> {
-    model.composerDraft(for: sessionIdentity.map(AppModel.DraftKey.conversation) ?? .newTask(model.targetCoordinator.selectedScope))
+    model.chatDraft(for: sessionIdentity, from: run)
   }
   private var draft: String { composer.wrappedValue.text }
-  private var attachments: [DraftAttachment] { composer.wrappedValue.attachments }
+  private var contextChanged: Bool { sessionIdentity.map(run.selectionMatches) == false }
+  private var contextIssue: String? { run.composerBlockReason(for: sessionIdentity) }
 
   var session: OpenedSession? { model.openedSession }
   var hasLiveTurn: Bool { run.prompt != nil }
@@ -98,6 +99,15 @@ struct SessionTranscriptView: View {
       .conversationArrival()
       .task(id: splitRevision) { await refreshSplitBlocks() }
       statusStrip
+      if !readOnly, let pending = run.pendingSubmission, run.hasUncertainSubmission,
+         run.activeSessionIdentity == sessionIdentity {
+        UnknownSendRecoveryBar(store: run, intentId: pending.intentId)
+          .padding(.horizontal, 12).padding(.top, 6)
+      }
+      if !readOnly, let pending = backgroundSend, pending.uncertainty != nil {
+        UnknownSendRecoveryBar(store: run, intentId: pending.intentId, showReconcile: otherLive != nil || run.hasUnresolvedRun)
+          .padding(.horizontal, 12).padding(.top, 6)
+      }
       if !readOnly { footer }
     }
     .background(Palette.main)
@@ -147,8 +157,8 @@ struct SessionTranscriptView: View {
       if phase == .active, controlsVisible, !readOnly, historyAllowsControls, !runBusy, !run.providerControlsLoading { reloadProviders() }
     }
     .onChange(of: otherLive?.runId, initial: true) { _, _ in run.followDetached(otherLive) }
-    .onChange(of: historyAllowsControls) {
-      if !readOnly && historyAllowsControls { loadSessionControls() }
+    .onChange(of: historyAllowsControls) { _, allows in
+      if allows && !readOnly { loadSessionControls() }
     }
     .task(id: followingLatest ? sessionIdentity : nil) {
       guard followingLatest, let s = session else { return }
@@ -207,7 +217,7 @@ struct SessionTranscriptView: View {
 
   private var providerName: String {
     guard let id = session?.providerId else { return "" }
-    if let provider = run.chosenProvider, provider.id == id {
+    if !contextChanged, let provider = run.chosenProvider, provider.id == id {
       return provider.label.components(separatedBy: " · ").first ?? provider.label
     }
     return id.prefix(1).uppercased() + id.dropFirst()
@@ -259,6 +269,7 @@ struct SessionTranscriptView: View {
       }
       return .init(text: ConnectionCopy.sending, busy: true)
     }
+    if !runBusy, historyAllowsControls, contextChanged { return historyIssue }
     if !runBusy, historyAllowsControls, !run.controlsReady, run.providers != .loading {
       // Blocking reason first: without it the arrow just looks dead behind a
       // history notice. A restored choice the Provider no longer offers cannot be
@@ -291,7 +302,6 @@ struct SessionTranscriptView: View {
     else { run.loadSessionProviderControls(providerId: s.providerId, agentProfileId: s.agentProfileId, cwd: s.cwd, force: true) }
   }
 
-
   private func projectName(_ cwd: String?) -> String {
     guard let cwd else { return "" }
     return cwd.split(separator: "/").last.map(String.init) ?? cwd
@@ -313,8 +323,9 @@ struct SessionTranscriptView: View {
       MessageComposer(text: composer.text, attachments: composer.attachments,
                       placeholder: !run.hasConnection ? ConversationCopy.connectedInput : runBusy ? ConversationCopy.busyInput : ConversationCopy.followUpInput,
                       disabled: !run.hasConnection,
-                      sendDisabled: (runBusy && !queueable) || !run.controlsReady || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      sendBlockReason: (runBusy && !queueable) || run.controlsReady ? nil : (run.providerControlsNotice ?? ConnectionCopy.providerControlsUnavailable),
+                      sendDisabled: (runBusy && !queueable) || contextIssue != nil || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      sendBlockReason: runBusy && !queueable ? nil : contextIssue,
+                      onRestoreContext: contextChanged ? reloadProviders : nil,
                       contextLocked: true,
                       modelOptions: run.modelOptions, selectedModelId: run.chosenModelId,
                       modelSelectionIssue: run.modelSelectionIssue,
@@ -322,6 +333,7 @@ struct SessionTranscriptView: View {
                       effortOptions: run.effortOptions, selectedEffort: run.chosenEffort,
                       onEffort: { run.chooseEffort($0) },
                       permissionOptions: run.chosenProvider?.permissions ?? [], selectedPermission: run.permissionMode,
+                      permissionIssue: run.permissionSelectionIssue,
                       onPermission: { run.choosePermission($0) },
                       slashCommands: run.activeSessionIdentity == sessionIdentity && controlsMatch ? run.slashCommands : [],
                       slashCommandsLoading: run.slashCommandsLoading,
@@ -332,12 +344,8 @@ struct SessionTranscriptView: View {
                                            agentProfileId: s.agentProfileId, force: true)
                         }
                       }) {
-        guard let s = session else { return }
-        if run.submitFollowUp(prompt: draft, providerId: s.providerId, agentProfileId: s.agentProfileId,
-                             cwd: s.cwd, resume: s.externalSessionId, attachments: attachments.map(\.wireValue)) {
-          composer.wrappedValue = .init()
-          latestReadRequest += 1
-        }
+        guard let page = sessionIdentity else { return }
+        if model.sendChatDraft(for: page, from: run) { latestReadRequest += 1 }
       }
     }
     .padding(.horizontal, 14).padding(.bottom, 4)
