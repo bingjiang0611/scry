@@ -447,8 +447,11 @@ describe('FleetTransport daemon-to-daemon channel (real TLS + real host authorit
       log: (line) => { client.logs.push(line) }
     })
     cleanups.push(() => reopened.close())
+    expect(reopened.initialConnectionPending(host.machineId)).toBe(false)
     await reopened.start()
+    expect(reopened.initialConnectionPending(host.machineId)).toBe(true)
     await waitUntil(() => reopened.peers().some((peer) => peer.online), 3_000, 'reopened peer online')
+    expect(reopened.initialConnectionPending(host.machineId)).toBe(false)
     expect(await reopened.call(host.machineId, { op: 'echo', afterRestart: true })).toMatchObject({
       from: 'host-machine', peerId: 'client-machine'
     })

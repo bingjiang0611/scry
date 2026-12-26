@@ -180,6 +180,11 @@ interface RetryAfter {
   nextRunAt: number | null
 }
 
+interface SchedulerLoop {
+  startup?: Promise<void>
+  timer?: unknown
+}
+
 function defaultTimer() {
   return {
     setTimeout(callback: () => void, delayMs: number): unknown {
@@ -203,11 +208,15 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
   const report = deps.onError ?? ((error: unknown, context: string) => console.warn(`[fleet-scheduler] ${context}: ${errorText(error)}`))
   const retryAfter = new Map<string, RetryAfter>()
   const dependencyRetries = new Map<string, DependencyRetry>()
-  let running = false
-  let timerHandle: unknown
+  let loop: SchedulerLoop | undefined
   let lastRecheckAt = Number.NEGATIVE_INFINITY
-  let tickFailureBackoffUntil = 0
   let tail: Promise<void> = Promise.resolve()
+  // All timer work shares one serial lane, including dependent and queued launches.
+  let activeCycle: SchedulerLoop | undefined
+
+  function cycleCancelled(): boolean {
+    return activeCycle !== undefined && activeCycle !== loop
+  }
 
   function now(): number {
     return clock.now()
@@ -279,12 +288,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     }
   }
 
-  function arm(): void {
-    if (!running) return
-    if (timerHandle !== undefined) {
-      timer.clearTimeout(timerHandle)
-      timerHandle = undefined
-    }
+  function nextDelay(): number {
     const at = now()
     let earliest = at + recheckIntervalMs
     const activeSchedules = listSchedulesPaged('active')
@@ -303,45 +307,53 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       const target = schedule.nextRunAt <= at ? Math.max(schedule.nextRunAt, retry?.retryAt ?? 0) : schedule.nextRunAt
       if (target < earliest) earliest = target
     }
-    let delay = Math.max(0, Math.min(earliest - at, recheckIntervalMs))
-    if (delay === 0 && tickFailureBackoffUntil > at) {
-      delay = Math.min(tickFailureBackoffUntil - at, recheckIntervalMs)
-    }
-    timerHandle = timer.setTimeout(() => {
-      timerHandle = undefined
-      void onTimer()
+    return Math.max(0, Math.min(earliest - at, recheckIntervalMs))
+  }
+
+  function arm(owner: SchedulerLoop, delay: number): void {
+    const handle = timer.setTimeout(() => {
+      if (loop !== owner || owner.timer !== handle) return
+      delete owner.timer
+      const work = owner.startup ? serial(() => cycle(owner, false)) : start()
+      void work.catch((error) => report(error, 'tick'))
     }, delay)
+    owner.timer = handle
   }
 
-  async function onTimer(): Promise<void> {
-    if (!running) return
+  async function cycle(owner: SchedulerLoop, initial: boolean): Promise<void> {
+    if (loop !== owner) return
+    activeCycle = owner
     try {
-      await serial(tickInternal)
-      tickFailureBackoffUntil = 0
-    } catch (error) {
-      report(error, 'tick')
-      tickFailureBackoffUntil = now() + claimRetryDelayMs
-    }
-    arm()
-  }
-
-  async function start(): Promise<void> {
-    await serial(async () => {
-      if (running) return
-      running = true
-      await recoverInternal()
+      if (initial) await recoverInternal()
+      if (loop !== owner) return
       await tickInternal()
-    })
-    arm()
+      if (loop === owner) arm(owner, nextDelay())
+    } catch (error) {
+      if (loop === owner) {
+        // Recovery and the next deadline both read SQLite. A retry must not need another successful read.
+        if (initial) delete owner.startup
+        arm(owner, Math.min(claimRetryDelayMs, recheckIntervalMs))
+      }
+      throw error
+    } finally {
+      activeCycle = undefined
+    }
   }
 
-  async function stop(): Promise<void> {
-    running = false
-    if (timerHandle !== undefined) {
-      timer.clearTimeout(timerHandle)
-      timerHandle = undefined
-    }
-    await tail.catch(() => undefined)
+  function start(): Promise<void> {
+    const owner: SchedulerLoop = loop ??= {}
+    if (owner.startup) return owner.startup
+    if (owner.timer !== undefined) timer.clearTimeout(owner.timer)
+    delete owner.timer
+    owner.startup = serial(() => cycle(owner, true))
+    return owner.startup
+  }
+
+  function stop(): Promise<void> {
+    const current = loop
+    loop = undefined
+    if (current?.timer !== undefined) timer.clearTimeout(current.timer)
+    return tail
   }
 
   function localClaimAllowsDispatch(run: ScheduleRun, authority = deps.runAuthority(run)): boolean {
@@ -350,6 +362,12 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     if (run.trigger === 'manual' || !claim?.status || claim.localId === undefined) return true
     const state = claim.status(run.id)?.state
     return state?.phase === 'starting' && state.executorId === claim.localId
+  }
+
+  // The first dial is bounded by the transport. Deciding before it finishes can
+  // persist a vote set without the intended executor, even if it connects a moment later.
+  function waitingForVoters(lookup: ScheduleLookup): boolean {
+    return lookup.voterIds.some(id => deps.initialConnectionPending?.(id))
   }
 
   async function claimOccurrence(lookup: ScheduleLookup, occurrenceId: string): Promise<ClaimAcquisition> {
@@ -725,6 +743,12 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
         return
       }
     }
+    // Persist a witnessed dependency before stopping. Recovery only resumes recorded occurrences.
+    if (cycleCancelled()) return
+    if (waitingForVoters(lookup)) {
+      dependencyRetries.set(current.id, { occurrenceId, attempts: priorAttempts, retryAt: at + claimRetryDelayMs })
+      return
+    }
     const owned: OwnedOccurrence = {
       lookup,
       occurrenceId,
@@ -859,7 +883,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
   async function dispatchPendingRun(runId: string, options: { acceptedAt?: number } = {}): Promise<ScheduleRun | null> {
     const current = store.getRun(runId)
     if (!current) return null
-    if (current.status !== 'pending') return current
+    if (current.status !== 'pending' || cycleCancelled()) return current
     const authority = deps.runAuthority(current)
     if (authority.kind === 'executor') return recheckRun(current, authority)
     if (!localClaimAllowsDispatch(current, authority)) return current
@@ -904,6 +928,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
         error: `missed_occurrence:${lateMs}ms_late`
       })
     }
+    if (current.trigger !== 'manual' && waitingForVoters(lookup)) return current
     const schedule = lookup.schedule
     let plan
     try {
@@ -914,12 +939,14 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
         atMs: now()
       })
     } catch (error) {
+      if (cycleCancelled()) return current
       return applyRunOutcome(current.id, {
         status: 'failed',
         endedAt: now(),
         error: `machine_select_failed:${errorText(error)}`
       })
     }
+    if (cycleCancelled()) return current
     const attempts = plan.attempts ?? []
     if (attempts.length === 0) {
       const rejected = (plan.rejected ?? [])
@@ -971,6 +998,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       }
       if (outcome.status === 'not_started') {
         lastError = outcome.reason ?? 'not_started'
+        if (cycleCancelled()) break
         continue
       }
       if (outcome.status === 'started' || outcome.status === 'running') {
@@ -1106,6 +1134,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
   async function processRuns(forceRecheck: boolean): Promise<void> {
     const pending = listRunsPaged({ status: ['pending'] }).filter((run) => run.status === 'pending')
     for (const run of pending) {
+      if (cycleCancelled()) return
       try {
         await dispatchPendingRun(run.id)
       } catch (error) {
@@ -1117,6 +1146,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     lastRecheckAt = at
     const snapshots = listRunsPaged({ status: ['starting', 'running', 'unknown'] })
     for (const snapshot of snapshots) {
+      if (cycleCancelled()) return
       const run = store.getRun(snapshot.id)
       if (!run) continue
       if (run.status !== 'starting' && run.status !== 'running' && run.status !== 'unknown') continue
@@ -1174,6 +1204,16 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     })
   }
 
+  function waitForLaunchBinding(schedule: Schedule, occurrenceId: string): boolean {
+    const run = store.getRun(occurrenceId)
+    if (!run || (run.status !== 'pending' && run.status !== 'starting')) return false
+    // Replication can precede the launch RPC. Only the issuer of an intentional queue
+    // entry may advance the plan before binding the execution.
+    if (waitingInQueue(run) && localClaimAllowsDispatch(run)) return false
+    setRetryAfter(schedule, now() + claimRetryDelayMs)
+    return true
+  }
+
   async function handleDueOccurrence(
     schedule: Schedule,
     scheduledFor: number,
@@ -1190,6 +1230,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     const occurrenceId = ensured.occurrence.occurrenceId
     const origin = scheduleOrigin(schedule.id, occurrenceId)
     const advance = () => {
+      if (waitForLaunchBinding(schedule, occurrenceId)) return
       // Skip intervening past slots, including time spent claiming or launching. Keep a distinct slot due exactly now.
       const after = Math.max(scheduledFor, Math.max(at, now()) - 1)
       return advanceScheduleRun(schedule.id, {
@@ -1284,6 +1325,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
           error: `missed_occurrence:${decision.lateMs}ms_late`
         })
       }
+      if (waitForLaunchBinding(schedule, occurrenceId)) return
       await advance()
       return
     }
@@ -1343,6 +1385,10 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     }
     const decision = decideScheduleTick({ schedule: current, now: at, clock, lateToleranceMs })
     if (decision.kind === 'idle') return
+    if (waitingForVoters(lookup)) {
+      setRetryAfter(current, at + claimRetryDelayMs)
+      return
+    }
     if (decision.kind === 'missed') {
       await handleMissedOccurrence(current, decision, at)
       return
@@ -1351,15 +1397,11 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
   }
 
   async function processSchedules(at: number): Promise<void> {
-    let schedules: Schedule[]
-    try {
-      schedules = listSchedulesPaged('active')
-    } catch (error) {
-      report(error, 'tick.list')
-      return
-    }
+    if (cycleCancelled()) return
+    const schedules = listSchedulesPaged('active')
     pruneRetryAfter(schedules)
     for (const schedule of schedules) {
+      if (cycleCancelled()) return
       const retry = retryAfterFor(schedule)
       if (retry !== undefined && at < retry.retryAt) continue
       try {
@@ -1370,6 +1412,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       }
     }
     for (const schedule of schedules) {
+      if (cycleCancelled()) return
       if (schedule.dependsOn.length === 0) continue
       const retry = dependencyRetries.get(schedule.id)
       if (retry !== undefined && Number.isFinite(retry.retryAt) && at < retry.retryAt) continue

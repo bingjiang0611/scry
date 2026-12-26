@@ -18,6 +18,7 @@
 - 真实 App/IPC：`npm run build && node scripts/electron-security-smoke.mjs --dev-unified-conversation-only`，加 `npm run test:conversation:ipc:prebuilt`。
 - 存档后核对侧栏、归档索引和相关队列都变化；重启后仍在已存档列表，恢复后回到原项目且能继续发送。
 - 删除前预览列出真实范围和共享引用；删除后核对应删记录、侧聊、附件、作品和归档都消失，保留项仍在。
+- 存档设置的批量删除入口和确认框必须明确只处理本机旧版存档。只有统一对话或远程记录时，批量删除不可用。`node scripts/desktop-remote-ui-smoke.mjs --session-lifecycle-only` 核对范围和确认动作。
 - 删除完成后重启再读，确认没有残影或复活；部分失败要显示剩余范围和失败存储，不能显示完整成功。
 - 至少走一次共享副本被保留、引用消失后回收的路径，以及远端不可用/不支持删除的状态。
 

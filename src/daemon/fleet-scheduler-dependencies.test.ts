@@ -250,6 +250,30 @@ describe('fleet scheduler dependency chaining', () => {
     expect(h.claimCalls.decide).toHaveLength(2)
   })
 
+  it('waits for the initial voter dial without spending a dependency claim attempt', async () => {
+    let connecting = true
+    const h = createHarness({
+      now: NOW, claim: true, schedules: [quiet('a'), quiet('b', { dependsOn: ['a'] })],
+      claimRetryDelayMs: 1_000, recheckIntervalMs: 3_600_000
+    })
+    const core = createFleetSchedulerCore({ ...h.deps, initialConnectionPending: id => id === 'mac2' && connecting })
+    const parent = await core.triggerManualRun({ scheduleId: 'a', origin: USER, clientRequestId: 'initial' })
+    h.setRecheck(run => run.id === parent.id ? { status: 'succeeded', endedAt: NOW } : { status: 'running' })
+    await core.recheck()
+    for (let i = 0; i < 4; i++) {
+      h.advance(1_000)
+      await core.tick()
+    }
+    expect(h.claimCalls.decide).toHaveLength(0)
+    expect(bOccurrences(h)).toMatchObject([{ scheduledFor: NOW, runId: null }])
+    connecting = false
+    h.advance(1_000)
+    await core.tick()
+    await core.tick()
+    expect(h.claimCalls.decide).toHaveLength(1)
+    expect(runsOf(h, 'b')).toMatchObject([{ status: 'running', scheduledFor: NOW }])
+  })
+
   it('bounds pending dependency claim retries and records a visible unknown occurrence', async () => {
     const h = createHarness({
       now: NOW,

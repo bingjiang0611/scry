@@ -65,6 +65,11 @@ export async function exerciseOverlays(contents) {
   check(projectMenu.label === '新建会话' && projectMenu.contained, 'Long project name overflowed new-chat menu action: ' + JSON.stringify(projectMenu))
   await click(css('.sb-project-menu button'))
   await wait(`${css('#overlay-probe-host')}.dataset.newChatCwd === '/fixture/long-project' && !${css('.sb-project-menu')}`)
+  // Reveal Skills and MCP before testing modal exits, including clicks during an exit.
+  if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
+    await click(css('.sb-workbench-toggle'))
+    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
+  }
   for (const theme of ['light', 'dark']) {
     await click(css('.sb-settings'))
     await wait(entranceAt('.settings-modal', 180))
@@ -163,10 +168,6 @@ export async function exerciseOverlays(contents) {
   const baseline = await read(layout)
   key('Escape')
   await wait(`${css('.probe-modal')} == null && ${css('.sb-session-menu')} == null`)
-  if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
-    await click(css('.sb-workbench-toggle'))
-    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
-  }
   await click(css('.sb-nav .sb-navitem'))
   await wait(`document.getAnimations().some(animation => animation.id === 'scry-structure' && animation.currentTime < 100) && ${css('#probe-both')}?.closest('.main-content') != null`)
   await click(css('#probe-both'))

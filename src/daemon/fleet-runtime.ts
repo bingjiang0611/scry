@@ -262,6 +262,7 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
     store,
     clock: schedulerClock,
     machines: { select: (input) => machines.select(input) },
+    initialConnectionPending: peerId => transport.initialConnectionPending?.(peerId) ?? false,
     launch: launchController,
     runAuthority(run) {
       // An unbound starting row names an attempt. A definite refusal can move that same run to another target.
@@ -724,7 +725,9 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
     return await schedulerCore.notifyFromRun(caller.runId, request)
   }
 
-  let running = false
+  let phase: 'idle' | 'active' | 'closed' = 'idle'
+  let starting: Promise<void> | undefined
+  let syncing: Promise<void> | undefined
   let syncTimer: ReturnType<typeof setTimeout> | undefined
   const syncIntervalMs = Math.max(10, options.sync?.intervalMs ?? 2000)
 
@@ -739,43 +742,50 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
     return result
   }
 
-  function armSync(): void {
-    if (!running) return
-    if (syncTimer !== undefined) clearTimeout(syncTimer)
-    syncTimer = setTimeout(() => {
-      syncTimer = undefined
-      void (async () => {
-        try {
-          await syncNow()
-        } catch (error) {
-          report(error, 'sync')
-        } finally {
-          armSync()
-        }
-      })()
-    }, syncIntervalMs)
-    ;(syncTimer as { unref?: () => void }).unref?.()
-  }
-
-  async function start(): Promise<void> {
-    if (running) return
-    running = true
-    try {
-      await prepareClaimPlans()
-    } catch (error) {
-      report(error, 'claim.prepare')
-    }
-    await schedulerCore.start()
+  async function syncAndReport(): Promise<void> {
     try {
       await syncNow()
     } catch (error) {
       report(error, 'sync')
     }
-    armSync()
+  }
+
+  function armSync(): void {
+    if (phase !== 'active') return
+    if (syncTimer !== undefined) clearTimeout(syncTimer)
+    syncTimer = setTimeout(() => {
+      syncTimer = undefined
+      if (phase === 'active') syncing = syncAndReport().finally(armSync)
+    }, syncIntervalMs)
+    ;(syncTimer as { unref?: () => void }).unref?.()
+  }
+
+  async function initialize(): Promise<void> {
+    try {
+      await prepareClaimPlans()
+    } catch (error) {
+      report(error, 'claim.prepare')
+    }
+    if (phase !== 'active') return
+    await schedulerCore.start()
+    if (phase === 'active') await syncAndReport()
+  }
+
+  function start(): Promise<void> {
+    if (phase === 'closed') return Promise.reject(new Error('fleet_runtime_closed'))
+    if (starting) return starting
+    if (phase === 'active') return schedulerCore.start()
+    phase = 'active'
+    starting = initialize().finally(() => {
+      starting = undefined
+      // The host logs startup errors. Peer sync must stay available while the scheduler retries.
+      armSync()
+    })
+    return starting
   }
 
   async function stop(): Promise<void> {
-    running = false
+    phase = 'closed'
     if (syncTimer !== undefined) {
       clearTimeout(syncTimer)
       syncTimer = undefined
@@ -786,6 +796,7 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
     } catch (error) {
       report(error, 'close')
     }
+    await Promise.allSettled([starting, syncing])
   }
 
   return {

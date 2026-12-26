@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
 import { recordTerminalWithSink } from '../host-runtime/orchestration/authority-commands'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
@@ -39,6 +39,7 @@ interface Endpoint {
 
 class TestNetwork {
   readonly endpoints = new Map<string, Endpoint>()
+  readonly connecting = new Set<string>()
   private readonly dropReplyOps = new Set<string>()
 
   add(id: string, online = true): void {
@@ -58,6 +59,7 @@ class TestNetwork {
     const self = this.endpoints.get(localId)!
     return {
       localId,
+      initialConnectionPending: (peerId: string) => this.connecting.has(peerId),
       peers: (): readonly FleetTransportPeer[] =>
         [...this.endpoints.values()]
           .filter((endpoint) => endpoint.id !== localId)
@@ -2270,6 +2272,189 @@ describe('fleet runtime composition', () => {
     }
     expect(a.sink.handle.db.prepare('SELECT COUNT(*) AS count FROM orch_p_session').get())
       .toEqual({ count: scenario === 'edited' ? 1 : 2 })
+  })
+
+  it.each(['dial', 'replica', 'offline', 'late'] as const)('recovers a fixed remote run interrupted during selection (%s)', async scenario => {
+    const clock = { now: 1_710_000_000_000 }
+    const network = makeNetwork([A, B])
+    const a = makeInstance(network, A, clock, [A, B])
+    const b = makeInstance(network, B, clock, [A, B])
+    const due = clock.now + 10_000
+    const { schedule } = await a.runtime.desktopPort.request({
+      op: 'schedule.create', clientRequestId: 'startup-peer',
+      draft: {
+        name: 'fixed host', prompt: 'once', trigger: { kind: 'once', at: due },
+        workspace: { kind: 'machine_paths', paths: { [A]: a.workspace, [B]: b.workspace } },
+        placement: { mode: 'fixed', machineIds: [B] }, strict: false,
+        models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+        notification: { policy: 'never', channels: [] }, overlap: 'skip', dependsOn: []
+      }
+    })
+    const scheduleId = schedule.id
+    const history = (instance: Instance) => instance.runtime.desktopPort.request({ op: 'schedule.history', scheduleId })
+    const plan = (instance: Instance) => instance.runtime.desktopPort.request({ op: 'schedule.get', scheduleId })
+    const intents = (instance: Instance) => instance.sink.listEvents().filter(event => event.type === 'run.intent_recorded')
+    await a.runtime.sync()
+    const inbound = network.inbound(B)
+    let selecting = false
+    let resume!: () => void
+    const selected = new Promise<void>(resolve => { resume = resolve })
+    network.endpoints.get(B)!.handler = async (peer, message) => {
+      if ((message as { op: string }).op === 'machine.status') {
+        selecting = true
+        await selected
+      }
+      return inbound(peer, message)
+    }
+    clock.now = due
+    const startup = a.runtime.start()
+    try {
+      await waitForCondition(() => selecting)
+      if (scenario === 'replica') await a.runtime.sync()
+    } finally {
+      const stopped = a.runtime.stop()
+      resume()
+      await Promise.all([startup, stopped])
+      network.endpoints.get(B)!.handler = inbound
+    }
+    expect(intents(b)).toHaveLength(0)
+    a.sink.close()
+    a.db.close()
+    const id = fleetOccurrenceId(scheduleId, due)
+    if (scenario === 'replica') {
+      expect((await history(b)).runs).toMatchObject([{ id, status: 'pending' }])
+      await b.runtime.tick()
+      expect((await plan(b)).schedule).toMatchObject({ state: 'active', revision: schedule.revision, nextRunAt: due })
+    } else {
+      network.setOnline(B, false)
+      network.connecting.add(B)
+    }
+    const reopened = makeInstance(network, A, clock, [A, B], { reopen: a.root })
+    await reopened.runtime.start()
+    if (scenario !== 'replica') {
+      expect((await history(reopened)).runs).toMatchObject([{ id, status: 'pending', machineId: null }])
+      expect((await plan(reopened)).schedule).toMatchObject({ state: 'active', revision: schedule.revision, nextRunAt: due })
+      network.connecting.delete(B)
+      network.setOnline(B, scenario !== 'offline')
+    }
+    clock.now += scenario === 'late' ? 61_000 : 2_000
+    await reopened.runtime.tick()
+    await reopened.runtime.tick()
+    const { runs } = await history(reopened)
+    expect(intents(reopened)).toHaveLength(0)
+    if (scenario === 'offline' || scenario === 'late') {
+      const reason = scenario === 'late' ? 'missed_occurrence' : 'offline'
+      expect(runs).toMatchObject([{ id, status: 'failed', error: expect.stringContaining(reason) }])
+      expect(intents(b)).toHaveLength(0)
+    } else {
+      expect(runs).toMatchObject([{ id, status: 'running', machineId: B, sessionKey: expect.any(String) }])
+      expect(intents(b)).toHaveLength(1)
+      expect(intents(b)[0].sessionKey).toBe(runs[0].sessionKey)
+    }
+    expect((await plan(reopened)).schedule.state).toBe('completed')
+  })
+
+  it.each([false, true])('waits for the first connection before claiming an unstarted fixed run (strict=%s)', async strict => {
+    const clock = { now: 1_710_000_000_000 }
+    const network = makeNetwork([A, B])
+    const a = makeInstance(network, A, clock, [A, B])
+    const b = makeInstance(network, B, clock, [A, B])
+    const due = clock.now + 10_000
+    const { schedule } = await a.runtime.desktopPort.request({
+      op: 'schedule.create', clientRequestId: 'unclaimed',
+      draft: {
+        name: 'fixed host', prompt: 'once', trigger: { kind: 'once', at: due },
+        workspace: { kind: 'machine_paths', paths: { [A]: a.workspace, [B]: b.workspace } },
+        placement: { mode: 'fixed', machineIds: [B] }, strict,
+        models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+        notification: { policy: 'never', channels: [] }, overlap: 'skip', dependsOn: []
+      }
+    })
+    await a.runtime.sync()
+    await a.runtime.stop()
+    a.sink.close()
+    a.db.close()
+    clock.now = due
+    network.setOnline(B, false)
+    network.connecting.add(B)
+    const restarted = makeInstance(network, A, clock, [A, B], { reopen: a.root })
+    const history = () => restarted.runtime.desktopPort.request({ op: 'schedule.history', scheduleId: schedule.id })
+    await restarted.runtime.start()
+    expect.soft((await history()).runs).toHaveLength(0)
+    network.connecting.delete(B)
+    network.setOnline(B, true)
+    const receive = network.inbound(B)
+    let replica: ScheduleRun[] = []
+    network.endpoints.get(B)!.handler = async (peer, message) => {
+      if ((message as { op: string }).op === 'runtime.launch.start') {
+        await b.runtime.sync()
+        replica = (await b.runtime.desktopPort.request({ op: 'schedule.history', scheduleId: schedule.id })).runs
+        await b.runtime.tick()
+      }
+      return receive(peer, message)
+    }
+    clock.now += 2_000
+    await restarted.runtime.tick()
+    await restarted.runtime.tick()
+    expect(replica).toMatchObject([{ status: 'starting', sessionKey: null }])
+    expect((await history()).runs).toMatchObject([{
+      id: fleetOccurrenceId(schedule.id, due), status: 'running', machineId: B, sessionKey: expect.any(String)
+    }])
+    expect(b.sink.listEvents().filter(event => event.type === 'run.intent_recorded')).toHaveLength(1)
+  })
+
+  it('keeps scheduling and peer sync alive after a failed startup read without a second start', async () => {
+    const clock = { now: 1_710_000_000_000 }
+    const network = makeNetwork([A, B])
+    const a = makeInstance(network, A, clock, [A, B], { sync: { intervalMs: 250 } })
+    const b = makeInstance(network, B, clock, [A, B])
+    const { schedule } = await a.runtime.desktopPort.request({
+      op: 'schedule.create', clientRequestId: 'startup-retry',
+      draft: {
+        name: 'startup recovery', prompt: 'once',
+        trigger: { kind: 'once', at: clock.now + 1_000 },
+        workspace: { kind: 'machine_paths', paths: { [A]: a.workspace } },
+        placement: { mode: 'fixed', machineIds: [A] },
+        models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+        notification: { policy: 'never', channels: [] }, overlap: 'skip', dependsOn: []
+      }
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      a.db.exec('CREATE TEMP VIEW fleet_run AS SELECT * FROM temporarily_unavailable')
+      await Promise.all([a.runtime.start(), a.runtime.start()].map((attempt) =>
+        expect(attempt).rejects.toThrow('temporarily_unavailable')
+      ))
+      a.db.exec('DROP VIEW temp.fleet_run')
+      const history = { op: 'schedule.history', scheduleId: schedule.id } as const
+      expect((await a.runtime.desktopPort.request(history)).runs).toEqual([])
+      clock.now += 1_000
+      await vi.advanceTimersByTimeAsync(1_000)
+      const result = await a.runtime.desktopPort.request(history)
+      expect(result.runs).toMatchObject([{ status: 'running', machineId: A, runId: expect.any(String) }])
+      clock.now += 5_000
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect((await b.runtime.desktopPort.request(history)).runs).toEqual(result.runs)
+      expect(a.sink.listEvents().filter((event) => event.type === 'run.intent_recorded')).toHaveLength(1)
+    } finally {
+      await a.runtime.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not start a scheduler or peer sync after shutdown interrupts initialization', async () => {
+    const clock = { now: 1_710_000_000_000 }
+    const network = makeNetwork([A])
+    const a = makeInstance(network, A, clock, [A])
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await Promise.all([a.runtime.start(), a.runtime.stop()])
+      expect(network.endpoints.get(A)?.handler).toBeUndefined()
+      await expect(a.runtime.start()).rejects.toThrow('fleet_runtime_closed')
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('starts and stops cleanly, closing the transport handler', async () => {
