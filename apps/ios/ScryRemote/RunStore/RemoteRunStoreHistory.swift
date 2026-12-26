@@ -8,6 +8,19 @@ extension RemoteRunStore {
   var historyNativeUnavailable: Bool { historyWindow?.sourceWarning == "native_unavailable" }
   var historyPageOffset: Int { historyWindow?.offset ?? 0 }
 
+  static func recentHistory(providerId: String, subscribed: G0Transport.RunHistoryTurnsPage?,
+                            readWithBackground: () async throws -> G0Transport.RunHistoryTurnsPage) async throws
+    -> (page: G0Transport.RunHistoryTurnsPage, background: G0Transport.RunHistoryBackground?) {
+    guard let subscribed else {
+      let page = try await readWithBackground()
+      return (page, page.background)
+    }
+    guard subscribed.background == nil, G0Transport.RunHistoryBackground.supports(providerId: providerId) else {
+      return (subscribed, subscribed.background)
+    }
+    return (subscribed, (try? await readWithBackground())?.background)
+  }
+
   static func historyCacheWriteNotice(_ fallback: String, error: Error) -> String {
     RemoteHistoryCache.isAccessDenied(error)
       ? ConnectionCopy.historyCacheWriteDenied
@@ -156,15 +169,10 @@ extension RemoteRunStore {
               // D6: the newest page also yields the host's cursor for the page before it, which is
               // what "load older" uses from then on.
               let first = try await client.historyFirstPage(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, agentProfileId: agentProfileId)
-              let recent: G0Transport.RunHistoryTurnsPage
-              if let page = first?.page {
-                recent = page
-              } else {
-                recent = try await client.historyTurnsPage(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, before: nil, limit: 3, snapshot: nil, agentProfileId: agentProfileId, includeBackground: true)
-              }
-              var historyBackground = recent.background
-              if historyBackground == nil, G0Transport.RunHistoryBackground.supports(providerId: providerId) {
-                historyBackground = (try? await client.historyTurnsPage(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, before: nil, limit: 3, snapshot: nil, agentProfileId: agentProfileId, includeBackground: true))?.background
+              guard current() else { return }
+              let (recent, historyBackground) = try await Self.recentHistory(providerId: providerId, subscribed: first?.page) {
+                try await client.historyTurnsPage(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId,
+                  before: nil, limit: 3, snapshot: nil, agentProfileId: agentProfileId, includeBackground: true)
               }
               guard current() else { return }
               self.historyBackground = historyBackground

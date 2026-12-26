@@ -138,32 +138,27 @@ function totals(source: UsageAnalytics['totals']): ToolPanelTokenTotals {
   }
 }
 
-function modelBreakdownRows(models: UsageAnalytics['byModel'], providers: UsageAnalytics['byProvider']) {
-  const rows = (models ?? [])
-    .filter(row => String(row.provider) !== 'qoder' && row.model && row.costUsd != null)
-    .map(row => ({
-      provider: String(row.provider),
-      ...(row.agent ? { agent: String(row.agent) } : {}),
-      ...(row.gateway ? { gateway: String(row.gateway) } : {}),
-      model: row.model,
-      costUsd: row.costUsd,
-      turns: row.turns,
-      tokenKnownRows: row.tokenKnownRows,
-      approximate: row.estimatedCostRows > 0 || row.inferredCostRows > 0
-    }))
-  const qoderRows = (providers ?? []).filter(row => String(row.provider) === 'qoder')
-  const qoderCostRows = qoderRows.filter(row => row.costUsd != null)
-  if (qoderCostRows.length > 0) {
-    rows.push({
-      provider: 'qoder',
-      model: null,
-      costUsd: qoderCostRows.reduce((sum, row) => sum + (row.costUsd ?? 0), 0),
-      turns: qoderCostRows.reduce((sum, row) => sum + row.turns, 0),
-      tokenKnownRows: qoderCostRows.reduce((sum, row) => sum + row.tokenKnownRows, 0),
-      approximate: qoderCostRows.some(row => row.estimatedCostRows > 0 || row.inferredCostRows > 0)
-    })
+function panelIdentity(row: UsageAnalytics['byProvider'][number]) {
+  return {
+    provider: row.provider,
+    ...(row.agent ? { agent: row.agent } : {}),
+    ...(row.gateway ? { gateway: row.gateway } : {})
   }
-  return rows.sort((a, b) => (b.costUsd ?? 0) - (a.costUsd ?? 0))
+}
+
+function modelBreakdownRows(models: UsageAnalytics['byModel'], providers: UsageAnalytics['byProvider']) {
+  const sources = [
+    ...(models ?? []).filter(row => row.provider !== 'qoder' && row.model),
+    ...(providers ?? []).filter(row => row.provider === 'qoder')
+  ]
+  return sources.flatMap(row => row.costUsd == null ? [] : [{
+    ...panelIdentity(row),
+    model: row.provider === 'qoder' ? null : row.model,
+    costUsd: row.costUsd,
+    turns: row.turns,
+    tokenKnownRows: row.tokenKnownRows,
+    approximate: row.estimatedCostRows > 0 || row.inferredCostRows > 0
+  }]).sort((a, b) => b.costUsd - a.costUsd)
 }
 
 export function shapeAnalyticsPanel(analytics: UsageAnalytics, now = Date.now()): ToolPanelPayload {
@@ -186,9 +181,7 @@ export function shapeAnalyticsPanel(analytics: UsageAnalytics, now = Date.now())
         outputTokens: row.outputTokens
       })),
       byProvider: providers.slice(0, TOOL_PANEL_PROVIDER_ROWS).map(row => ({
-        provider: String(row.provider),
-        ...(row.agent ? { agent: String(row.agent) } : {}),
-        ...(row.gateway ? { gateway: String(row.gateway) } : {}),
+        ...panelIdentity(row),
         costUsd: row.costUsd,
         inputTokens: row.inputTokens,
         outputTokens: row.outputTokens,

@@ -118,20 +118,27 @@ describe('tool panel shaping', () => {
     expect(panel.analytics?.byProvider[0]).toMatchObject({ provider: 'openai', agent: 'pi', gateway: 'gw-0' })
   })
 
-  it('aggregates identity-split qoder provider rows into one qoder model row', () => {
+  it('keeps each priced qoder identity and its own estimates without counting models twice', () => {
     const panel = shapeAnalyticsPanel(analytics({
+      totals: aggregate({ costUsd: 9.875 }),
       byModel: [
         { provider: 'qoder', agent: 'qoder', model: null, ...aggregate({ costUsd: 9 }) },
-        { provider: 'qoder', agent: 'pi', gateway: 'qoder', model: null, ...aggregate({ costUsd: 0.025 }) }
-      ] as never,
+        { provider: 'qoder', agent: 'rotom', gateway: 'qoder', model: 'qoder-model', ...aggregate({ costUsd: 0.5 }) }
+      ],
       byProvider: [
-        { provider: 'qoder', agent: 'qoder', ...aggregate({ costUsd: 9, turns: 110, tokenKnownRows: 2 }) },
-        { provider: 'qoder', agent: 'pi', gateway: 'qoder', ...aggregate({ costUsd: 0.025, turns: 4, tokenKnownRows: 1, estimatedCostRows: 1 }) }
-      ] as never
-    }))
-    expect(panel.analytics?.byModel).toEqual([{
-      provider: 'qoder', model: null, costUsd: 9.025, turns: 114, tokenKnownRows: 3, approximate: true
-    }])
+        { provider: 'qoder', agent: 'qoder', model: null, ...aggregate({ costUsd: 9, turns: 110, tokenKnownRows: 2 }) },
+        { provider: 'qoder', agent: 'pi', gateway: 'qoder', model: null, ...aggregate({ costUsd: 0.25, turns: 4, tokenKnownRows: 1, estimatedCostRows: 1 }) },
+        { provider: 'qoder', agent: 'rotom', gateway: 'other', model: null, ...aggregate({ costUsd: 0.125, turns: 2, tokenKnownRows: 0, inferredCostRows: 2 }) },
+        { provider: 'qoder', agent: 'rotom', gateway: 'qoder', model: null, ...aggregate({ costUsd: 0.5, turns: 5, tokenKnownRows: 3 }) }
+      ]
+    })).analytics!
+    expect(panel.byModel).toEqual([
+      { provider: 'qoder', agent: 'qoder', model: null, costUsd: 9, turns: 110, tokenKnownRows: 2, approximate: false },
+      { provider: 'qoder', agent: 'rotom', gateway: 'qoder', model: null, costUsd: 0.5, turns: 5, tokenKnownRows: 3, approximate: false },
+      { provider: 'qoder', agent: 'pi', gateway: 'qoder', model: null, costUsd: 0.25, turns: 4, tokenKnownRows: 1, approximate: true },
+      { provider: 'qoder', agent: 'rotom', gateway: 'other', model: null, costUsd: 0.125, turns: 2, tokenKnownRows: 0, approximate: true }
+    ])
+    expect(panel.byModel.reduce((sum, row) => sum + row.costUsd!, 0)).toBe(panel.totals.costUsd)
   })
 
   it('keeps qoder model cost, turns and tokens on the same cost-known rows', () => {
@@ -142,7 +149,7 @@ describe('tool panel shaping', () => {
       ] as never
     }))
     expect(panel.analytics?.byModel).toEqual([{
-      provider: 'qoder', model: null, costUsd: 9, turns: 110, tokenKnownRows: 2, approximate: false
+      provider: 'qoder', agent: 'qoder', model: null, costUsd: 9, turns: 110, tokenKnownRows: 2, approximate: false
     }])
     expect(panel.analytics?.byProvider.map(row => [row.agent, row.costUsd, row.turns])).toEqual([
       ['qoder', 9, 110],
@@ -172,7 +179,7 @@ describe('tool panel shaping', () => {
       ] as never
     }))
     expect(panel.analytics?.byModel).toEqual([{
-      provider: 'qoder', model: null, costUsd: 0, turns: 4, tokenKnownRows: 2, approximate: false
+      provider: 'qoder', agent: 'qoder', model: null, costUsd: 0, turns: 4, tokenKnownRows: 2, approximate: false
     }])
   })
 

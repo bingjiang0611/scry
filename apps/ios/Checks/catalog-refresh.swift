@@ -3,6 +3,55 @@ import RemoteTransport
 
 @main
 struct CatalogRefreshChecks {
+  @MainActor static func recentHistoryChecks() async throws -> [(String, Bool)] {
+    var checks: [(String, Bool)] = []
+    let plain = G0Transport.RunHistoryTurnsPage(turns: [], offset: 0, totalTurns: 0, hasOlder: false,
+      snapshot: "first", source: "indexed_archive", completeness: "complete")
+    for provider in ["pi", "rotom"] {
+      var reads = 0
+      let network = try await RemoteRunStore.recentHistory(providerId: provider, subscribed: nil) {
+        reads += 1
+        return plain
+      }
+      checks.append(("history.\(provider).emptyBackgroundReadOnce",
+        reads == 1 && network.page == plain && network.background == nil))
+      let summary = G0Transport.RunHistoryBackground(source: provider, state: "working", count: 1, tasks: [], truncated: false)
+      let withSummary = G0Transport.RunHistoryTurnsPage(turns: [], offset: 0, totalTurns: 0, hasOlder: false,
+        snapshot: "second", source: "indexed_archive", completeness: "complete", background: summary)
+      reads = 0
+      let first = try await RemoteRunStore.recentHistory(providerId: provider, subscribed: plain) {
+        reads += 1
+        return withSummary
+      }
+      checks.append(("history.\(provider).supplementKeepsSubscribedPage",
+        reads == 1 && first.page == plain && first.background == summary))
+      reads = 0
+      let complete = try await RemoteRunStore.recentHistory(providerId: provider, subscribed: withSummary) {
+        reads += 1
+        return plain
+      }
+      checks.append(("history.\(provider).inlineSummarySkipsRead",
+        reads == 0 && complete.page == withSummary && complete.background == summary))
+      let partial = try await RemoteRunStore.recentHistory(providerId: provider, subscribed: plain) {
+        throw URLError(.timedOut)
+      }
+      checks.append(("history.\(provider).supplementFailureKeepsHistory", partial.page == plain && partial.background == nil))
+    }
+    var otherReads = 0
+    _ = try await RemoteRunStore.recentHistory(providerId: "codex", subscribed: plain) {
+      otherReads += 1
+      return plain
+    }
+    checks.append(("history.noBackgroundSupportSkipsRead", otherReads == 0))
+    do {
+      _ = try await RemoteRunStore.recentHistory(providerId: "rotom", subscribed: nil) { throw URLError(.timedOut) }
+      checks.append(("history.requiredReadFails", false))
+    } catch let error as URLError {
+      checks.append(("history.requiredReadFails", error.code == .timedOut))
+    }
+    return checks
+  }
+
   @MainActor static func main() async {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("scry-catalog-check-" + UUID().uuidString)
     var failures = 0
@@ -65,6 +114,7 @@ struct CatalogRefreshChecks {
         + RemoteRunStore.selfTestHomeRecovery(directory: directory.appendingPathComponent("recovery"))
         + RemoteRunStore.selfTestInteractionState()
         + RemoteRunStore.selfTestModelSelection()
+        + recentHistoryChecks()
         + snapshotChecks + tlsChecks + targetErrorChecks
       for (name, passed) in checks {
         print("\(passed ? "PASS" : "FAIL") catalog.\(name)")
