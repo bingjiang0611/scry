@@ -1,9 +1,11 @@
+import type { SessionDelegateRequest, SessionDelegateResult } from '../../../shared/session-delegation'
 import type {
   AgentCallerIdentity,
   SessionMessageErrorCode,
   SessionMessageRequest,
   SessionMessageResult
 } from '../../../shared/session-messaging'
+import type { DelegationReadResult, DelegationWaitResult } from '../../../shared/session-delegation-delivery'
 import type { FleetPortForCaller } from './fleet'
 
 export type SessionView = 'turns' | 'activity'
@@ -125,32 +127,55 @@ export interface SessionInterruptOutcome {
   status: 'interrupt_requested' | 'no_active_run' | 'cancelled' | 'failed' | 'settled'
   seq: number
   cancelledRunIds?: readonly string[]
+  wakeCancelled?: number
 }
 
 export type SessionInterruptReply =
   | { status: 'accepted'; result: SessionInterruptOutcome }
   | { status: 'rejected'; code: SessionMessageErrorCode; message: string }
 
+export type SessionInterruptInput =
+  | {
+      caller: AgentCallerIdentity
+      taskId: string
+      scope: 'run'
+    }
+  | {
+      caller: AgentCallerIdentity
+      sessionKey: string
+      runId?: string
+      reason?: string
+      scope: 'run' | 'session'
+    }
+
 /**
  * A's write interface. C calls it and reports what it answered: whether a target may be messaged,
  * and whether an agent actor may issue the command at all, is decided by the orchestration core.
  */
 export interface SessionMessageCommands {
+  delegate?(input: { caller: AgentCallerIdentity; request: SessionDelegateRequest; signal?: AbortSignal }): Promise<SessionDelegateResult>
   send(input: { caller: AgentCallerIdentity; request: SessionMessageRequest }): Promise<SessionMessageResult>
-  interrupt(input: {
+  interrupt(input: SessionInterruptInput): Promise<SessionInterruptReply>
+  readTask?(input: {
     caller: AgentCallerIdentity
-    sessionKey: string
-    runId?: string
-    reason?: string
-    scope: 'run' | 'session'
-  }): Promise<SessionInterruptReply>
+    taskId: string
+    maxCharsPerItem: number
+    textOffset?: number
+    signal?: AbortSignal
+  }): Promise<DelegationReadResult | { error: { code: SessionMessageErrorCode; message: string } }>
+  waitTask?(input: {
+    caller: AgentCallerIdentity
+    taskId: string
+    timeoutMs: number
+    signal?: AbortSignal
+  }): Promise<DelegationWaitResult | { error: { code: SessionMessageErrorCode; message: string } }>
 }
 
 export interface SessionGroupDeps {
   requests?: (caller: string, sessionKey?: string) => unknown[]
   source: SessionToolSource
   commands: SessionMessageCommands
-  /** Remote path for the optional `machineId` argument; absent keeps every call local. */
+  /** Session-key requests with a machineId require this port. Delegated task IDs are local. */
   fleetPortForCaller?: FleetPortForCaller
   now?: () => number
 }

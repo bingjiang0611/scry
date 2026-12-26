@@ -152,4 +152,18 @@ describe('background work attribution', () => {
     )
     expect(html).toContain('worker')
   })
+
+  it('shows Rotom background work on its own run with Rotom attribution', () => {
+    const rotomWork = { ...work, providerId: 'rotom' as const }
+    const html = renderToStaticMarkup(
+      <AssistantTurn
+        turn={{ runId: 'origin-run', userText: 'launch', done: true, items: recorded('origin-run') }}
+        selectedId={null}
+        onSelect={() => {}}
+        backgroundWorkOverride={rotomWork}
+      />
+    )
+    expect(html).toContain('worker')
+    expect(html).toContain('Rotom')
+  })
 })

@@ -10,6 +10,7 @@ import { piEvent } from './pi-rpc'
 
 export interface PiNativeTurnMeta {
   profileId: string
+  providerId?: import('../../shared/provider').ProviderId
   cwd: string | undefined
   sessionId: string
   continuationKey?: string
@@ -60,7 +61,7 @@ export function attachPiNativeTurns(
       rpc.notify({ type: 'abort' })
     })
     if (!binding) return true
-    native = { binding, ctx: createContext(rpc, binding), meta }
+    native = { binding, ctx: createContext(rpc, binding, meta), meta }
     rpc.bindObserver?.({
       sessionId: identity.sessionId,
       runId: binding.runId,
@@ -96,7 +97,7 @@ function emitNativeUsageResult(
   const usage = ctx.usage
   const hasCost = usage.allCostKnown && usage.byModel.size > 0
   ctx.request.emit(piEvent(ctx.request.runId, {
-    kind: 'harness', stage: 'result',
+    kind: 'harness', stage: 'result', providerId: meta.providerId ?? 'pi',
     tokensIn: usage.input, tokensOut: usage.output,
     cacheReadTokens: usage.allCacheUsageKnown ? usage.cacheRead : undefined,
     cacheCreationTokens: usage.allCacheUsageKnown ? usage.cacheWrite : undefined,
@@ -125,7 +126,7 @@ function emitNativeUsageResult(
   }))
 }
 
-function createContext(rpc: PiRpcProcess, binding: PiNativeTurnBinding): PiEventHandlerContext {
+function createContext(rpc: PiRpcProcess, binding: PiNativeTurnBinding, meta: PiNativeTurnMeta): PiEventHandlerContext {
   const usage: UsageAggregate = {
     input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, cost: 0,
     allCostKnown: true, allCacheUsageKnown: true, byModel: new Map()
@@ -139,7 +140,17 @@ function createContext(rpc: PiRpcProcess, binding: PiNativeTurnBinding): PiEvent
       runId: input.runId, questionId: input.questionId, behavior: 'cancelled'
     })
   }
-  const state: PiRunState = { stopped: false }
+  const state: PiRunState = { stopped: false, providerId: meta.providerId ?? 'pi' }
+  let assistantMessageSequence = 0
+  let assistantMessageId: string | undefined
+  const nextAssistantMessageId = (message: JsonRecord): string => {
+    const upstreamId = typeof message.id === 'string' && message.id.trim() ? message.id.trim() : undefined
+    return upstreamId ? `pi:${upstreamId}` : `pi:${binding.runId}:assistant-${++assistantMessageSequence}`
+  }
+  const currentAssistantMessageId = (message: JsonRecord = {}): string => {
+    assistantMessageId ??= nextAssistantMessageId(message)
+    return assistantMessageId
+  }
   return {
     rpc, request, state,
     emitBackground: binding.background ?? (() => undefined),
@@ -149,15 +160,11 @@ function createContext(rpc: PiRpcProcess, binding: PiNativeTurnBinding): PiEvent
     backgroundPendingAtSettle: false, backgroundSettled: () => undefined,
     agentStarted: false, steerCapabilityEmitted: false, steerPending: false,
     streamedText: false, streamedThinking: false, assistantToolCallIds: new Set(),
-    toolTermination: undefined, assistantMessageId: undefined, assistantFirstContentAtMs: undefined,
-    nextAssistantMessageId: (message: JsonRecord) => {
-      const id = typeof message.id === 'string' && message.id.trim() ? message.id.trim() : binding.runId
-      return `pi:${id}`
-    },
-    currentAssistantMessageId: (message: JsonRecord = {}) => {
-      const id = typeof message.id === 'string' && message.id.trim() ? message.id.trim() : binding.runId
-      return `pi:${id}`
-    },
+    toolTermination: undefined, assistantFirstContentAtMs: undefined,
+    get assistantMessageId() { return assistantMessageId },
+    set assistantMessageId(value: typeof assistantMessageId) { assistantMessageId = value },
+    nextAssistantMessageId,
+    currentAssistantMessageId,
     usage, modelContextWindows: new Map(), extensionCommand: undefined, extensionCommandError: undefined,
     historyReaderReady: false, questionnaires: new Map(), stagedCustomAnswer: undefined,
     abortController: new AbortController(), toolNames: new Map(), toolStarts: new Map()

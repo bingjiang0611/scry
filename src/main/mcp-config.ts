@@ -135,7 +135,7 @@ export function providerMcpConfigPaths(
   if (providerId === 'antigravity') {
     return antigravityMcpConfigPaths(cwd, homeDir, env)
   }
-  if (providerId === 'pi') return []
+  if (providerId === 'pi' || providerId === 'rotom') return []
   const configured = env.OPENCODE_CONFIG?.trim()
   const configHome = absoluteConfigRoot(env.XDG_CONFIG_HOME, join(homeDir, '.config'), cwd)
   return [

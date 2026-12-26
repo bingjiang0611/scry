@@ -1,4 +1,6 @@
 import type Database from 'better-sqlite3'
+import { legacyRotomSuccessor } from '../../shared/legacy-rotom'
+import { correctHandoffSynced } from './provider-session-records'
 import { OrchestrationStoreError } from './types'
 
 export interface NativeIdentityKey {
@@ -167,6 +169,8 @@ export function projectSessionBinding(
     cwd: string | null
     catalog: unknown
     at: number
+    /** Verified Pi profile a managed migration continues; never inferred from profile names. */
+    legacyRotomFrom?: string
   }
 ): void {
   const catalog = input.catalog as { nativeSessionId?: unknown } | null | undefined
@@ -181,7 +185,34 @@ export function projectSessionBinding(
   // A tombstoned conversation stays tombstoned; a fresh identity must not revive it.
   if (rows.some((row) => row.deleted_at !== null)) return
   const current = rows.find((row) => row.is_current === 1)
-  if (current?.native_id === nativeId) return
+  const legacyTransition = current !== undefined && current.native_id === nativeId
+    && current.cwd === cwd
+    && legacyRotomSuccessor(
+      { providerId: current.provider, agentProfileId: current.profile },
+      { providerId: provider, agentProfileId: profile },
+      input.legacyRotomFrom ? new Set([input.legacyRotomFrom]) : new Set()
+    )
+  if (current?.native_id === nativeId && !legacyTransition) return
+  if (legacyTransition) {
+    // The same verified runtime continues the native session under its Rotom identity. Keep the
+    // legacy row for traceable history, move `is_current`, and never rewrite it in reverse.
+    // A tombstoned or differently owned identity must not be revived or silently reassigned.
+    const existing = db.prepare(
+      'SELECT session_key, deleted_at FROM orch_binding WHERE provider = ? AND profile = ? AND cwd = ? AND native_id = ? LIMIT 1'
+    ).get(provider, profile, cwd, nativeId) as { session_key: string; deleted_at: number | null } | undefined
+    if (existing) {
+      if (existing.deleted_at === null && existing.session_key === input.sessionKey) {
+        markCurrentBinding(db, input.sessionKey, { provider, profile, cwd, nativeId })
+      }
+      return
+    }
+    const inserted = db.prepare(
+      `INSERT OR IGNORE INTO orch_binding (provider, profile, cwd, native_id, session_key, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(provider, profile, cwd, nativeId, input.sessionKey, input.at)
+    if (inserted.changes === 1) markCurrentBinding(db, input.sessionKey, { provider, profile, cwd, nativeId })
+    return
+  }
   const taken = db.prepare(
     'SELECT 1 FROM orch_binding WHERE provider = ? AND profile = ? AND cwd = ? AND native_id = ? LIMIT 1'
   ).get(provider, profile, cwd, nativeId)
@@ -195,9 +226,14 @@ export function projectSessionBinding(
   markCurrentBinding(db, input.sessionKey, { provider, profile, cwd, nativeId })
   if (!current) return
   // The old identity could not be resumed, so a cursor claiming it already synced history would
-  // let a later handoff to that identity skip it. The live session records its own cursor. The
-  // cursor key is the whole binding, so only this identity's row is dropped.
-  db.prepare(
-    'DELETE FROM orch_handoff_cursor WHERE provider = ? AND profile = ? AND cwd = ? AND native_session_id = ?'
-  ).run(current.provider, current.profile ?? '', current.cwd ?? '', current.native_id)
+  // let a later handoff to that identity skip it. The live session records its own cursor. Drop
+  // only this identity's cursor together with its verified legacy Rotom alias.
+  correctHandoffSynced(db, {
+    provider: current.provider,
+    profile: current.profile ?? '',
+    cwd: current.cwd ?? '',
+    nativeSessionId: current.native_id,
+    sessionKey: input.sessionKey,
+    syncedThroughOrdinal: 0
+  })
 }

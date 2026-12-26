@@ -41,11 +41,6 @@ export function useConversationHostQueue(input: {
     sessionId: conversation.id,
     refresh,
     beginEdit,
-    steerQueued: async (runId, live) => {
-      const steerQueuedRun = window.scry.steerQueuedRun
-      if (typeof steerQueuedRun !== 'function') return { ok: false, reason: 'stale_preload' }
-      return await steerQueuedRun({ runId, liveRunId: live, messageId: runId })
-    },
     requeueQueued: async (runId) => await window.scry.releaseQueuedRun(runId),
     liveRunId: () => activeRunId ?? null,
     setError

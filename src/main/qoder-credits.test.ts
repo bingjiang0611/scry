@@ -82,6 +82,70 @@ describe('Qoder native Credits projection', () => {
     expect(wrongRuntime[0].evidence.credits).toBeNull()
   })
 
+  it('reads legacy pi:rotom Credits from its rotom_ file without attributing plain Pi turns', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'scry-legacy-rotom-credits-'))
+    roots.push(root)
+    const piSessionRoot = join(root, 'sessions')
+    const directory = join(piSessionRoot, `--${root.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`)
+    const userDataDir = join(root, 'userData')
+    mkdirSync(directory, { recursive: true })
+    const legacyScope = { ...scope, cwd: root, providerId: 'pi' as const, hasUsdCost: 0 }
+    const plainScope = { ...scope, cwd: root, runId: 'run-2', providerId: 'pi' as const, hasUsdCost: 0 }
+    for (const [item, agentProfileId, providerTurnId] of [
+      [legacyScope, 'pi:rotom', 'u1'], [plainScope, null, 'u2']
+    ] as const) {
+      expect(upsertTraceArchiveTurn({
+        ...item, userDataDir, providerId: 'pi', runtimeProvider: 'pi_rpc',
+        turn: { runId: item.runId, providerTurnId, userText: 'credit identity', done: true, agentProfileId, items: [] }
+      })).toBe(true)
+    }
+    const creditsFile = (credits: number, requestId: string, providerTurnId: string) => text([
+      { type: 'session', version: 3, id: sessionId, cwd: root },
+      { type: 'message', id: providerTurnId, parentId: null, message: { role: 'user' } },
+      { type: 'custom', id: `c-${requestId}`, parentId: providerTurnId, customType: 'qoder-credit-observation-v1', data: {
+        version: 1, sessionId, requestId, modelId: 'ultimate', status: 'reported', outcome: 'complete', credits, billable: true
+      } },
+      { type: 'message', id: `a-${requestId}`, parentId: `c-${requestId}`, message: { role: 'assistant', provider: 'qoder' } }
+    ])
+    writeFileSync(join(directory, `rotom_${sessionId}.jsonl`), creditsFile(2.5, 'legacy', 'u1'))
+    writeFileSync(join(directory, `2026-09-09_${sessionId}.jsonl`), creditsFile(9, 'plain', 'u2'))
+    const args = { scopes: [legacyScope, plainScope], userDataDir, piSessionRoot, projectsDir: join(root, 'unused-qoder') }
+    const rows = await readQoderCreditRows(args)
+    expect(rows.map((row) => [row.runId, row.evidence.credits])).toEqual([['run-1', 2.5], ['run-2', 9]])
+    expect((await readQoderCreditRows({ ...args, scopes: [legacyScope] }))[0].evidence.credits).toBe(2.5)
+    expect((await readQoderCreditRows({ ...args, scopes: [plainScope] }))[0].evidence.credits).toBe(9)
+  })
+
+  it('reads Rotom custom metering under Rotom identity without mixing it with Pi', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'scry-rotom-credits-'))
+    roots.push(root)
+    const piSessionRoot = join(root, 'sessions')
+    const directory = join(piSessionRoot, `--${root.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`)
+    const userDataDir = join(root, 'userData')
+    mkdirSync(directory, { recursive: true })
+    const scopes = [{ ...scope, cwd: root, providerId: 'rotom' as const, hasUsdCost: 0 }]
+    expect(upsertTraceArchiveTurn({
+      ...scopes[0], userDataDir, providerId: 'rotom', runtimeProvider: 'pi_rpc',
+      turn: { runId: 'run-1', providerTurnId: 'u1', userText: 'rotom', done: true, items: [] }
+    })).toBe(true)
+    const file = join(directory, `2026-09-09_${sessionId}.jsonl`)
+    writeFileSync(file, text([
+      { type: 'session', version: 3, id: sessionId, cwd: root },
+      { type: 'message', id: 'u1', parentId: null, message: { role: 'user' } },
+      { type: 'custom', id: 'c1', parentId: 'u1', customType: 'qoder-credit-observation-v1', data: {
+        version: 1, sessionId, requestId: 'r1', modelId: 'ultimate', status: 'reported',
+        outcome: 'complete', credits: 1.5, billable: true
+      } },
+      { type: 'message', id: 'a1', parentId: 'c1', message: { role: 'assistant', provider: 'qoder' } }
+    ]))
+    const args = { scopes, userDataDir, piSessionRoot, projectsDir: join(root, 'unused-qoder') }
+    const rows = await readQoderCreditRows(args)
+    expect(rows[0].evidence).toMatchObject({ source: 'pi_qoder_credit_observation', credits: 1.5,
+      knownRequests: 1, missingRequests: 0, matchedTurns: 1 })
+    const piScope = { ...scopes[0], providerId: 'pi' as const }
+    expect((await readQoderCreditRows({ ...args, scopes: [piScope] }))[0].evidence.credits).toBeNull()
+  })
+
   it('retains unavailable coverage when a Pi scan reaches its session budget', async () => {
     const root = mkdtempSync(join(tmpdir(), 'scry-pi-credit-budget-'))
     roots.push(root)

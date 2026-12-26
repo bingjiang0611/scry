@@ -2,7 +2,7 @@
 // denied before any Provider run. Split from host-controller.ts by responsibility.
 import { RemoteRunDenied } from './remote-run-policy'
 import { decodedBase64ByteLength, isAgentPermissionMode, isSupportedImageMimeType } from '../../shared/runtime'
-import { normalizeAgentStartRequest } from '../../shared/runtime-provider'
+import { normalizeAgentStartRequest, runtimeProviderForAgentId } from '../../shared/runtime-provider'
 import type { AgentStartRequest } from '../../shared/runtime'
 import type { WorkspaceStartSelection } from '../../shared/workspace-selection'
 import { parseWorkspaceStartSelection } from '../../shared/workspace-selection-input'
@@ -128,6 +128,13 @@ export function parseRouting(detail: string | undefined, scope: 'local' | 'remot
   if (routing.permissionMode !== undefined && !isAgentPermissionMode(routing.permissionMode)) {
     throw new RemoteRunDenied('invalid_target')
   }
+  if (routing.runtimeProvider !== undefined) {
+    const expectedRuntime = runtimeProviderForAgentId(routing.providerId)
+    if (typeof routing.runtimeProvider !== 'string' || routing.runtimeProvider.length === 0 || routing.runtimeProvider.length > 64 ||
+        !expectedRuntime || routing.runtimeProvider !== expectedRuntime) {
+      throw new RemoteRunDenied('invalid_target')
+    }
+  }
   if (routing.attachmentPeer !== undefined && (typeof routing.attachmentPeer !== 'string' || !SHA256.test(routing.attachmentPeer))) throw new RemoteRunDenied('invalid_target')
   // A fresh session in a prepared workspace (switch, new or existing worktree): the
   // selection is parsed here and prepared by the host under the ledger run's identity,
@@ -139,7 +146,12 @@ export function parseRouting(detail: string | undefined, scope: 'local' | 'remot
   // Turn boundaries (edit-last-message fork / restart) do travel, but only from the
   // App, and through the App's own schema: the shared normalizer is the single place
   // that decides whether a boundary is trustworthy.
-  const boundary = local && (routing.forkLastTurn !== undefined || routing.restartLastTurn !== undefined)
+  const editing = routing.forkLastTurn !== undefined || routing.restartLastTurn !== undefined
+  if (editing && (!local || workspace || routing.conversation !== undefined ||
+    (routing.resume !== undefined && routing.resume !== routing.expectedExternalSessionId))) {
+    throw new RemoteRunDenied('invalid_target')
+  }
+  const boundary = editing
     ? normalizeAgentStartRequest({
         prompt: typeof routing.prompt === 'string' ? routing.prompt : '',
         providerId: routing.providerId as AgentStartRequest['providerId'],
@@ -163,6 +175,7 @@ export function parseRouting(detail: string | undefined, scope: 'local' | 'remot
     ...(typeof routing.modelProviderId === 'string' ? { modelProviderId: routing.modelProviderId } : {}),
     ...(typeof routing.effort === 'string' ? { effort: routing.effort } : {}),
     ...(isAgentPermissionMode(routing.permissionMode) ? { permissionMode: routing.permissionMode } : {}),
+    ...(typeof routing.runtimeProvider === 'string' ? { runtimeProvider: routing.runtimeProvider } : {}),
     ...(workspace ? { workspace } : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(typeof routing.resume === 'string' && routing.resume.length > 0 && routing.resume.length <= 128 ? { resume: routing.resume } : {}),

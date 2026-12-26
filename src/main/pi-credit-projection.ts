@@ -1,6 +1,7 @@
 import { creditUsageEvidence, isCreditUsageEvidence, type CreditUsageEvidence } from '../shared/credit-usage'
 import type { LoadedSessionTurn } from '../shared/session-history'
 import type { TraceEvent } from '../shared/trace'
+import type { ProviderId } from '../shared/provider'
 import { readPiCreditRequests } from './pi-credit-reader'
 
 export async function readPiCreditUsage(args: {
@@ -9,6 +10,8 @@ export async function readPiCreditUsage(args: {
   turns: Array<{ runId: string; providerTurnId?: string }>
   sessionFile?: string
   sessionRoot?: string
+  providerId?: 'pi' | 'rotom'
+  legacyRotom?: boolean
 }): Promise<Map<string, CreditUsageEvidence>> {
   const evidence = new Map<string, CreditUsageEvidence>()
   if (!args.turns.length) return evidence
@@ -32,23 +35,25 @@ export async function readPiCreditUsage(args: {
 
 export async function enrichPiHistoryCredits(
   turns: LoadedSessionTurn[],
-  identity: { cwd: string; sessionId: string; sessionRoot?: string }
+  identity: { cwd: string; sessionId: string; sessionRoot?: string; providerId?: 'pi' | 'rotom'; legacyRotom?: boolean }
 ): Promise<LoadedSessionTurn[]> {
   const pending = turns.filter((turn) => turn.runId && turn.providerTurnId &&
     !turn.items.some((event) => isCreditUsageEvidence(event.creditUsage) && event.creditUsage.value?.amount != null) &&
     turn.items.some((event) => event.upstreamProvider === 'qoder' || event.contextProvider === 'qoder' ||
       event.creditUsage?.value?.provider === 'qoder' || event.modelUsage?.some((row) => row.upstreamProvider === 'qoder')))
+  const providerId: ProviderId = identity.providerId ?? 'pi'
   const evidence = await readPiCreditUsage({
-    cwd: identity.cwd, sessionId: identity.sessionId, sessionRoot: identity.sessionRoot,
+    cwd: identity.cwd, sessionId: identity.sessionId, sessionRoot: identity.sessionRoot, providerId,
+    ...(identity.legacyRotom ? { legacyRotom: true } : {}),
     turns: pending.map((turn) => ({ runId: turn.runId!, providerTurnId: turn.providerTurnId }))
   })
   return turns.map((turn) => {
     const creditUsage = turn.runId && evidence.get(turn.runId)
     if (!creditUsage) return turn
-    const id = `${turn.runId}:pi-credit-usage`
+    const id = `${turn.runId}:${providerId}-credit-usage`
     const event: TraceEvent = {
       id, runId: turn.runId!, ts: turn.items.at(-1)!.ts,
-      kind: 'harness', stage: 'credit_usage', providerId: 'pi', runtimeProvider: 'pi_rpc', creditUsage
+      kind: 'harness', stage: 'credit_usage', providerId, runtimeProvider: 'pi_rpc', creditUsage
     }
     return { ...turn, items: [...turn.items.filter((item) => item.id !== id), event] }
   })

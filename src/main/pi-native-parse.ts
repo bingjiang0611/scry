@@ -23,11 +23,9 @@ export interface NativeEntry {
   }
 }
 
-const recoveryNotice = '来自 Pi 原生会话记录；Scry 运行归档缺失，终态、审批、用量与文件变更未核对。'
-
 // Native entry IDs describe the session tree, not Scry run IDs. Walk the current
 // leaf ancestry so abandoned branches do not leak into the displayed timeline.
-export function parsePiNativeHistory(content: string, identity: { sessionId: string; cwd: string }): LoadedSessionTurn[] {
+export function parsePiNativeHistory(content: string, identity: { sessionId: string; cwd: string; providerId?: import('../shared/provider').ProviderId }): LoadedSessionTurn[] {
   const entries = content.split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line) as NativeEntry)
   validateHeader(entries.shift(), identity)
   const byId = new Map<string, NativeEntry>()
@@ -36,7 +34,7 @@ export function parsePiNativeHistory(content: string, identity: { sessionId: str
     byId.set(entry.id, entry)
   }
   const turns: LoadedSessionTurn[] = []
-  for (const entry of nativeBranch(byId, entries.at(-1))) appendNativeEntry(turns, entry)
+  for (const entry of nativeBranch(byId, entries.at(-1))) appendNativeEntry(turns, entry, identity.providerId)
   return turns
 }
 
@@ -60,14 +58,14 @@ export function nativeBranch<T extends Pick<NativeEntry, 'id' | 'parentId'>>(byI
   return chain.reverse()
 }
 
-export function appendNativeEntry(turns: LoadedSessionTurn[], current: NativeEntry): void {
+export function appendNativeEntry(turns: LoadedSessionTurn[], current: NativeEntry, providerId: import('../shared/provider').ProviderId = 'pi'): void {
   let turn = turns.at(-1)
   if (current.type !== 'message' || !current.message) return
   const message = current.message
   const blocks = typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content ?? []
   if (message.role === 'user') {
     turn = { runId: `pi-native-${current.id}`, userText: blocks.filter((block) => block.type === 'text').map((block) => block.text ?? '').join('\n'),
-      items: [], errorHint: recoveryNotice }
+      items: [], errorHint: historyCopy.nativeRecovery(providerId) }
     if (blocks.some((block) => block.type === 'image')) turn.errorHint += ' 原始图片未恢复。'
     turns.push(turn)
     return
@@ -78,7 +76,7 @@ export function appendNativeEntry(turns: LoadedSessionTurn[], current: NativeEnt
   }
   const emit = (index: number, fields: Pick<TraceEvent, 'kind' | 'stage'> & Partial<TraceEvent>): void => {
     turn!.items.push({ id: `pi-native-${current.id}-${index}`, runId: turn!.runId!, ts: current.timestamp!,
-      providerId: 'pi', runtimeProvider: 'pi_rpc', runtimeMetadata: { source: 'pi_native_transcript' }, ...fields })
+      providerId, runtimeProvider: 'pi_rpc', runtimeMetadata: { source: 'pi_native_transcript' }, ...fields })
   }
   if (message.role === 'assistant') {
     // Only the turn's last assistant message speaks for it: an intermediate one
@@ -210,17 +208,17 @@ export function metadataForEntry(entry: NativeEntry): NativeEntryMetadata {
   }
 }
 
-function appendNativeMetadata(turns: LoadedSessionTurn[], current: NativeEntryMetadata): void {
+function appendNativeMetadata(turns: LoadedSessionTurn[], current: NativeEntryMetadata, providerId: import('../shared/provider').ProviderId = 'pi'): void {
   if (current.type !== 'message' || !current.role) return
   if (current.role === 'user') {
-    turns.push({ runId: `pi-native-${current.id}`, userText: current.userText ?? '', items: [], errorHint: recoveryNotice })
+    turns.push({ runId: `pi-native-${current.id}`, userText: current.userText ?? '', items: [], errorHint: historyCopy.nativeRecovery(providerId) })
     return
   }
   const turn = turns.at(-1)
   if (!turn) return
   const emit = (stage: TraceEvent['stage'], toolUseId?: string): void => {
     turn.items.push({ id: `pi-native-${current.id}`, runId: turn.runId!, ts: current.timestamp ?? '', kind: stage === 'tool_result' ? 'tool' : 'tool', stage,
-      toolUseId, runtimeMetadata: { source: 'pi_native_transcript' } })
+      toolUseId, providerId, runtimeProvider: 'pi_rpc', runtimeMetadata: { source: 'pi_native_transcript' } })
   }
   if (current.role === 'assistant') {
     turn.stopReason = current.stopReason
@@ -228,8 +226,8 @@ function appendNativeMetadata(turns: LoadedSessionTurn[], current: NativeEntryMe
   } else if (current.role === 'toolResult' && current.toolCallId) emit('tool_result', current.toolCallId)
 }
 
-export function metadataTurns(entries: Map<string, NativeEntryLocation>, leaf: NativeEntryLocation | undefined): LoadedSessionTurn[] {
+export function metadataTurns(entries: Map<string, NativeEntryLocation>, leaf: NativeEntryLocation | undefined, providerId: import('../shared/provider').ProviderId = 'pi'): LoadedSessionTurn[] {
   const turns: LoadedSessionTurn[] = []
-  for (const location of nativeBranch(entries, leaf)) appendNativeMetadata(turns, location.metadata)
+  for (const location of nativeBranch(entries, leaf)) appendNativeMetadata(turns, location.metadata, providerId)
   return turns
 }

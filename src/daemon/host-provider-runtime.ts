@@ -20,6 +20,8 @@ export function createDaemonProviderRuntime(options: {
   injection?: DaemonInjectionService
   listPiProfiles: () => Promise<PiAgentProfile[]>
   resolvePiProfile: (id: string) => Promise<PiAgentProfile | undefined>
+  listRotomProfiles?: () => Promise<PiAgentProfile[]>
+  resolveRotomProfile?: (id: string) => Promise<PiAgentProfile | undefined>
 }) {
   const { providerSessions, piSessions, codexSessions, openCodeSessions, qoderSessions } =
     createProviderSessionObservers(options.authority)
@@ -37,6 +39,8 @@ export function createDaemonProviderRuntime(options: {
     isPackaged: options.isPackaged,
     listPiProfiles: options.listPiProfiles,
     resolvePiProfile: options.resolvePiProfile,
+    ...(options.listRotomProfiles ? { listRotomProfiles: options.listRotomProfiles } : {}),
+    ...(options.resolveRotomProfile ? { resolveRotomProfile: options.resolveRotomProfile } : {}),
     ...(options.injection ? { injection: options.injection } : {})
   })
 }

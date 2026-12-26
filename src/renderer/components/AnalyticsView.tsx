@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { UsageAnalytics, UsageAnalyticsRangeDays } from '@shared/trace'
-import type { UsageAgentId } from '@shared/usage-identity'
+import { PROVIDER_IDS, type ProviderId } from '@shared/provider'
 import { ANALYTICS_COPY as copy } from '../constants/analytics-copy'
 import { LLM_PERFORMANCE_COPY as perfCopy } from '../constants/llm-performance-copy'
 import { Tabs } from './primitives/Tabs'
@@ -14,9 +14,9 @@ import {
   agentOptions, costRangeFor, performanceRangeFor,
   type AgentFilter, type AnalyticsTab, type CostMetric, type PerformanceRange
 } from './analytics-data'
-import { PROVIDER_LABELS } from '@shared/provider'
+import { uiProviderLabel } from '../constants/provider-copy'
 
-const AGENTS: UsageAgentId[] = ['pi', 'claude', 'codex', 'qoder', 'opencode', 'antigravity']
+const AGENTS: ProviderId[] = ['pi', ...PROVIDER_IDS.filter(id => id !== 'pi' && id !== 'rotom'), 'rotom']
 
 export type AnalyticsViewProps = {
   analytics?: UsageAnalytics
@@ -60,7 +60,7 @@ export function AnalyticsView({ analytics, rangeDays, loading, creditsPending = 
             <span>{copy.agentFilter}</span>
             <select value={agent} onChange={(event) => setAgent(event.target.value as AgentFilter)}>
               <option value="all">{copy.allAgents}</option>
-              {options.map((option) => <option key={option} value={option}>{PROVIDER_LABELS[option]}</option>)}
+              {options.map((option) => <option key={option} value={option}>{uiProviderLabel(option)}</option>)}
             </select>
           </label>
           <Segmented className="analytics-range" label={copy.rangeLabel} value={tab === 'performance' ? hours : rangeDays}

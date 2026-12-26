@@ -24,11 +24,11 @@ export function createQueuedSteer(deps: {
   { ok: true; outcome: 'accepted' } | { ok: false; reason: string; outcome: 'rejected' | 'unknown' | 'refused' }
 > {
   const warn = deps.warn ?? ((message, detail) => console.warn(`[scry] ${message}`, detail ?? ''))
-  const record = (sink: EventSink, payload: Record<string, unknown>, tag: string) => {
+  const record = (sink: EventSink, payload: Record<string, unknown>, commandId: string) => {
     try {
       return sink.execute({
         type: 'run.queue_steer_result',
-        commandId: `queue-steer-${tag}:${String(payload.runId)}:${Date.now()}`,
+        commandId,
         actor: 'system', scope: 'system', at: Date.now(),
         payload, payloadSha256: sha256Hex(canonicalJson(payload))
       } as never)
@@ -58,13 +58,25 @@ export function createQueuedSteer(deps: {
       .find(Boolean)
     if (declared && declared.status !== 'available') return { ok: false as const, reason: 'steer_unsupported', outcome: 'refused' as const }
     const holdPayload = { runId, liveRunId, messageId, promptDigest: sha256Hex(Buffer.from(text.prompt, 'utf8')) }
+    const attempt = sha256Hex(canonicalJson([runId, messageId]))
+    const resultId = `queue-steer-result:${attempt}`
     const hold = sink.execute({
       type: 'run.queue_steer',
-      commandId: `queue-steer-hold:${runId}:${Date.now()}`,
+      commandId: `queue-steer-hold:${attempt}`,
       actor: 'system', scope: 'system', at: Date.now(),
       payload: holdPayload, payloadSha256: sha256Hex(canonicalJson(holdPayload))
     })
     if (hold.kind === 'rejected') return { ok: false as const, reason: hold.reason, outcome: 'refused' as const }
+    if (hold.kind === 'duplicate') {
+      if (hold.receipt.status === 'rejected') {
+        return { ok: false, reason: hold.receipt.reason ?? 'steer_refused', outcome: 'refused' }
+      }
+      // The durable hold proves an attempt, not that the Provider accepted the message.
+      const state = sink.getReceipt(resultId, 'system')?.result?.state
+      if (state === 'pending_confirmation' || state === 'cancelled') return { ok: true, outcome: 'accepted' }
+      if (state === 'queued') return { ok: false, outcome: 'rejected', reason: 'steer_rejected' }
+      return { ok: false, outcome: 'unknown', reason: 'steer_unconfirmed' }
+    }
     let outcome: 'accepted' | 'consumed' | 'rejected' | 'unknown' = 'unknown'
     let message: string | undefined
     try {
@@ -95,7 +107,7 @@ export function createQueuedSteer(deps: {
         : error instanceof Error ? error.message : String(error)
     }
     const settled = { runId, liveRunId, messageId, outcome, ...(message ? { reason: message } : {}) }
-    const written = record(sink, settled, 'result')
+    const written = record(sink, settled, resultId)
     if (outcome === 'accepted' || outcome === 'consumed') return { ok: true as const, outcome: 'accepted' as const }
     if (written === undefined) warn('queued steer result was not accepted', settled)
     if (written?.kind === 'rejected') warn('queued steer result rejected', written.reason)

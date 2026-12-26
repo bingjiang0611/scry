@@ -8,6 +8,7 @@ import type {
   UsageLedgerObject
 } from '../shared/billing'
 import type { TraceEvent } from '../shared/trace'
+import type { ProviderId } from '../shared/provider'
 import { providerUsageResultEvents } from '../shared/result-timing'
 import { isCreditUsageEvidence } from '../shared/credit-usage'
 import type { RuntimeProvider } from '../shared/runtime'
@@ -28,6 +29,7 @@ export interface LocalModelPriceVersion extends ModelPrice {
 }
 
 function runtimeLedgerMetadata(args: {
+  providerId?: ProviderId
   runtimeProvider?: RuntimeProvider
   result: TraceEvent
   gateway?: { provider: 'anthropic'; accountLabel: string } | null
@@ -35,6 +37,7 @@ function runtimeLedgerMetadata(args: {
 }): Record<string, unknown> {
   return {
     ...(args.extra ?? {}),
+    providerId: args.providerId ?? null,
     gateway: args.gateway ? { provider: args.gateway.provider } : null,
     runtimeProvider: args.runtimeProvider ?? args.result.runtimeProvider ?? null,
     rawUsage: args.result.runtimeMetadata?.usage ?? null,
@@ -47,6 +50,7 @@ function runtimeLedgerMetadata(args: {
 }
 
 export function sdkUsageLedgerRowsFromItems(args: {
+  providerId?: ProviderId
   runId: string
   sessionId?: string
   cwd?: string
@@ -122,6 +126,7 @@ export function sdkUsageLedgerRowsFromItems(args: {
         confidence: confidenceFor(provider, usageSource, mu.costConfidence ?? result.costConfidence),
         attributionMethod: 'direct',
         metadata: runtimeLedgerMetadata({
+          providerId: args.providerId,
           runtimeProvider: args.runtimeProvider,
           result,
           gateway: args.gateway,
@@ -165,6 +170,7 @@ export function sdkUsageLedgerRowsFromItems(args: {
     confidence: confidenceFor(provider, result.usageSource, result.costConfidence),
     attributionMethod: 'direct',
     metadata: runtimeLedgerMetadata({
+      providerId: args.providerId,
       runtimeProvider: args.runtimeProvider,
       result,
       gateway: args.gateway,
@@ -206,6 +212,7 @@ function estimateRows(rows: UsageLedgerObject[], prices: LocalModelPriceVersion[
 }
 
 export function billingRowsFromItems(args: {
+  providerId?: ProviderId
   runId: string
   sessionId?: string
   cwd?: string
@@ -228,7 +235,7 @@ export function billingRowsFromItems(args: {
       projectKey: args.cwd, bucketStart: Number.isFinite(ts) ? ts : args.nowMs,
       usageKind: 'credits', cost: evidence.value!.amount ?? null, costUnit: 'credits',
       costSource: 'provider_reported', confidence: 'provider_reported', attributionMethod: 'direct',
-      metadata: { creditUsage: evidence }, createdTs: args.nowMs
+      metadata: { creditUsage: evidence, providerId: args.providerId ?? null }, createdTs: args.nowMs
     })
   }
   return { providerRawUsage: [], usageLedger: rows.map(usageLedgerObjectToRow) }

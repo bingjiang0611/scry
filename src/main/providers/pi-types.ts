@@ -18,6 +18,7 @@ export interface PiEntrySnapshot {
 
 export interface PiRunState {
   stopped: boolean
+  providerId?: import('../../shared/provider').ProviderId
   diagnostics?: PiRunDiagnostics
   sessionId?: string
   sessionFile?: string

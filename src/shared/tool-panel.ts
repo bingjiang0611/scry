@@ -36,9 +36,19 @@ export interface ToolPanelAnalytics {
   toDay: string
   totals: ToolPanelTokenTotals
   byDay: Array<{ day: string; costUsd: number | null; inputTokens: number | null; outputTokens: number | null }>
-  byProvider: Array<{ provider: string; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; turns: number }>
+  byProvider: Array<{
+    provider: string
+    agent?: string
+    gateway?: string
+    costUsd: number | null
+    inputTokens: number | null
+    outputTokens: number | null
+    turns: number
+  }>
   byModel: Array<{
     provider: string
+    agent?: string
+    gateway?: string
     model: string | null
     costUsd: number | null
     turns: number
@@ -133,21 +143,24 @@ function modelBreakdownRows(models: UsageAnalytics['byModel'], providers: UsageA
     .filter(row => String(row.provider) !== 'qoder' && row.model && row.costUsd != null)
     .map(row => ({
       provider: String(row.provider),
+      ...(row.agent ? { agent: String(row.agent) } : {}),
+      ...(row.gateway ? { gateway: String(row.gateway) } : {}),
       model: row.model,
       costUsd: row.costUsd,
       turns: row.turns,
       tokenKnownRows: row.tokenKnownRows,
       approximate: row.estimatedCostRows > 0 || row.inferredCostRows > 0
     }))
-  const qoder = (providers ?? []).find(row => String(row.provider) === 'qoder')
-  if (qoder?.costUsd != null) {
+  const qoderRows = (providers ?? []).filter(row => String(row.provider) === 'qoder')
+  const qoderCostRows = qoderRows.filter(row => row.costUsd != null)
+  if (qoderCostRows.length > 0) {
     rows.push({
       provider: 'qoder',
       model: null,
-      costUsd: qoder.costUsd,
-      turns: qoder.turns,
-      tokenKnownRows: qoder.tokenKnownRows,
-      approximate: qoder.estimatedCostRows > 0 || qoder.inferredCostRows > 0
+      costUsd: qoderCostRows.reduce((sum, row) => sum + (row.costUsd ?? 0), 0),
+      turns: qoderCostRows.reduce((sum, row) => sum + row.turns, 0),
+      tokenKnownRows: qoderCostRows.reduce((sum, row) => sum + row.tokenKnownRows, 0),
+      approximate: qoderCostRows.some(row => row.estimatedCostRows > 0 || row.inferredCostRows > 0)
     })
   }
   return rows.sort((a, b) => (b.costUsd ?? 0) - (a.costUsd ?? 0))
@@ -174,6 +187,8 @@ export function shapeAnalyticsPanel(analytics: UsageAnalytics, now = Date.now())
       })),
       byProvider: providers.slice(0, TOOL_PANEL_PROVIDER_ROWS).map(row => ({
         provider: String(row.provider),
+        ...(row.agent ? { agent: String(row.agent) } : {}),
+        ...(row.gateway ? { gateway: String(row.gateway) } : {}),
         costUsd: row.costUsd,
         inputTokens: row.inputTokens,
         outputTokens: row.outputTokens,

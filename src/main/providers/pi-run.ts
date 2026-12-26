@@ -11,7 +11,7 @@ import { shellEnv, shellEnvError } from '../claude-locate'
 import { HistoricalInput } from './historical-input'
 import { PiQuestionnaire } from './pi-questionnaire'
 import { type JsonRecord } from './pi-shared'
-import { PI_BOOTSTRAP_MAX_BYTES, PI_HISTORY_EXTENSION_SHA256, PI_RPC_MAX_FRAME_BYTES, fileDigest, piContinuationKey, piRpcEnvironment } from './pi-runtime'
+import { PI_BOOTSTRAP_MAX_BYTES, PI_HISTORY_EXTENSION_SHA256, PI_RPC_MAX_FRAME_BYTES, fileDigest, piContinuationKey, piLauncherFingerprint, piRpcEnvironment } from './pi-runtime'
 import { PiRpcProcess, PiRpcCommandError, PiRecorderError, RotomRpcPool, piEvent } from './pi-rpc'
 import type { PiRunState } from './pi-types'
 import { attachPiEventHandlers } from './pi-run-events'
@@ -34,23 +34,26 @@ export async function runPiAgent(
   bridgeExtensionPath?: string,
   nativeHost?: () => PiNativeTurnHost | undefined
 ): Promise<ProviderRunResult> {
+  const providerId: 'pi' | 'rotom' = state.providerId === 'rotom' ? 'rotom' : 'pi'
+  const productLabel = providerId === 'rotom' ? 'Rotom' : 'Pi'
   if (request.permissionMode !== 'full_access') {
-    throw new AgentRuntimeError('Pi 只支持显式选择“本机完全访问”后运行', {
+    throw new AgentRuntimeError(`${productLabel} 只支持显式选择“本机完全访问”后运行`, {
       provider: 'pi_rpc',
       stage: 'frontdoor',
       cwd: request.cwd,
-      nextAction: '在权限选择器中选择“本机完全访问”；Pi 没有可映射的内置沙箱或审批模式'
+      nextAction: `在权限选择器中选择“本机完全访问”；${productLabel} 没有可映射的内置沙箱或审批模式`
     })
   }
   if (state.stopped) return { stopped: true, status: 'interrupted' }
   state.diagnostics?.record(request.runId, 'environment')
   const baseEnv = shellEnv()
   const launchShellEnvError = shellEnvError()
-  const env = await piRpcEnvironment(profile, baseEnv)
+  const launcher = request.expectedContinuationKey ? undefined : await piLauncherFingerprint(profile, providerId)
+  const env = await piRpcEnvironment(profile, baseEnv, providerId)
   const continuationKey = request.expectedContinuationKey
-    ? await piContinuationKey(profile, request.cwd, env) : undefined
+    ? await piContinuationKey(profile, request.cwd, env, providerId) : undefined
   if (request.expectedContinuationKey && continuationKey !== request.expectedContinuationKey) {
-    throw new Error('Pi 接续身份已变化，请重新预览')
+    throw new Error(`${productLabel} 接续身份已变化，请重新预览`)
   }
   // Stop may arrive while resolving the profile or probing Node. Do not spawn after that stop.
   if (state.stopped) return { stopped: true, status: 'interrupted' }
@@ -62,19 +65,19 @@ export async function runPiAgent(
   if (bridgeResource) args.push('--extension', bridgeResource.path)
   const authority = piHistoryAuthority(request)
   if (authority) {
-    if (!historyExtensionPath) throw new Error('Pi 历史检索扩展不可用，输入未投递')
+    if (!historyExtensionPath) throw new Error(`${productLabel} 历史检索扩展不可用，输入未投递`)
     const info = await lstat(historyExtensionPath)
     if (!info.isFile() || info.isSymbolicLink() || info.size > PI_BOOTSTRAP_MAX_BYTES ||
-      await fileDigest(historyExtensionPath) !== PI_HISTORY_EXTENSION_SHA256) throw new Error('Pi 历史检索扩展身份不匹配，输入未投递')
-    if (request.resume && !request.orchestration) await rotomPool?.invalidate({ providerId: 'pi', cwd: request.cwd, agentProfileId: profile.id, externalSessionId: request.resume })
+      await fileDigest(historyExtensionPath) !== PI_HISTORY_EXTENSION_SHA256) throw new Error(`${productLabel} 历史检索扩展身份不匹配，输入未投递`)
+    if (request.resume && !request.orchestration) await rotomPool?.invalidate({ providerId, cwd: request.cwd, agentProfileId: profile.id, externalSessionId: request.resume })
     args.push('--extension', await realpathAsync(historyExtensionPath))
     Object.assign(launchEnv, piExtensionEnv(authority, request.orchestration))
   }
   const mayReuse = piMayReuse(request)
   state.diagnostics?.record(request.runId, 'pool_lookup')
-  const bridgeFingerprint = bridgeResource?.digest ?? 'none'
+  const resourceFingerprint = JSON.stringify([bridgeResource?.digest, launcher])
   const pooledRpc = mayReuse
-    ? await rotomPool?.take(profile, request.cwd, request.resume, launchEnv, continuationKey, bridgeFingerprint)
+    ? await rotomPool?.take(profile, request.cwd, request.resume, launchEnv, continuationKey, resourceFingerprint)
     : undefined
   if (state.stopped) {
     await pooledRpc?.close()
@@ -84,11 +87,13 @@ export async function runPiAgent(
   // leave an unused directory or nonce behind.
   const bridgeChannel = !pooledRpc && bridgeResource ? await PiBridgeChannel.create(request.resume) : undefined
   const rpc = pooledRpc ?? PiRpcProcess.start(
-    profile, args, launchEnv, request.cwd, maxFrameBytes, undefined, bridgeChannel?.env)
+    profile, args, launchEnv, request.cwd, maxFrameBytes, undefined, bridgeChannel?.env, providerId)
+  if (state.diagnostics) rpc.observer.attachUnlinkedNotificationSink(state.diagnostics)
   if (bridgeChannel) rpc.observer.attachBridge(bridgeChannel)
   state.rpc = rpc
   const nativeIdentity = {
     profileId: profile.id,
+    providerId,
     cwd: request.cwd,
     sessionId: request.resume ?? '',
     ...(continuationKey ? { continuationKey } : {})
@@ -160,8 +165,8 @@ export async function runPiAgent(
         syncBackground(sessionId)
       },
       onWake: (wake) => {
-        // The result batch was reported on this process. The session no longer owes those tasks.
-        rpc.observer.clearTrackedWork()
+        // Only the reported runs are settled; deferred runs of the same settle keep polling.
+        rpc.observer.clearTrackedWork(wake.taskIds)
         syncBackground(sessionId)
         request.onBackgroundWake?.({ taskIds: wake.taskIds, reason: wake.reason, sessionId, cwd: request.cwd })
       }
@@ -275,9 +280,9 @@ export async function runPiAgent(
     return { status: 'unknown', message }
   }
   state.steer = async (input) => {
-    if (state.stopped) return { status: 'rejected', message: 'Pi run 已停止，steer 未发送' }
-    if (agentSettled || agentEnded) return { status: 'rejected', message: 'Pi agent 已结束，steer 未发送' }
-    if (!agentStarted) return { status: 'unavailable', message: 'Pi agent 尚未进入 active run' }
+    if (state.stopped) return { status: 'rejected', message: `${productLabel} run 已停止，steer 未发送` }
+    if (agentSettled || agentEnded) return { status: 'rejected', message: `${productLabel} agent 已结束，steer 未发送` }
+    if (!agentStarted) return { status: 'unavailable', message: `${productLabel} agent 尚未进入 active run` }
     const images = input.attachments.map((attachment) => ({
       type: 'image',
       data: attachment.dataBase64,
@@ -295,18 +300,18 @@ export async function runPiAgent(
       // Pi's RPC response has no turn guard. Once agent_end/settled wins the race, the
       // message may have been admitted to a future idle queue; never report it accepted.
       if (outcome === 'ended' || cycleEnd !== agentCycleEnd || agentEnded || agentSettled || state.stopped) {
-        return uncertainSteer('Pi agent 在 steer 确认前结束，消息归属未知')
+        return uncertainSteer(`${productLabel} agent 在 steer 确认前结束，消息归属未知`)
       }
       return { status: 'accepted', providerTurnId: state.providerTurnId }
     } catch (error) {
       if (cycleEnd !== agentCycleEnd || agentEnded || agentSettled || state.stopped) {
-        return uncertainSteer('Pi agent 在 steer 确认前结束，消息归属未知')
+        return uncertainSteer(`${productLabel} agent 在 steer 确认前结束，消息归属未知`)
       }
       if (error instanceof PiRpcCommandError) {
-        return { status: 'rejected', message: `Pi steer 被 Provider 拒绝：${error.message}` }
+        return { status: 'rejected', message: `${productLabel} steer 被 Provider 拒绝：${error.message}` }
       }
       // Timeout, process exit and stdin write failures do not prove whether Pi admitted it.
-      return uncertainSteer(`Pi steer admission 未知：${(error as Error).message}`)
+      return uncertainSteer(`${productLabel} steer admission 未知：${(error as Error).message}`)
     } finally {
       steerPending = false
     }
@@ -330,7 +335,7 @@ export async function runPiAgent(
       costUnit: usage.allCostKnown && usage.byModel.size > 0 ? 'usd' : undefined,
       billingProvider: billingProviderForUpstream(usage.upstreamProvider),
       modelUsage: [...usage.byModel.values()], upstreamProvider: usage.upstreamProvider,
-      usageSource: 'pi_rpc', durationMs: Date.now() - startedAt,
+      providerId, usageSource: 'pi_rpc', durationMs: Date.now() - startedAt,
       runtimeMetadata: {
         agentProfileId: profile.id, sessionFile: state.sessionFile ?? null,
         model: usage.model ?? null, provider: usage.upstreamProvider ?? null,
@@ -382,7 +387,7 @@ export async function runPiAgent(
     // already supplied metering. Keep that observed lower bound, once, without
     // claiming a successful run or inventing unobserved in-flight usage.
     if (!resultEmitted && usage.byModel.size > 0) emitUsageResult({
-      isError: !state.stopped, text: state.stopped ? 'Pi interrupted; observed usage only' : String((error as Error).message)
+      isError: !state.stopped, text: state.stopped ? `${productLabel} interrupted; observed usage only` : String((error as Error).message)
     }, true)
     if (state.stopped && !(error instanceof PiRecorderError)) return {
       externalSessionId: state.persistedSessionId,
@@ -399,7 +404,7 @@ export async function runPiAgent(
       cwd: request.cwd,
       nextAction: recorderFailure
         ? '运行 scry doctor 检查工作区记录；升级 Recorder 后重试'
-        : '检查该轮 Pi Provider 结果、launcher 与 stderr 后重试'
+        : `检查该轮 ${productLabel} Provider 结果、launcher 与 stderr 后重试`
     })
   } finally {
     rpc.endForegroundTurn()
@@ -407,7 +412,7 @@ export async function runPiAgent(
     // No per-message full transcript reads and no additional RPC entry snapshots.
     if (state.persistedSessionId && state.providerTurnId && [...usage.byModel.values()].some((row) => row.upstreamProvider === 'qoder')) {
       const credits = await readPiCreditUsage({
-        cwd: request.cwd || homedir(), sessionId: state.persistedSessionId, sessionFile: state.sessionFile,
+        cwd: request.cwd || homedir(), sessionId: state.persistedSessionId, sessionFile: state.sessionFile, providerId,
         turns: [{ runId: request.runId, providerTurnId: state.providerTurnId }]
       })
       const creditUsage = credits.get(request.runId)
@@ -440,7 +445,7 @@ export async function runPiAgent(
         rpc,
         launchEnv,
         continuationKey,
-        bridgeFingerprint,
+        resourceFingerprint,
         request.orchestration?.releaseKey
       )
       if (watchBackground) rpc.observer.retainBackgroundControl()

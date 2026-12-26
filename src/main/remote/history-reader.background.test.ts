@@ -62,4 +62,11 @@ describe('Pi remote background projection', () => {
     const later = work({ tasks: [task(2)] })
     expect(latestBackground([{ items: [event(pi)] }, { items: [event(later)] }])?.tasks[0].name).toBe('worker 2')
   })
+
+  it('projects Rotom background work with its own source identity', () => {
+    const rotom = work({ providerId: 'rotom' })
+    expect(backgroundSummary(rotom)).toMatchObject({ source: 'rotom', state: 'working', count: 1 })
+    expect(latestBackground([{ items: [event(work())] }, { items: [event(rotom)] }])).toMatchObject({ source: 'rotom' })
+    expect(latestBackground([{ items: [event(rotom)] }, { items: [event(work())] }])).toMatchObject({ source: 'pi' })
+  })
 })

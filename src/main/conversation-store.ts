@@ -206,17 +206,37 @@ export class ConversationStore implements ConversationLedger {
 
   /**
    * Removes a conversation that never received a turn, such as a first send refused
-   * before dispatch. Anything with a turn, binding, side chat, fork, steer projection
-   * or deletion is kept for the normal lifecycle instead of being silently dropped.
+   * before dispatch. Anything with a turn, binding, side chat, fork, delegation,
+   * steer projection or deletion is kept for the normal lifecycle instead of being
+   * silently dropped.
    */
   async discardEmpty(id: string): Promise<boolean> {
+    return this.discardEmptyDraft(id, (conversation) => conversation.delegation === undefined)
+  }
+
+  /** Failed delegated creation cleans only its own untouched draft, never a live child. */
+  async discardDelegationDraft(
+    id: string,
+    origin: { taskId: string; commandId: string },
+    guard?: (conversation: Conversation) => boolean
+  ): Promise<boolean> {
+    return this.discardEmptyDraft(id, (conversation) => conversation.delegation?.taskId === origin.taskId &&
+      conversation.delegation.commandId === origin.commandId, guard)
+  }
+
+  private async discardEmptyDraft(
+    id: string,
+    allowed: (conversation: Conversation) => boolean,
+    guard?: (conversation: Conversation) => boolean
+  ): Promise<boolean> {
     return this.admission.run('ownership', async () => {
       if (this.recoveryFailure) throw this.recoveryFailure
       const conversation = await this.read(id)
       if (!conversation) return false
-      if (conversation.revision !== 0 || conversation.turns.length > 0 || conversation.bindings.length > 0 ||
-        conversation.sideChat !== undefined || conversation.fork !== undefined || conversation.deletion !== undefined ||
-        (conversation.steerProjections?.length ?? 0) > 0) return false
+      if (!allowed(conversation) || conversation.revision !== 0 || conversation.turns.length > 0 ||
+        conversation.bindings.length > 0 || conversation.sideChat !== undefined || conversation.fork !== undefined ||
+        conversation.deletion !== undefined || (conversation.steerProjections?.length ?? 0) > 0) return false
+      if (guard && !guard(conversation)) return false
       try {
         await unlink(this.path(id))
       } catch (error) {

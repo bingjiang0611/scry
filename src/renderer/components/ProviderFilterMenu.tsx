@@ -1,11 +1,11 @@
-import { PROVIDER_LABELS, type ProviderId } from '@shared/provider'
+import { uiProviderLabel } from '../constants/provider-copy'
 import { PROVIDER_FILTER_COPY } from '../constants/copy'
 import { Icon } from './primitives/Icon'
 
 export function providerFilterLabel(provider: string): string {
   if (provider === 'all') return PROVIDER_FILTER_COPY.all
   if (provider === 'legacy_unknown') return PROVIDER_FILTER_COPY.unknown
-  return PROVIDER_LABELS[provider as ProviderId] ?? provider
+  return uiProviderLabel(provider)
 }
 
 export function ProviderFilterSelect({ providers, value, onChange }: {

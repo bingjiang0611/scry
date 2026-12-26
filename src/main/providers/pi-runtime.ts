@@ -3,7 +3,7 @@ import { access as accessAsync, lstat, readdir, readFile as readFileAsync, realp
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
-import type { PiAgentProfile } from '../pi-agent-profiles'
+import { profileProviderId, type PiAgentProfile, type PiAgentProductId } from '../pi-agent-profiles'
 import { execFileText, resolveCommandOnPath, sanitizeProviderEnv, shellEnv } from '../claude-locate'
 import { piConfigDigest } from './pi-config-identity'
 
@@ -112,7 +112,9 @@ async function piPackageIdentity(executable: string, expectedName: string): Prom
 const ROTOM_MIN_VERSION = [0, 1, 25] as const
 const ROTOM_MAX_RUNTIME_SCRIPTS = 64
 const ROTOM_RUNTIME_SCRIPT_RE = /\.(?:[cm]?js|ts)$/
-export const isRotomLauncher = (profile: PiAgentProfile): boolean => ['rotom', 'rotom-launcher'].includes(basename(profile.executable))
+export const isRotomLauncher = (profile: PiAgentProfile, providerId?: PiAgentProductId): boolean =>
+  providerId === 'rotom' || profileProviderId(profile) === 'rotom' || profile.id === 'pi:rotom' ||
+  ['rotom', 'rotom-launcher'].includes(basename(profile.executable))
 
 function parseSemverCore(raw: string): readonly [number, number, number] | undefined {
   const match = raw.trim().match(/^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/)
@@ -142,6 +144,24 @@ async function verifyRegularPackageFile(root: string, relativePath: string, requ
 // SHA-256 hashes in source: upstream Rotom releases evolve independently, while every launcher
 // and runtime script digest is still hashed into piContinuationKey so upgrades never reuse a
 // stale session or warm-pool identity.
+export async function verifyRotomProfileSource(profile: PiAgentProfile): Promise<boolean> {
+  try {
+    await verifyRotomLauncher(profile)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Catalog and first-run processes need a source identity even without a managed handoff or login. */
+export async function piLauncherFingerprint(profile: PiAgentProfile, providerId?: PiAgentProductId): Promise<string | undefined> {
+  if (!isRotomLauncher(profile, providerId)) return undefined
+  const { launcher, resources } = await verifyRotomLauncher(profile)
+  const files = [launcher.executable, ...resources.map((resource) => join(launcher.root, resource))]
+  const digests = await Promise.all(files.map(fileDigest))
+  return createHash('sha256').update(JSON.stringify([launcher.version, files, digests])).digest('hex')
+}
+
 async function verifyRotomLauncher(profile: PiAgentProfile): Promise<{ launcher: PiPackageIdentity; resources: string[] }> {
   const launcher = await piPackageIdentity(profile.executable, '@bingjiang0611/rotom')
   if (!launcher || !['rotom', 'rotom-launcher'].some(name => launcher.executable === resolve(launcher.root, 'bin', name))) {
@@ -246,9 +266,10 @@ export async function fileDigest(path: string): Promise<string> {
 export async function piContinuationKey(
   profile: PiAgentProfile,
   cwd: string | undefined,
-  env: Record<string, string>
+  env: Record<string, string>,
+  providerId?: PiAgentProductId
 ): Promise<string> {
-  const rotom = isRotomLauncher(profile)
+  const rotom = isRotomLauncher(profile, providerId)
   const verifiedRotom = rotom ? await verifyRotomLauncher(profile) : undefined
   const launcher = verifiedRotom
     ? verifiedRotom.launcher
@@ -289,15 +310,16 @@ export async function piContinuationKey(
   const resources = verifiedRotom
     ? await Promise.all(verifiedRotom.resources.map(async path => `${path}:${await fileDigest(join(launcher.root, path))}`))
     : []
+  const product = providerId ?? profileProviderId(profile)
   const identity = [
     ...resources,
-    'scry-pi-continuation-v2', profile.id, helperCwd,
+    'scry-pi-continuation-v2', ...(product === 'rotom' ? ['product:rotom'] : []), profile.id, helperCwd,
     `launcher:${launcher.executable}:${launcher.version}:${launcherHash}`,
     `runtime:${runtime.executable}:${runtime.version}:${runtimeHash}`, `node:${node}:${nodeHash}`,
     `config:${canonicalConfigNamespace}`, `auth:${authHash ?? 'env'}`, `settings:${settingsHash ?? 'missing'}`,
     `models:${modelsHash ?? 'missing'}`, `projectSettings:${projectSettingsHash ?? 'missing'}`, ...authEnv
   ]
-  return `pi:${createHash('sha256').update(identity.join('\n'), 'utf8').digest('hex')}`
+  return `${product}:${createHash('sha256').update(identity.join('\n'), 'utf8').digest('hex')}`
 }
 
 function compatibleNodeVersion(raw: string, rotom: boolean): boolean {
@@ -382,9 +404,10 @@ function enableRotomNodeEnvProxy(profile: PiAgentProfile, env: Record<string, st
 
 export async function piRpcEnvironment(
   profile: PiAgentProfile,
-  baseEnv: Record<string, string> = shellEnv()
+  baseEnv: Record<string, string> = shellEnv(),
+  providerId?: PiAgentProductId
 ): Promise<Record<string, string>> {
-  const env = sanitizeProviderEnv(baseEnv, 'pi')
+  const env = sanitizeProviderEnv(baseEnv, providerId ?? profileProviderId(profile))
   // Discovery, profile validation and runs must use the same non-blocking launcher resolution.
   // Rotom requires Node >=24 and owns ROTOM_NODE; PI_AGENT_NODE belongs to the legacy launcher.
   const rotom = isRotomLauncher(profile)

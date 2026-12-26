@@ -170,6 +170,20 @@ it('projects waiting/quiet states only onto the corresponding live sidebar run',
   expect(html).not.toContain('aria-label="正在运行"')
 })
 
+it('shows a command whose exit result is unknown as inactive and never as complete or failed', () => {
+  const job = { taskId: 'job2', toolUseId: 'call', tool: 'Bash' as const, kind: 'command' as const,
+    description: 'job2', observedAt: Date.now() - 12_000, elapsed: '12s', canStop: false, canInspect: false }
+  const html = renderToStaticMarkup(<BackgroundWorkPanel runId="run" work={{ ...work, providerId: 'pi', phase: 'inactive',
+    taskStop: 'unavailable', tasks: [{ ...job, state: 'unknown', status: 'unconfirmed' }] }} />)
+  expect(html).toContain('退出结果未知')
+  expect(html).toContain('data-status="unknown"')
+  expect(html).toContain('用时 12s')
+  expect(html).not.toContain('已完成')
+  expect(html).not.toContain('失败')
+  expect(html).not.toContain('并发任务')
+  expect(html).not.toContain('停止任务')
+})
+
 it('shows a Pi shell job after the launching answer and freezes its reported duration on exit', () => {
   const job = { taskId: 'job2', toolUseId: 'call', tool: 'Bash' as const, kind: 'command' as const,
     description: 'job2', observedAt: Date.now() - 12_000, canStop: false, canInspect: false }

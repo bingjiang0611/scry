@@ -4,6 +4,8 @@ import { backgroundWorkStatus } from '../background-work-status'
 import { useCompletedTurnFlow } from '../completed-turn-flow'
 import { RESUME_FALLBACK_COPY, TURN_FLOW_COPY } from '../constants/copy'
 import { providerHasEnded } from '../run-stop-status'
+import { uiProviderLabel } from '../constants/provider-copy'
+import { usesPiRpcTransport } from '../rotom-provider'
 import { useLiveArrivalKeys } from '../hooks/useLiveArrivalKeys'
 import Markdown from './MarkdownImpl'
 import type { TraceEvent, TurnDiffSnapshot } from '@shared/trace'
@@ -61,17 +63,17 @@ function AssistantTurnImpl({
   if (!projectionCache.current) projectionCache.current = new TurnStreamProjectionCache()
   const finalizing = !turn.done && !turn.error && providerHasEnded(turn.items)
   const recordedWork = latestBackgroundWork(turn.items)
-  const liveWork = backgroundWorkOverride?.providerId === 'pi' && backgroundWorkOverride.tasks.some((task) => task.originRunId)
+  const liveWork = backgroundWorkOverride && usesPiRpcTransport(backgroundWorkOverride.providerId) && backgroundWorkOverride.tasks.some((task) => task.originRunId)
     ? backgroundWorkForRun(backgroundWorkOverride, turn.runId)
     : backgroundWorkOverride
-  const ownedLiveWork = liveWork?.providerId === 'pi' && liveWork.tasks.some(task => task.originRunId === turn.runId)
+  const ownedLiveWork = Boolean(liveWork && usesPiRpcTransport(liveWork.providerId) && liveWork.tasks.some(task => task.originRunId === turn.runId))
   const latestWork = recordedWork || ownedLiveWork ? liveWork ?? recordedWork : undefined
-  // A kept Pi process still owns child work after the main answer. After the turn ends,
+  // A kept Pi or Rotom process still owns child work after the main answer. After the turn ends,
   // keep only tasks that are still active; finished command history stays out of the card.
-  const completedWork = turn.done && latestWork?.providerId === 'pi'
+  const completedWork = turn.done && latestWork && usesPiRpcTransport(latestWork.providerId)
     ? { ...latestWork, tasks: latestWork.tasks.filter(isActiveBackgroundTask) }
     : latestWork
-  const backgroundWork = !turn.error && !finalizing && (!turn.done || (completedWork?.providerId === 'pi' && completedWork.tasks.length > 0))
+  const backgroundWork = !turn.error && !finalizing && (!turn.done || (completedWork && usesPiRpcTransport(completedWork.providerId) && completedWork.tasks.length > 0))
     ? completedWork : undefined
   const backgroundStatus = backgroundWorkStatus(backgroundWork)
   const terminal = turn.done || !!turn.error || finalizing || backgroundStatus?.waiting === true
@@ -309,15 +311,16 @@ function AssistantTurnImpl({
               </div>
             )
           }
-          if (ev.providerId === 'pi' && ev.runtimeProvider === 'pi_rpc' && ev.text &&
+          if (usesPiRpcTransport(ev.providerId) && ev.runtimeProvider === 'pi_rpc' && ev.text &&
             (ev.providerCommand || ev.stage === 'runtime:extension_message' ||
               ev.stage === 'runtime:extension_ui' && ev.runtimeMetadata?.method === 'notify' && ev.runtimeMetadata.notifyType !== 'info')) {
-            const label = ev.providerCommand ? 'Pi 命令'
-              : ev.stage === 'runtime:extension_message' ? 'Pi 扩展消息' : 'Pi 扩展通知'
+            const product = uiProviderLabel(ev.providerId)
+            const label = ev.providerCommand ? `${product} 命令`
+              : ev.stage === 'runtime:extension_message' ? `${product} 扩展消息` : `${product} 扩展通知`
             flushLive()
             flushTools()
             out.push(
-              <div className="tool-card k-human" role="note" aria-label={ev.providerCommand ? 'Pi 命令反馈' : label} key={ev.id}>
+              <div className="tool-card k-human" role="note" aria-label={ev.providerCommand ? `${product} 命令反馈` : label} key={ev.id}>
                 <div className="tool-detail"><div className="lbl">{label}{ev.isError ? ' · 错误' : ''}</div><pre>{ev.text}</pre></div>
               </div>
             )

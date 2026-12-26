@@ -1,3 +1,23 @@
+export type BackgroundTaskUsageCoverage = 'complete' | 'partial' | 'unavailable'
+
+export interface BackgroundTaskModelUsage {
+  input?: number
+  output?: number
+  cacheRead?: number
+  cacheWrite?: number
+  cost?: number
+  turns?: number
+}
+
+export interface BackgroundTaskModelAttempt {
+  model?: string
+  success: boolean
+  exitCode?: number
+  error?: string
+  usage?: BackgroundTaskModelUsage
+  usageCoverage: BackgroundTaskUsageCoverage
+}
+
 export interface BackgroundTask {
   taskId: string
   attemptId?: string
@@ -11,11 +31,13 @@ export interface BackgroundTask {
   elapsed?: string
   exitCode?: number
   kind?: 'subagent' | 'command' | 'workflow' | 'step'
-  state?: 'queued' | 'running' | 'paused' | 'complete' | 'failed' | 'stopped' | 'rejected' | 'unknown'
+  state?: 'queued' | 'running' | 'paused' | 'complete' | 'failed' | 'stopped' | 'rejected' | 'unknown' | 'lost'
   stopState?: 'requested' | 'unconfirmed'
   status?: 'unconfirmed'
   canStop?: boolean
   canInspect?: boolean
+  modelAttempts?: BackgroundTaskModelAttempt[]
+  usageCoverage?: BackgroundTaskUsageCoverage
 }
 
 export function backgroundTaskKey(task: BackgroundTask): string {
@@ -28,7 +50,7 @@ export interface BackgroundExtensionUi {
 }
 
 export interface BackgroundWork {
-  providerId: 'qoder' | 'pi'
+  providerId: 'qoder' | 'pi' | 'rotom'
   phase: 'working' | 'waiting' | 'inactive'
   quiet: boolean
   lastEventAt: number
@@ -53,7 +75,7 @@ export function isOlderBackgroundWork(candidate: BackgroundWork, previous: Backg
   return candidate.revision !== undefined && previous.revision !== undefined && candidate.revision < previous.revision
 }
 
-const INACTIVE_TASK_STATES: ReadonlySet<string> = new Set(['complete', 'failed', 'stopped', 'rejected', 'unknown'])
+const INACTIVE_TASK_STATES: ReadonlySet<string> = new Set(['complete', 'failed', 'stopped', 'rejected', 'unknown', 'lost'])
 
 export function isActiveBackgroundTask(task: BackgroundTask): boolean {
   if (task.status === 'unconfirmed') return false
@@ -62,7 +84,7 @@ export function isActiveBackgroundTask(task: BackgroundTask): boolean {
 }
 
 export function backgroundWorkForRun(work: BackgroundWork, runId: string): BackgroundWork {
-  if (work.providerId !== 'pi') return work
+  if (work.providerId !== 'pi' && work.providerId !== 'rotom') return work
   const tasks = work.tasks.filter((task) => task.originRunId === runId)
   const live = tasks.some(isActiveBackgroundTask)
   return {
@@ -104,7 +126,7 @@ export function conversationBackgroundWork(
 }
 
 export function backgroundWorkByRun(work: BackgroundWork): Array<{ runId: string; work: BackgroundWork }> {
-  if (work.providerId !== 'pi') return []
+  if (work.providerId !== 'pi' && work.providerId !== 'rotom') return []
   const ids = [...new Set(work.tasks.map((task) => task.originRunId).filter((runId): runId is string => !!runId))]
   return ids.map((runId) => ({ runId, work: backgroundWorkForRun(work, runId) }))
 }

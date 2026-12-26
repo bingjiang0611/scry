@@ -20,7 +20,8 @@ export const INJECTION_TIER: Readonly<Record<ProviderId, InjectionTier>> = {
   antigravity: 'in-memory',
   qoder: 'private-file',
   opencode: 'private-file',
-  pi: 'env'
+  pi: 'env',
+  rotom: 'env'
 }
 
 export const ORCHESTRATION_SERVER_NAME = MCP_SERVER_NAME

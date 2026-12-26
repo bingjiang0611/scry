@@ -40,7 +40,7 @@ function defaultSink(): PerformanceSink | null {
 type PerformanceDimensions = Readonly<Partial<Record<'provider' | 'platform', string>>>
 
 const providerDimensions: Record<SessionProviderId, true> = {
-  claude: true, codex: true, qoder: true, opencode: true, pi: true, antigravity: true, legacy_unknown: true
+  claude: true, codex: true, qoder: true, opencode: true, pi: true, rotom: true, antigravity: true, legacy_unknown: true
 }
 const enabledByEnvironment = (): boolean => typeof process !== 'undefined' && process.env.SCRY_PERF_LOG === '1'
 const round = (value: number): number => Math.round(value * 10) / 10

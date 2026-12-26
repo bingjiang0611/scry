@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
@@ -8,6 +8,13 @@ import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonica
 import { EventSink } from '../host-runtime/orchestration/event-sink'
 import { LOCAL_USER_ACTOR } from '../host-runtime/orchestration/types'
 import { createWorkspaceRuntime } from '../main/bootstrap/workspace-runtime'
+import { createSessionState } from '../main/bootstrap/session-state'
+import { providerOperationKey } from '../main/provider-operation-gate'
+import { createPiAdapter, createRotomAdapter } from '../main/providers/pi'
+import { withFixture, withRotomFixture } from '../main/providers/pi-test-fixture'
+import { ProviderRegistry } from '../main/providers/registry'
+import { parseRouting } from '../main/remote/host-controller-routing'
+import { createRemoteRunBinding } from '../main/remote/remote-run-binding'
 import type { FleetNotification, ScheduleDraft } from '../shared/fleet'
 import type { HostMetricsSnapshot } from '../shared/host-metrics'
 import type { ProviderDescriptor } from '../shared/provider'
@@ -410,6 +417,88 @@ describe('fleet host adapter', () => {
     await adapter.dispose()
     expect(host.transport.closeCalls).toBe(1)
     expect(() => adapter.db.prepare('SELECT 1')).toThrow()
+  })
+
+  it.each(['pi', 'rotom'] as const)('binds the scheduled %s model to its execution-side upstream through RPC', async (provider) => {
+    const fixture = provider === 'pi' ? withFixture : withRotomFixture
+    await fixture(async (candidate) => {
+      const profile = { ...candidate, id: `${provider}:default` }
+      const createAdapter = provider === 'pi' ? createPiAdapter : createRotomAdapter
+      const product = createAdapter({
+        listProfiles: async () => [profile],
+        resolveProfile: async (id) => id === profile.id ? profile : undefined
+      })
+      const registry = new ProviderRegistry([product])
+      const state = createSessionState({ setBadgeCount: () => true, publishUnreadSessions: () => {} })
+      const host = prepareHost({ providerRegistry: registry, desktopPermissionMode: 'full_access' })
+      host.input.withProviderOperation = state.withProviderOperation
+      host.input.providerModels = () => ['test-model']
+      const adapter = adapterFor(host)
+      const port = adapter.runtime.desktopPort
+      const prompt = 'Read the project inventory'
+      const commandsPath = join(host.repoDir, 'fixture-commands')
+      try {
+        const { schedule } = await port.request({
+          op: 'schedule.create', clientRequestId: 'create-model',
+          draft: {
+            name: 'Model check', prompt, trigger: { kind: 'once', at: NOW + 60_000 },
+            workspace: { kind: 'machine_paths', paths: { [LOCAL_ID]: host.repoDir } },
+            placement: { mode: 'fixed', machineIds: [LOCAL_ID] },
+            models: { preferred: { provider, model: 'test-model' }, fallbacks: [] },
+            notification: { policy: 'never', channels: [] }, overlap: 'skip', dependsOn: []
+          }
+        })
+        expect(existsSync(commandsPath)).toBe(false)
+        host.clock.now += 60_000
+        await adapter.runtime.tick()
+        const { runs } = await port.request({ op: 'schedule.history', scheduleId: schedule.id })
+        expect(runs).toMatchObject([{ status: 'running', runId: expect.any(String) }])
+        const runId = runs[0]!.runId!
+        const row = host.sink.handle.db.prepare(
+          "SELECT payload FROM orch_outbox WHERE run_id = ? AND kind = 'provider.run.start'"
+        ).get(runId) as { payload: string }
+        const routing = parseRouting(JSON.parse(row.payload).body.inline, 'local')
+        const start = createRemoteRunBinding({
+          run: (id, request) => {
+            expect(id).toBe(provider)
+            return registry.run(provider, request)
+          }
+        })
+        await start({ runId, routing, progress: () => {}, output: () => {} })
+        const commands = readFileSync(commandsPath, 'utf8').trim().split('\n')
+          .map((line) => JSON.parse(line) as { type: string })
+        expect(commands.filter(({ type }) => type === 'set_model')).toMatchObject([
+          { provider: 'openai-codex', modelId: 'test-model' }
+        ])
+        expect(commands.filter(({ type }) => type === 'prompt')).toMatchObject([{ message: prompt }])
+        expect(host.sink.getRun(runId)).toMatchObject({ provider, profile: profile.id, modelProviderId: 'openai-codex' })
+      } finally {
+        await product.dispose?.()
+      }
+    })
+  }, 15_000)
+
+  it('does not probe or create a Rotom session while its Profile is authenticating', async () => {
+    const state = createSessionState({ setBadgeCount: () => true, publishUnreadSessions: () => {} })
+    const operation = state.providerOperationGate.acquireAuthentication(providerOperationKey('rotom', 'rotom:default'))
+    if (!operation.ok) throw new Error('could not acquire fixture lease')
+    const controls = vi.fn().mockRejectedValue(new Error('unauthorized probe'))
+    const host = prepareHost({
+      desktopPermissionMode: 'full_access',
+      providerRegistry: { describe: async () => [], runControls: controls }
+    })
+    host.input.withProviderOperation = state.withProviderOperation
+    const adapter = adapterFor(host)
+    try {
+      await expect(adapter.runtime.desktopPort.request({
+        op: 'session.create', clientRequestId: 'during-auth', machineId: LOCAL_ID, prompt: 'must not run',
+        workspace: { kind: 'path', path: host.repoDir }, model: { provider: 'rotom', model: 'test-model' }
+      })).rejects.toMatchObject({ code: 'provider_unavailable' })
+      expect(controls).not.toHaveBeenCalled()
+      expect(host.sink.listEvents()).toHaveLength(0)
+    } finally {
+      operation.release()
+    }
   })
 
   it('refreshes approved voters for new schedules and group sync when pairing changes at runtime', async () => {

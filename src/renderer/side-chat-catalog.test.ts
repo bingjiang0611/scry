@@ -85,6 +85,19 @@ describe('side chat capability reader', () => {
     expect(read).not.toHaveBeenCalled()
   })
 
+  it('allows returning to a previously loaded profile while another profile is being read', async () => {
+    const first = deferred()
+    const read = vi.fn().mockImplementationOnce(() => first.promise).mockResolvedValueOnce(envelope(catalog))
+    const settle = vi.fn()
+    const reader = createRunControlCatalogReader({ read, settle })
+    reader.markLoaded(contextKey(codex))
+    expect(reader.request(claude)).toBe(true)
+    expect(reader.request(codex)).toBe(true)
+    first.resolve(envelope(null, 'previous refusal'))
+    await vi.waitFor(() => expect(settle).toHaveBeenCalledTimes(1))
+    expect(settle.mock.calls[0][0]).toMatchObject({ key: contextKey(codex), result: { status: 'ready' } })
+  })
+
   it('cancels an in-flight read when the view goes away', async () => {
     const pending = deferred()
     const read = vi.fn(async () => pending.promise)

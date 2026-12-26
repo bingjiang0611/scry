@@ -215,13 +215,19 @@ extension G0Transport {
   }
 
   public struct RunHistoryBackground: Sendable, Equatable, Codable {
+    /// The host attaches a background summary only for Providers that report
+    /// native background work; `source` names that Provider. The iOS history
+    /// loader uses the same list to decide whether a missing first-page summary
+    /// is worth fetching separately.
+    private static let providerIds: Set<String> = ["pi", "rotom"]
+    public static func supports(providerId: String) -> Bool { providerIds.contains(providerId) }
     public let source: String; public let state: String; public let count: Int
     public let tasks: [RunHistoryBackgroundTask]; public let truncated: Bool
     public init(source: String, state: String, count: Int, tasks: [RunHistoryBackgroundTask], truncated: Bool) {
       self.source = source; self.state = state; self.count = count; self.tasks = tasks; self.truncated = truncated
     }
     public func validate() throws {
-      guard source == "pi", ["working", "waiting", "inactive"].contains(state),
+      guard Self.providerIds.contains(source), ["working", "waiting", "inactive"].contains(state),
             count >= 0, count <= 32, count >= tasks.count, tasks.count <= 8 else { throw ProbeError.unexpectedReply }
       for task in tasks {
         guard !task.name.isEmpty, task.name.count <= 80,
@@ -256,7 +262,7 @@ extension G0Transport {
       guard offset >= 0, totalTurns >= offset, turns.count <= totalTurns - offset,
             !turns.contains(where: { ($0.discardedAt ?? 0) < 0 }),
             hasOlder == (offset > 0), !snapshot.isEmpty, snapshot.utf8.count <= Self.maxHistorySnapshotBytes,
-            ["active_memory", "indexed_archive", "index_rebuild", "monolithic", "claude_transcript", "pi_native"].contains(source),
+            ["active_memory", "indexed_archive", "index_rebuild", "monolithic", "claude_transcript", "pi_native", "rotom_native"].contains(source),
             sourceWarning == nil || sourceWarning == "native_unavailable",
             ["partial", "complete"].contains(completeness),
             completeness != "complete" || (offset == 0 && turns.count == totalTurns && source != "active_memory") else {

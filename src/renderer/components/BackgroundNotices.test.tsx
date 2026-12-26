@@ -19,4 +19,13 @@ describe('BackgroundNotices', () => {
     expect(html).toMatch(/<article class="background-notice" data-kind="completed" role="status">.*<b>已完成<\/b><span class="background-notice-title">未命名会话<\/span>/)
     expect(html).toContain('aria-label="关闭通知：迁移数据库"')
   })
+
+  it('renders Rotom attribution and falls back for placeholder titles', () => {
+    const attributed = { ...notice('r', 'failed', '[prompt redacted]'), attribution: 'Rotom', taskId: 'task-1' }
+    const html = renderToStaticMarkup(<BackgroundNotices notices={[attributed]} onOpen={() => {}} onDismiss={() => {}} />)
+    expect(html).toContain('data-attribution="Rotom"')
+    expect(html).toContain('class="background-notice-source">Rotom</em>')
+    expect(html).toContain('未命名会话')
+    expect(html).not.toMatch(/redacted/i)
+  })
 })

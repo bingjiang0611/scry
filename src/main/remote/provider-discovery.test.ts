@@ -46,6 +46,29 @@ describe('selected Provider discovery production path', () => {
     expect((await discovery.legacy()).find((row) => row.id === 'pi')).toMatchObject({ forkSession: true })
   })
 
+  it('discovers and selects Rotom profiles without resolving a Pi profile id', async () => {
+    const rotomProfiles = [{ id: 'rotom:default', label: 'Rotom', executable: '/fixture/rotom', providerId: 'rotom' as const }]
+    const descriptors: ProviderDescriptor[] = [
+      { id: 'pi', label: 'Pi', runtimeProvider: 'pi_rpc', transport: 'fixture', available: true, capabilities: { skills: 'none', mcp: 'none', commands: 'none', account: 'none' } },
+      { id: 'rotom', label: 'Rotom', runtimeProvider: 'pi_rpc', transport: 'fixture', available: true, capabilities: { skills: 'none', mcp: 'none', commands: 'none', account: 'none' } }
+    ]
+    const { discovery, calls } = providerDiscoveryFixture({
+      descriptors: async () => descriptors,
+      rotomProfiles: async () => rotomProfiles,
+      resolveRotomProfile: async (id) => rotomProfiles.find((profile) => profile.id === id)
+    })
+    await discovery.refreshMetadata()
+    expect(discovery.metadata().map((row) => [row.id, row.agentProfileId])).toEqual([
+      ['pi', 'pi:fixture'], ['rotom', 'rotom:default']
+    ])
+    expect(calls).toEqual([])
+    await expect(discovery.selected({ detail: 'selected', providerId: 'rotom', agentProfileId: 'pi:fixture', cwd: '/workspace' }))
+      .rejects.toThrow('invalid_provider_context')
+    expect(await discovery.selected({ detail: 'selected', providerId: 'rotom', agentProfileId: 'rotom:default', cwd: '/workspace' }))
+      .toMatchObject({ id: 'rotom', agentProfileId: 'rotom:default', available: true })
+    expect(calls).toEqual([{ providerId: 'rotom', agentProfileId: 'rotom:default', cwd: '/workspace' }])
+  })
+
   it('validates optional observation time without inventing a current timestamp', () => {
     expect(isRemoteProviderObservationTime(0)).toBe(true)
     expect(isRemoteProviderObservationTime(1700000000000)).toBe(true)

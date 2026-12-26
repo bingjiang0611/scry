@@ -33,6 +33,16 @@ export interface RemoteExecutorInput {
 
 export type RemoteExecutionOutcome = 'cancelled' | void
 type TerminalRunLifecycle = Exclude<RunLifecycle, 'recorded' | 'dispatched'>
+type AuthorityTerminalLifecycle = TerminalRunLifecycle | 'interrupted'
+
+interface RefusedStart {
+  effectId: string
+  runId: string
+  ledgerRunId: string
+  expired: boolean
+  reason: string
+  detail?: string
+}
 
 export interface RemoteExecutor {
   // Resolve on observed completion or cancellation, reject on observed failure. Must be idempotent
@@ -49,7 +59,7 @@ export interface RemoteDispatcherOutbox {
   /** Expired rows are reported with the claim so their runs can be cancelled, never dropped. */
   claim(owner: string, now: number): {
     expired: Array<{ effectId: string; runId: string | null }>
-    effect?: { effectId: string; kind: string; runId: string | null; payload: string; attempts: number }
+    effect?: { effectId: string; kind: string; runId: string | null; payload: string; attempts: number; causationSeq?: number }
   }
   succeed(effectId: string, owner: string, now: number): boolean
   fail(effectId: string, owner: string, now: number, reason: string): boolean
@@ -57,6 +67,9 @@ export interface RemoteDispatcherOutbox {
   defer(effectId: string, owner: string, reason: string, now: number, delayMs: number): boolean
   wake?(): void
   retry(effectId: string, owner: string, now: number, reason: string): { status: string; delayMs?: number }
+  voidExpired(effectId: string, now: number): boolean
+  /** Settles an expired pending row whose authority outcome was a refusal or non-cancellation terminal. */
+  failExpired(effectId: string, now: number, reason: string): boolean
 }
 
 /**
@@ -77,6 +90,7 @@ export type RemoteEffectExecutor = (effect: {
   runId: string | null
   payload: string
   attempts: number
+  causationSeq?: number
 }) => RemoteEffectOutcome | Promise<RemoteEffectOutcome>
 
 export interface RemoteDispatcherDependencies {
@@ -107,15 +121,12 @@ export interface RemoteDispatcherDependencies {
    */
   ledgerIdForRun?(runId: string): string
   /**
-   * C4: a turn that continues a session after a daemon restart is told which background work the
-   * previous process cancelled. The hook returns the detail to execute, or the original one.
-   */
-  rewriteDetail?(runId: string, detail: string | undefined): string | undefined
-  /**
    * B1: the dispatch reads the request it will execute from the outbox payload, not from the legacy
    * ledger. An external body is read through this hook; absent means the row carries it inline.
    */
   readOutboxBody?(descriptor: { storage: 'inline' | 'external'; sha256: string; bytes: number; inline?: string }): string | undefined
+  /** Authority-confirmed terminal lifecycle, so dispatcher refusals never fabricate or mislabel one. */
+  terminalForRun?(runId: string): AuthorityTerminalLifecycle | undefined
 }
 
 export class RemoteDispatcher {
@@ -128,9 +139,10 @@ export class RemoteDispatcher {
   #beforeDispatch?: RemoteDispatcherDependencies['beforeDispatch']
   #onSettled?: RemoteDispatcherDependencies['onSettled']
   #onUnledgeredProgress?: RemoteDispatcherDependencies['onUnledgeredProgress']
-  #rewriteDetail?: RemoteDispatcherDependencies['rewriteDetail']
   #ledgerIdForRun?: RemoteDispatcherDependencies['ledgerIdForRun']
+  #terminalForRun?: RemoteDispatcherDependencies['terminalForRun']
   #inflight = new Set<string>()
+  #unreadRefusals = new Map<string, { refusal: RefusedStart; retryAt: number; delayMs: number }>()
   #retryTimer: ReturnType<typeof setTimeout> | null = null
   #retryAt = Infinity
   #retryDeadlines = new Set<number>()
@@ -145,8 +157,8 @@ export class RemoteDispatcher {
     this.#beforeDispatch = deps.beforeDispatch
     this.#onSettled = deps.onSettled
     this.#onUnledgeredProgress = deps.onUnledgeredProgress
-    this.#rewriteDetail = deps.rewriteDetail
     this.#ledgerIdForRun = deps.ledgerIdForRun
+    this.#terminalForRun = deps.terminalForRun
     this.#readOutboxBody = deps.readOutboxBody
   }
 
@@ -174,6 +186,7 @@ export class RemoteDispatcher {
 
   dispose(): void {
     this.#disposed = true
+    this.#unreadRefusals.clear()
     this.#retryDeadlines.clear()
     if (this.#retryTimer) {
       clearTimeout(this.#retryTimer)
@@ -254,6 +267,106 @@ export class RemoteDispatcher {
     return started
   }
 
+  #failDisposition({ runId, reason }: RefusedStart): 'cancelled' | 'failed' | 'none' | 'unavailable' {
+    let terminal: AuthorityTerminalLifecycle | undefined
+    if (this.#terminalForRun) {
+      try {
+        terminal = this.#terminalForRun(runId)
+      } catch {
+        return 'unavailable'
+      }
+    }
+    if (terminal === 'cancelled') return 'cancelled'
+    if (terminal === 'failed') return reason === 'illegal_transition' ? 'none' : 'failed'
+    if (terminal !== undefined) return 'none'
+    if (this.#terminalForRun) {
+      return reason === 'invalid_target' ? 'failed' : 'none'
+    }
+    if (reason === 'pending_expired' || reason === 'stop_requested') return 'cancelled'
+    if (reason === 'illegal_transition') return 'none'
+    return 'failed'
+  }
+
+  #voidExpired(outbox: RemoteDispatcherOutbox, effectId: string): boolean {
+    try {
+      if (outbox.voidExpired(effectId, Date.now())) return true
+    } catch { /* An unavailable store leaves expiry unconfirmed. */ }
+    this.#scheduleRetry(100)
+    return false
+  }
+
+  #reconcileRefusal(outbox: RemoteDispatcherOutbox, refusal: RefusedStart): void {
+    const { effectId, ledgerRunId, expired, reason, detail } = refusal
+    const disposition = this.#failDisposition(refusal)
+    if (disposition === 'unavailable') {
+      // Admission can already have cancelled the run and voided its start. Retry only the
+      // terminal read. The daemon rebuilds the ledger from the authority on restart.
+      const now = Date.now()
+      const previous = this.#unreadRefusals.get(effectId)
+      if (!previous || previous.retryAt <= now) {
+        // Match the outbox backoff ceiling if the authority stays unavailable.
+        const delayMs = previous ? Math.min(previous.delayMs * 2, 30_000) : 100
+        this.#unreadRefusals.set(effectId, { refusal, retryAt: now + delayMs, delayMs })
+        this.#scheduleRetry(delayMs)
+      }
+      return
+    }
+    this.#unreadRefusals.delete(effectId)
+    if (expired) {
+      if (disposition === 'cancelled') {
+        // A queued run's cancellation event may have voided this row in the same transaction.
+        if (!this.#voidExpired(outbox, effectId) && !this.#terminalForRun) return
+      } else {
+        try {
+          if (!outbox.failExpired(effectId, Date.now(), detail ?? reason)) return
+        } catch {
+          this.#scheduleRetry(100)
+          return
+        }
+      }
+    }
+    try {
+      if (disposition === 'cancelled') this.#ledger.markCancelled(ledgerRunId)
+      else if (disposition === 'failed') this.#ledger.markFailed(ledgerRunId, detail ?? reason)
+    } catch { /* already terminal */ }
+  }
+
+  #cancelExpiredRuns(
+    outbox: RemoteDispatcherOutbox,
+    rows: Array<{ effectId: string; runId: string | null }>
+  ): number | undefined {
+    let retryAfterMs: number | undefined
+    const retryLater = (delayMs: number): void => {
+      retryAfterMs = retryAfterMs === undefined ? delayMs : Math.min(retryAfterMs, delayMs)
+    }
+    for (const row of rows) {
+      if (!row.runId) {
+        this.#voidExpired(outbox, row.effectId)
+        continue
+      }
+      let gate: ReturnType<NonNullable<RemoteDispatcherDependencies['beforeDispatch']>>
+      try {
+        gate = this.#beforeDispatch?.(row.runId, undefined) ?? { ok: false, action: 'fail', reason: 'pending_expired' }
+      } catch {
+        retryLater(100)
+        continue
+      }
+      // `ok` admits a dispatch; it is not evidence the authority recorded a cancellation.
+      if (gate.ok) {
+        retryLater(100)
+        continue
+      }
+      if (gate.action === 'requeue') {
+        retryLater(gate.retryAfterMs ?? 100)
+        continue
+      }
+      this.#reconcileRefusal(outbox, {
+        ...gate, effectId: row.effectId, runId: row.runId, ledgerRunId: this.#ledgerKey(row.runId), expired: true
+      })
+    }
+    return retryAfterMs
+  }
+
   /**
    * B1: claims effects from the durable outbox. The claim itself is the exactly-once fence, and the
    * row carries the request; this replaces the "scan every recorded intent" loop.
@@ -261,14 +374,17 @@ export class RemoteDispatcher {
   #pumpOutbox(): string[] {
     const started: string[] = []
     const outbox = this.#outbox!
+    const seenExpired = new Set<string>()
+    for (const { refusal } of this.#unreadRefusals.values()) {
+      if (refusal.expired) seenExpired.add(refusal.effectId)
+      this.#reconcileRefusal(outbox, refusal)
+    }
     for (let i = 0; i < 32; i += 1) {
       const { expired, effect } = outbox.claim(this.#leaseOwner, Date.now())
-      for (const row of expired) {
-        if (!row.runId) continue
-        // The authority records the terminal cancellation (with evidence); the ledger mirrors it.
-        if (this.#beforeDispatch) this.#beforeDispatch(row.runId, undefined)
-        try { this.#ledger.markCancelled(this.#ledgerKey(row.runId)) } catch { /* already terminal */ }
-      }
+      const freshExpired = expired.filter((row) => !seenExpired.has(row.effectId))
+      for (const row of freshExpired) seenExpired.add(row.effectId)
+      const expiredRetry = this.#cancelExpiredRuns(outbox, freshExpired)
+      if (expiredRetry !== undefined) this.#scheduleRetry(expiredRetry)
       if (!effect) break
       if (effect.kind !== 'provider.run.start') {
         this.#runNonStartEffect(outbox, effect)
@@ -309,10 +425,7 @@ export class RemoteDispatcher {
         if (!gate.ok) {
           if (gate.action === 'fail') {
             outbox.fail(effect.effectId, this.#leaseOwner, Date.now(), gate.reason)
-            try {
-              if (gate.reason === 'pending_expired' || gate.reason === 'stop_requested') this.#ledger.markCancelled(ledgerRunId)
-              else this.#ledger.markFailed(ledgerRunId, gate.detail ?? gate.reason)
-            } catch { /* already terminal */ }
+            this.#reconcileRefusal(outbox, { ...gate, effectId: effect.effectId, runId, ledgerRunId, expired: false })
             continue
           }
           // A held gate is not a failure, so it must not consume the attempt budget. The backoff
@@ -343,7 +456,7 @@ export class RemoteDispatcher {
    */
   #runNonStartEffect(
     outbox: RemoteDispatcherOutbox,
-    effect: { effectId: string; kind: string; runId: string | null; payload: string; attempts: number }
+    effect: { effectId: string; kind: string; runId: string | null; payload: string; attempts: number; causationSeq?: number }
   ): void {
     const outcome = this.#effectExecutor?.(effect) ?? 'failed'
     if (typeof (outcome as Promise<RemoteEffectOutcome>).then === 'function') {
@@ -406,12 +519,6 @@ export class RemoteDispatcher {
     // returns; a synchronous throw is mapped to failure like a rejection.
     let pending: Promise<RemoteExecutionOutcome>
     recordRunStage(runId, 'dispatch')
-    // The note is consumed once, before execution, so a retry of the same turn still carries it and a
-    // later turn does not.
-    let effectiveDetail = detail
-    if (this.#rewriteDetail) {
-      try { effectiveDetail = this.#rewriteDetail(runId, detail) } catch { /* a note never blocks dispatch */ }
-    }
     let providerAccepted = false
     const accepted = (): void => {
       if (providerAccepted) return
@@ -422,7 +529,7 @@ export class RemoteDispatcher {
       if (!providerAccepted) admission?.failed(reason)
     }
     try {
-      pending = this.#executor.execute({ runId, detail: effectiveDetail, progress, output, accepted })
+      pending = this.#executor.execute({ runId, detail, progress, output, accepted })
     } catch (error) {
       const detail = String((error as Error)?.message ?? error).slice(0, 4096)
       failAdmission(detail || 'provider_start_failed')

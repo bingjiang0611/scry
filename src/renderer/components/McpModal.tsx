@@ -20,6 +20,7 @@ import './archived-sessions.css'
 import { useOpenPresence } from '../hooks/usePresence'
 import { ModalFrame, requestModalClose } from './ModalFrame'
 import { EvidenceState, type EvidenceValue, scopeClass, scopeShortLabel, InventoryContext, useReadStarted, MCP_SCOPE_LABEL, evidenceForRuntime, shortTestLabel, McpEvidenceCell } from './CapabilityEvidence'
+import { usesPiRpcTransport } from '../rotom-provider'
 /**
  * The tool list lives inside `<td>`, so the animated box cannot be the shared
  * `Disclosure` (it renders a plain div wrapper); it keeps the same `.motion-disclosure`
@@ -76,7 +77,7 @@ export function McpModal({
 }) {
   const canManage = capability?.mode === 'manage'
   const readsRuntime = capability?.mode === 'read'
-  const readsPiSnapshot = readsRuntime && capability?.providerId === 'pi'
+  const readsPiSnapshot = readsRuntime && usesPiRpcTransport(capability?.providerId)
   const refreshLabel = readsPiSnapshot ? '刷新快照' : '检测全部'
   const titleId = useId()
   const closeRef = useRef<HTMLButtonElement>(null)

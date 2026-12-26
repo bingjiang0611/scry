@@ -25,6 +25,8 @@ import { loadClaudeHookConfig, loadCodexHookConfig } from '../hook-config'
 import { rememberSessionProjectAfterLoad } from './history-project-recency'
 import { readHistoryCatalogEntry, type ReadProjectedHistorySession } from './history-catalog'
 import { applyPiTaskStatusToTurns, readPiTaskStatus } from '../pi-task-status-store'
+import { createPiProfileRuntime } from './pi-profiles'
+import { isLegacyRotomReadProfile } from '../legacy-rotom-binding'
 
 export interface LoadSessionDependencies {
   handleTrusted: <TArgs extends unknown[], TResult>(channel: string, listener: (event: IpcMainInvokeEvent, ...args: TArgs) => TResult) => void
@@ -76,6 +78,11 @@ export function registerLoadSessionHandler(deps: LoadSessionDependencies): void 
     applySelection,
     reportSelection
   } = deps
+  const legacyRotomProfiles = createPiProfileRuntime({ userDataDir })
+  const resolveLegacyRotomProfile = async (id: string) => {
+    const profile = await legacyRotomProfiles.resolveLegacyRotomProfile(id)
+    return profile ? { id: profile.id } : undefined
+  }
   handleTrusted('agent:loadSession', (_e, payload: ProviderContext, request?: SessionHistoryPageRequest) => load(payload, request, true))
   async function load(payload: ProviderContext, request: SessionHistoryPageRequest | undefined, reread: boolean): Promise<SessionHistoryPage | { page: SessionHistoryPage; selection: SessionSelection } | null> {
     if (!payload.externalSessionId) return null
@@ -99,7 +106,7 @@ export function registerLoadSessionHandler(deps: LoadSessionDependencies): void 
           ? resolveTranscriptPath({ cwd, sessionId: payload.externalSessionId, userDataDir })
           : null
       const archiveArgs = { cwd, sessionId: payload.externalSessionId, providerId: payload.providerId, userDataDir }
-      const archiveProfile = payload.providerId !== 'pi' && typeof payload.agentProfileId === 'string'
+      const archiveProfile = payload.providerId !== 'pi' && payload.providerId !== 'rotom' && typeof payload.agentProfileId === 'string'
         ? { agentProfileId: payload.agentProfileId }
         : {}
       const archivePaged = sessionArchiveIsPageable(payload.providerId, fp)
@@ -117,9 +124,9 @@ export function registerLoadSessionHandler(deps: LoadSessionDependencies): void 
         archiveTurns: archived?.turns.length ?? 0,
         archiveTurnFilesRead: archivePage?.turnFilesRead ?? archived?.turns.length ?? 0
       })
-      const taskStatus = payload.providerId === 'pi'
+      const taskStatus = payload.providerId === 'pi' || payload.providerId === 'rotom'
         ? await readPiTaskStatus({
-          userDataDir, providerId: 'pi', agentProfileId: payload.agentProfileId,
+          userDataDir, providerId: payload.providerId, agentProfileId: payload.agentProfileId,
           cwd, sessionId: payload.externalSessionId
         })
         : null
@@ -171,12 +178,15 @@ export function registerLoadSessionHandler(deps: LoadSessionDependencies): void 
       let nativeTurns: LoadedSessionTurn[] | null = null
       let nativeSnapshot: PiNativeHistorySnapshot | null = null
       let nativeReadNotice: string | undefined
-      if (payload.providerId === 'pi' && matchingRuns.length === 0) {
+      const legacyRotom = payload.providerId === 'pi' &&
+        await isLegacyRotomReadProfile(payload.agentProfileId, resolveLegacyRotomProfile)
+      if ((payload.providerId === 'pi' || payload.providerId === 'rotom') && matchingRuns.length === 0) {
         let native: LoadedSessionTurn[] | null = null
         try {
           nativeSnapshot = await readPiNativeHistorySnapshot({
             sessionRoot: join(homeDir, '.pi', 'agent', 'sessions'),
-            cwd, sessionId: payload.externalSessionId, signal
+            cwd, sessionId: payload.externalSessionId, providerId: payload.providerId, signal,
+            ...(legacyRotom ? { legacyRotom: true } : {})
           })
           native = nativeSnapshot?.turns ?? null
         } catch (error) {

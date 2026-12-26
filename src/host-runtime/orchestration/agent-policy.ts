@@ -3,10 +3,12 @@ import {
   SESSION_MESSAGING_LIMIT_WINDOWS_MS,
   type SessionMessageLimitKind
 } from '../../shared/session-messaging-limits'
-import { agentPermissionRank, isAgentPermissionMode, isPermissionModeWithin, type AgentPermissionMode } from '../../shared/runtime-types'
+import { isAgentPermissionMode, type AgentPermissionMode } from '../../shared/runtime-types'
+import { defaultPermissionMode, permissionEffectWithinCaller } from '../../shared/permission-policy'
 import { conversationAttentionKey } from '../../shared/session-attention'
 import { sha256Hex } from './canonical-json'
 import type { OrchestrationCommand } from './orchestrator-commands'
+import { decideSessionDelegate } from './orchestrator-session-delegation'
 import {
   acceptDecision,
   makeEffect,
@@ -106,10 +108,11 @@ function agentReject(
   }
 }
 
-function identityProblem(identity: AgentCommandIdentity | undefined): string | null {
+function identityProblem(identity: AgentCommandIdentity | undefined, options: { allowEmptyGrantId?: boolean } = {}): string | null {
   if (!identity) return 'no_identity'
   for (const field of IDENTITY_FIELDS) {
     const value = identity[field]
+    if (options.allowEmptyGrantId && field === 'grantId' && value === '') continue
     if (typeof value !== 'string' || value.length === 0) return `missing_${field}`
   }
   if (!Number.isSafeInteger(identity.hop) || identity.hop < 0) return 'invalid_hop'
@@ -265,29 +268,20 @@ function decideSend(
   }
 
   const callerMode = runPermissionMode(callerRun)
-  const requestedMode = isAgentPermissionMode(p.permissionMode) ? p.permissionMode : 'default'
-  if (!isPermissionModeWithin(callerMode, requestedMode)) {
+  const callerProvider = callerRun.provider ?? view.getSession(identity.sessionKey)?.provider ?? null
+  const requestedMode: AgentPermissionMode | null = p.permissionMode === undefined
+    ? defaultPermissionMode(target.provider)
+    : isAgentPermissionMode(p.permissionMode) ? p.permissionMode : 'default'
+  if (!requestedMode || !permissionEffectWithinCaller(callerProvider, callerMode, target.provider ?? null, requestedMode)) {
     return agentReject(
       cmd,
       'permission_wider_than_caller',
       'permission_wider_than_caller',
-      `目标权限档位 "${requestedMode}" 高于发起方 "${callerMode}"`,
+      `目标权限档位 "${requestedMode ?? 'unknown'}" 高于发起方 "${callerMode}"`,
       true,
       { callerMode, requestedMode }
     )
   }
-  const crossProvider = Boolean(callerRun.provider && target.provider && callerRun.provider !== target.provider)
-  if (crossProvider && agentPermissionRank(requestedMode) > 0) {
-    return agentReject(
-      cmd,
-      'cross_provider_permission_unsupported',
-      'cross_provider_permission_unsupported',
-      '跨 Provider 发消息只能使用最低权限档位',
-      true,
-      { callerMode, requestedMode, provider: callerRun.provider, targetProvider: target.provider }
-    )
-  }
-
   const hop = p.hop ?? identity.hop + 1
   if (hop !== identity.hop + 1) {
     return agentReject(cmd, 'agent_identity_incomplete', 'invalid_request', '跳数与信封不一致', true)
@@ -371,20 +365,35 @@ export function decideAgentActor(cmd: OrchestrationCommand, view: OrchestratorRe
   // An agent command with no identity at all is the pre-W32-A shape: refuse it the same retryable
   // way as before. A command that claims an identity but omits a field is a distinct, sticky refusal.
   if (!identity) return { kind: 'decide', result: retryableReject('agent_commands_unsupported') }
-  const problem = identityProblem(identity)
+  const problem = identityProblem(identity, { allowEmptyGrantId: cmd.type === 'session.delegate' })
   if (problem) {
     return agentReject(cmd, 'agent_identity_incomplete', 'invalid_request', `agent 身份不完整：${problem}`, true, {
       problem
     })
   }
-  const callerRun = view.getRun(identity.runId)
+  let callerRun = view.getRun(identity.runId)
+  if (!callerRun) {
+    const active = view.getSession(identity.sessionKey)?.activeRunId
+    const row = active ? view.getRun(active) : undefined
+    if (row?.appRunId === identity.runId) callerRun = row
+  }
   if (approved) {
-    const requestId = cmd.commandId.split(':')[0] ?? ''
-    const row = view.pendingMessage?.(requestId)
+    const prefix = 'session-message:approval:'
+    const suffix = ':send'
+    let requestId = ''
+    if (cmd.commandId.startsWith(prefix) && cmd.commandId.endsWith(suffix)) {
+      try {
+        requestId = decodeURIComponent(cmd.commandId.slice(prefix.length, -suffix.length))
+      } catch {
+        requestId = ''
+      }
+    }
+    const canonical = requestId.length > 0 && cmd.commandId === `${prefix}${encodeURIComponent(requestId)}${suffix}`
+    const row = canonical ? view.pendingMessage?.(requestId) : undefined
     if (!row || row.expiresAt <= cmd.at || row.caller !== identity.sessionKey ||
         row.target !== cmd.payload.sessionKey || row.runId !== identity.runId ||
         row.providerKey !== identity.providerSessionKey || identity.hop !== (callerRun?.hop ?? 0) ||
-        ![`grant:${requestId}`, `grant:once:${requestId}`].includes(identity.grantId) || cmd.commandId !== `${requestId}:send`) {
+        ![`grant:${requestId}`, `grant:once:${requestId}`].includes(identity.grantId)) {
       return agentReject(cmd, 'invalid_target', 'target_not_allowed', '确认请求无效', true)
     }
   }
@@ -396,13 +405,20 @@ export function decideAgentActor(cmd: OrchestrationCommand, view: OrchestratorRe
     cmd.type === 'run.submit' ? cmd.payload.sessionKey :
       cmd.type === 'session_message.sent' ? cmd.payload.targetSessionKey :
         stopTarget?.sessionKey !== identity.sessionKey ? stopTarget?.sessionKey ?? null : null
-  if (grantProblem(view, identity, targetSessionKey)) {
+  if (cmd.type !== 'session.delegate' && grantProblem(view, identity, targetSessionKey)) {
     return agentReject(cmd, 'session_message_not_granted', 'target_not_allowed', '没有到目标会话的有效授权', true)
   }
 
   switch (cmd.type) {
     case 'run.submit':
       return decideSend(cmd, view, identity, callerRun)
+    case 'session.delegate': {
+      const callerSession = view.getSession(identity.sessionKey)
+      if (!callerSession) {
+        return agentReject(cmd, 'agent_run_not_active', 'caller_not_active', '发起会话不存在', false)
+      }
+      return { kind: 'decide', result: decideSessionDelegate(cmd, view, identity, callerRun, callerSession) }
+    }
     case 'run.stop': {
       if (!isDescendantOf(view, identity.runId, cmd.payload.runId)) {
         return agentReject(cmd, 'invalid_target', 'target_not_allowed', '只能停止自己这条链上的 run', true)

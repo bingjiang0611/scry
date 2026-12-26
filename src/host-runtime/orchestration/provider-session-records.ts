@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import { legacyRotomCursorIdentities } from '../../shared/legacy-rotom'
 
 type SqliteDb = Database.Database
 
@@ -125,6 +126,7 @@ export function recordHandoffSynced(
   const key = handoffCursorKey(input)
   if (!key) return
   const ordinal = Math.max(0, Math.trunc(input.syncedThroughOrdinal))
+  const owner = bindingOwner(db, key) ?? input.sessionKey ?? null
   db.prepare(
     `INSERT INTO orch_handoff_cursor
        (provider, profile, cwd, native_session_id, session_key, synced_through_ordinal, updated_at)
@@ -133,7 +135,7 @@ export function recordHandoffSynced(
        synced_through_ordinal = MAX(orch_handoff_cursor.synced_through_ordinal, excluded.synced_through_ordinal),
        session_key = COALESCE(excluded.session_key, orch_handoff_cursor.session_key),
        updated_at = excluded.updated_at`
-  ).run(key.provider, key.profile, key.cwd, key.nativeSessionId, input.sessionKey ?? null, ordinal, input.at ?? Date.now())
+  ).run(key.provider, key.profile, key.cwd, key.nativeSessionId, owner, ordinal, input.at ?? Date.now())
 }
 
 /**
@@ -143,27 +145,116 @@ export function recordHandoffSynced(
  * non-positive ordinal removes the row: no cursor means the next handoff hands over the whole visible
  * history, which is the truth after everything was discarded.
  */
+interface CursorTarget {
+  provider: string
+  profile: string
+  cwd: string
+  nativeSessionId: string
+}
+
+function bindingOwner(db: SqliteDb, target: CursorTarget): string | undefined {
+  const row = db.prepare(
+    'SELECT session_key FROM orch_binding WHERE provider = ? AND profile = ? AND cwd = ? AND native_id = ? LIMIT 1'
+  ).get(target.provider, target.profile, target.cwd, target.nativeSessionId) as { session_key: string } | undefined
+  return row?.session_key
+}
+
+interface CursorRow {
+  sessionKey: string | null
+}
+
+function cursorRow(db: SqliteDb, target: CursorTarget): CursorRow | undefined {
+  const row = db.prepare(
+    'SELECT session_key FROM orch_handoff_cursor WHERE provider = ? AND profile = ? AND cwd = ? AND native_session_id = ?'
+  ).get(target.provider, target.profile, target.cwd, target.nativeSessionId) as { session_key: string | null } | undefined
+  return row ? { sessionKey: row.session_key } : undefined
+}
+
+function cursorOwner(db: SqliteDb, key: CursorTarget, explicit?: string | null): string | null {
+  if (explicit !== undefined && explicit !== null) return explicit
+  return bindingOwner(db, key) ?? cursorRow(db, key)?.sessionKey ?? null
+}
+
+/**
+ * A legacy run binding can stay under its run key after the projection folds the run into the
+ * conversation row. Both keys name the same owner; any other key is a different session.
+ */
+function foldedConversationOwner(db: SqliteDb, owner: string): string | undefined {
+  const rows = db.prepare(
+    `SELECT DISTINCT conversation.session_key AS key
+     FROM orch_p_session AS conversation
+     JOIN orch_p_run AS run
+       ON conversation.session_key = run.session_key OR conversation.last_run_id = run.run_id
+     WHERE conversation.conversation_id IS NOT NULL
+       AND (run.run_id = ? OR run.session_key = ?)
+     LIMIT 2`
+  ).all(owner, owner) as Array<{ key: string }>
+  return rows.length === 1 ? rows[0].key : undefined
+}
+
+function sameCursorOwner(db: SqliteDb, left: string, right: string): boolean {
+  if (left === right) return true
+  return foldedConversationOwner(db, left) === right || foldedConversationOwner(db, right) === left
+}
+
+function cursorOwnedByOther(db: SqliteDb, target: CursorTarget, owner: string | null, primary: boolean): boolean {
+  const binding = bindingOwner(db, target)
+  const row = cursorRow(db, target)
+  if (binding !== undefined) {
+    if (owner === null || !sameCursorOwner(db, binding, owner)) return true
+    return row !== undefined && row.sessionKey !== null && !sameCursorOwner(db, binding, row.sessionKey)
+  }
+  if (!row) return !primary
+  if (row.sessionKey !== null) return owner === null || !sameCursorOwner(db, row.sessionKey, owner)
+  return !primary
+}
+
+function cursorTargets(key: CursorTarget): CursorTarget[] {
+  return [key, ...legacyRotomCursorIdentities(key.provider, key.profile).map((legacy) => ({
+    provider: legacy.providerId,
+    profile: legacy.agentProfileId,
+    cwd: key.cwd,
+    nativeSessionId: key.nativeSessionId
+  }))]
+}
+
 export function correctHandoffSynced(
   db: SqliteDb,
-  input: HandoffCursorKey & { syncedThroughOrdinal: number; at?: number }
+  input: HandoffCursorKey & { syncedThroughOrdinal: number; at?: number; sessionKey?: string | null }
 ): void {
   const key = handoffCursorKey(input)
   if (!key) return
   const ordinal = Math.max(0, Math.trunc(input.syncedThroughOrdinal))
+  const keys = cursorTargets(key)
+  const owner = cursorOwner(db, key, input.sessionKey)
   if (ordinal === 0) {
-    db.prepare(
+    const remove = db.prepare(
       'DELETE FROM orch_handoff_cursor WHERE provider = ? AND profile = ? AND cwd = ? AND native_session_id = ?'
-    ).run(key.provider, key.profile, key.cwd, key.nativeSessionId)
+    )
+    for (let index = 0; index < keys.length; index++) {
+      const target = keys[index]
+      if (cursorOwnedByOther(db, target, owner, index === 0)) continue
+      remove.run(target.provider, target.profile, target.cwd, target.nativeSessionId)
+    }
     return
   }
-  db.prepare(
+  const write = db.prepare(
     `INSERT INTO orch_handoff_cursor
        (provider, profile, cwd, native_session_id, session_key, synced_through_ordinal, updated_at)
-     VALUES (?, ?, ?, ?, NULL, ?, ?)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(provider, profile, cwd, native_session_id) DO UPDATE SET
+       session_key = COALESCE(excluded.session_key, orch_handoff_cursor.session_key),
        synced_through_ordinal = excluded.synced_through_ordinal,
        updated_at = excluded.updated_at`
-  ).run(key.provider, key.profile, key.cwd, key.nativeSessionId, ordinal, input.at ?? Date.now())
+  )
+  for (let index = 0; index < keys.length; index++) {
+    const target = keys[index]
+    if (cursorOwnedByOther(db, target, owner, index === 0)) continue
+    write.run(
+      target.provider, target.profile, target.cwd, target.nativeSessionId,
+      bindingOwner(db, target) ?? owner, ordinal, input.at ?? Date.now()
+    )
+  }
 }
 
 /**
@@ -174,12 +265,19 @@ export function correctHandoffSynced(
 export function readHandoffSynced(db: SqliteDb, input: HandoffCursorKey): number | null {
   const key = handoffCursorKey(input)
   if (!key) return null
-  const row = db.prepare(
+  const read = db.prepare(
     `SELECT synced_through_ordinal AS synced FROM orch_handoff_cursor
      WHERE provider = ? AND profile = ? AND cwd = ? AND native_session_id = ?`
-  ).get(key.provider, key.profile, key.cwd, key.nativeSessionId) as { synced: number | null } | undefined
-  const synced = row?.synced
-  return typeof synced === 'number' ? synced : null
+  )
+  const keys = cursorTargets(key)
+  const owner = cursorOwner(db, key)
+  for (let index = 0; index < keys.length; index++) {
+    const target = keys[index]
+    if (cursorOwnedByOther(db, target, owner, index === 0)) continue
+    const row = read.get(target.provider, target.profile, target.cwd, target.nativeSessionId) as { synced: number | null } | undefined
+    if (typeof row?.synced === 'number') return row.synced
+  }
+  return null
 }
 
 /**
@@ -193,7 +291,39 @@ export function readBoundNativeSession(
 ): { provider: string; profile: string; cwd: string; nativeSessionId: string } | undefined {
   const rows = db.prepare(
     `SELECT provider, profile, cwd, native_id FROM orch_binding
-     WHERE session_key = ? AND is_current = 1 AND deleted_at IS NULL AND native_id <> session_key
+     WHERE session_key = ? AND is_current = 1 AND deleted_at IS NULL
+     LIMIT 2`
+  ).all(sessionKey) as Array<{ provider: string; profile: string; cwd: string; native_id: string }>
+  if (rows.length !== 1) return undefined
+  return {
+    provider: rows[0].provider,
+    profile: rows[0].profile ?? '',
+    cwd: rows[0].cwd ?? '',
+    nativeSessionId: rows[0].native_id
+  }
+}
+
+/**
+ * The live binding that owns a session key, including a legacy binding recorded under a run key
+ * the projection folded into its conversation row. Ambiguous folded state answers nothing.
+ */
+export function resolveBoundNativeSession(
+  db: SqliteDb,
+  sessionKey: string
+): { provider: string; profile: string; cwd: string; nativeSessionId: string } | undefined {
+  const exact = readBoundNativeSession(db, sessionKey)
+  if (exact) return exact
+  const rows = db.prepare(
+    `SELECT DISTINCT binding.provider AS provider, binding.profile AS profile,
+            binding.cwd AS cwd, binding.native_id AS native_id
+     FROM orch_binding AS binding
+     JOIN orch_p_run AS run
+       ON run.run_id = binding.session_key OR run.session_key = binding.session_key
+     JOIN orch_p_session AS conversation
+       ON conversation.session_key = run.session_key OR conversation.last_run_id = run.run_id
+     WHERE conversation.session_key = ?
+       AND conversation.conversation_id IS NOT NULL
+       AND binding.is_current = 1 AND binding.deleted_at IS NULL
      LIMIT 2`
   ).all(sessionKey) as Array<{ provider: string; profile: string; cwd: string; native_id: string }>
   if (rows.length !== 1) return undefined

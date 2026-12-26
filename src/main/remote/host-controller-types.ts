@@ -38,6 +38,8 @@ export interface RemoteIntentRouting extends RemoteRunTarget {
   modelProviderId?: string
   effort?: string
   permissionMode?: AgentPermissionMode
+  /** Scheme C: explicit runtime transport (e.g. Rotom on pi_rpc); absent keeps the Provider default. */
+  runtimeProvider?: string
   // A fresh session in a managed worktree (device submits only; see parseRouting).
   workspace?: WorkspaceStartSelection
   // Inline payloads are retained for older peers; current desktop peers send

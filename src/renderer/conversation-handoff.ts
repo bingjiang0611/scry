@@ -1,4 +1,5 @@
 import { isPiAgentProfileId, providerIdForAgentId, type AgentInputAttachment, type AgentRunControls } from '@shared/runtime'
+import { rotomAgentProfileIdOf } from './rotom-provider'
 import type { ConversationAdoptionPreview, ConversationApi, ConversationSendRequest, ConversationSummary, ConversationTargetRequest } from '@shared/conversation-api'
 import { CONVERSATION_COPY } from './constants/conversation-copy'
 
@@ -29,41 +30,53 @@ export function registeredPiProfileIdOf(agentId: string, agents: readonly AgentP
 
 /** The Agent Profile identity a new run records for the selected Agent. */
 export function selectedAgentProfileId(agentId: string, agents: readonly AgentProfileIdentity[]): string | undefined {
-  return providerIdForAgentId(agentId) === 'pi' ? registeredPiProfileIdOf(agentId, agents) : agentId
+  const providerId = providerIdForAgentId(agentId)
+  if (providerId === 'pi') return registeredPiProfileIdOf(agentId, agents)
+  if (providerId === 'rotom') return rotomAgentProfileIdOf(agents.find(agent => agent.id === agentId) ?? agentId)
+  return agentId
 }
 
 /**
  * Send target of the clicked Agent. Every registered Provider owns its own native
- * continuation, so the send contract is the five-Provider one; a Provider that is not
- * registered at all is refused instead of being silently mapped onto another one.
+ * continuation. An unregistered Provider cannot be substituted at send time.
  */
 export function conversationTarget(agentId: string, controls?: AgentRunControls,
   agents: readonly AgentProfileIdentity[] = []): ConversationTargetRequest {
   const providerId = providerIdForAgentId(agentId)
   if (!providerId) throw new Error(`Agent ${agentId} 尚未注册 Provider adapter；当前对话和草稿已保留`)
-  if (providerId !== 'pi') return { providerId, ...controls }
-  const agentProfileId = registeredPiProfileIdOf(agentId, agents)
-  // A historical Pi id is not an Agent Profile. Sending it would be refused by the host
-  // anyway, so say so here, before any read, and never pick a neighbour launcher.
-  if (!agentProfileId) throw new Error(CONVERSATION_COPY.piProfileNotRegistered(agentLabelOf(agentId, agents)))
-  return { providerId, agentProfileId, ...controls }
+  if (providerId === 'pi') {
+    const agentProfileId = registeredPiProfileIdOf(agentId, agents)
+    // A historical Pi id is not an Agent Profile. Sending it would be refused by the host
+    // anyway, so say so here, before any read, and never pick a neighbour launcher.
+    if (!agentProfileId) throw new Error(CONVERSATION_COPY.piProfileNotRegistered(agentLabelOf(agentId, agents)))
+    return { providerId, agentProfileId, ...controls }
+  }
+  if (providerId === 'rotom') {
+    // Rotom is its own Provider. Its default Profile is registered with the Provider;
+    // the historical Pi profile id `pi:rotom` never has to be borrowed to send.
+    const agent = agents.find(candidate => candidate.id === agentId)
+    const agentProfileId = rotomAgentProfileIdOf(agent ?? agentId)
+    if (!agentProfileId) throw new Error(`Agent ${agentId} 尚未注册 Provider adapter；当前对话和草稿已保留`)
+    return { providerId, agentProfileId, ...controls }
+  }
+  return { providerId, ...controls }
 }
 
 /**
  * Adoption source of the legacy capture entry. It is deliberately narrower than the send
- * target: only these three Providers keep an adoptable captured archive. Widening it here
+ * target: only these four Providers keep an adoptable captured archive. Widening it here
  * would promise a migration the host refuses, and narrowing the send target would deny
  * Qoder/OpenCode their own real native continuation.
  */
-export function legacyAdoptionSourceTarget(agentId: string): ConversationTargetRequest & { providerId: 'claude' | 'codex' | 'pi' } {
+export function legacyAdoptionSourceTarget(agentId: string): ConversationTargetRequest & { providerId: 'claude' | 'codex' | 'pi' | 'rotom' } {
   // The source is the identity the native session was captured under, so it cannot be
   // rewritten to a registered profile: the host matches it against the recorded session.
   if (providerIdForAgentId(agentId) === 'pi' && !isPiAgentProfileId(agentId)) {
     throw new Error(CONVERSATION_COPY.legacyPiSourceNotMigratable(agentId))
   }
   const target = conversationTarget(agentId)
-  if (target.providerId !== 'claude' && target.providerId !== 'codex' && target.providerId !== 'pi') {
-    throw new Error('旧捕获的迁移来源仅支持 Claude/Codex/Pi；可改用侧边会话或分支，当前对话和草稿已保留')
+  if (target.providerId !== 'claude' && target.providerId !== 'codex' && target.providerId !== 'pi' && target.providerId !== 'rotom') {
+    throw new Error('旧捕获的迁移来源仅支持 Claude/Codex/Pi/Rotom；可改用侧边会话或分支，当前对话和草稿已保留')
   }
   return { ...target, providerId: target.providerId }
 }

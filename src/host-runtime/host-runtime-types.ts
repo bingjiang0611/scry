@@ -24,6 +24,7 @@ export interface RemoteStartOptions {
   ledgerRunId: string
   permissionModeOverride?: AgentPermissionMode
   providerPrompt?: string
+  restartNote?: import('../main/providers/types').ProviderInputNote
   onTraceEvent?: (event: TraceEvent) => void
   onSession?: (id: string) => void
   grantScope?: 'local' | 'remote'

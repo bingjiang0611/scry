@@ -1,6 +1,15 @@
+import { randomUUID } from 'node:crypto'
 import { canonicalJson, sha256Hex } from '../../host-runtime/orchestration/canonical-json'
+import type { EventSink } from '../../host-runtime/orchestration/event-sink'
 import { findNativeSession } from '../../host-runtime/orchestration/native-session-lookup'
 import { readHandoffSynced } from '../../host-runtime/orchestration/provider-session-records'
+import {
+  MAX_PAYLOAD_BYTES,
+  PROMPT_PREVIEW_MAX_CHARS,
+  USER_TEXT_PREVIEW_MAX_CHARS,
+  type PreparedBody
+} from '../../host-runtime/orchestration/types'
+import { startsWithSlashCommand } from '../../shared/conversation'
 import { hostQueueEntries, type HostQueueAnswer, type HostQueueRow, type HostSteerEvidence } from '../../shared/host-queue'
 import type { DaemonLocalOpGroup } from './deps'
 import { readRunIdArgument } from './run-id-argument'
@@ -12,6 +21,27 @@ interface HostQueueRequest {
   agentProfileId?: string | null
   cwd?: string
 }
+
+type QueueRow = Omit<HostQueueRow, 'queueHeld' | 'promptText' | 'attachmentCount' | 'steerState' | 'steerEvidence'> & {
+  queueHeld: number | null
+  body: string | null
+  pendingStart: string | null
+  intentCommandId: string | null
+  intentDigest: string | null
+  grantId: string | null
+  delegationRefs: string | null
+  steerState: string | null
+  steerEvidence: string | null
+}
+
+// The projection holds a descriptor. The pending start owns the bytes that will actually run.
+const queueRows = `SELECT r.run_id AS runId, r.session_key AS sessionKey, r.lifecycle, r.queue_position AS queuePosition,
+       r.queue_held AS queueHeld, r.origin, r.intent_seq AS intentSeq, r.prompt_preview AS promptPreview,
+       r.queue_steer_state AS steerState, r.queue_steer_evidence AS steerEvidence, r.body,
+       r.intent_command_id AS intentCommandId, r.intent_detail_sha256 AS intentDigest,
+       r.grant_id AS grantId, r.delegation_refs AS delegationRefs, o.payload AS pendingStart
+  FROM orch_p_run r LEFT JOIN orch_outbox o
+    ON o.run_id = r.run_id AND o.kind = 'provider.run.start' AND o.state = 'pending'`
 
 /**
  * D1: the queue lives on the host, so the App asks for it instead of reconstructing one from what it
@@ -38,24 +68,14 @@ export const hostQueueLocalOps: DaemonLocalOpGroup = (deps) => ({
     const own = bound ? undefined : reader.getSession(request.sessionId)
     const sessionKey = bound?.sessionKey ?? own?.sessionKey ?? null
     if (!sessionKey) return { resolved: false, entries: [] }
-    const rows = reader.handle.db.prepare(
-      `SELECT run_id AS runId, session_key AS sessionKey, lifecycle, queue_position AS queuePosition,
-              queue_held AS queueHeld, origin, intent_seq AS intentSeq, prompt_preview AS promptPreview,
-              queue_steer_state AS steerState, queue_steer_evidence AS steerEvidence, body
-         FROM orch_p_run
-        WHERE session_key = ? AND lifecycle = 'queued'`
-    ).all(sessionKey) as Array<Omit<HostQueueRow, 'queueHeld' | 'promptText' | 'attachmentCount' | 'steerState' | 'steerEvidence'> & {
-      queueHeld: number | null
-      body: string | null
-      steerState: string | null
-      steerEvidence: string | null
-    }>
+    const rows = reader.handle.db.prepare(`${queueRows} WHERE r.session_key = ? AND r.lifecycle = 'queued'`)
+      .all(sessionKey) as QueueRow[]
     // The shared ordering decides the order, so the App and a device cannot disagree.
     return {
       resolved: true,
       entries: hostQueueEntries(
         rows.map((row) => {
-          const text = inlinePromptText(row.body)
+          const text = queuedInput(row)
           return {
             ...row,
             queueHeld: row.queueHeld === 1,
@@ -131,25 +151,37 @@ const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 /** Bound on the exact text handed back for editing: larger prompts stay preview-only. */
 const MAX_INLINE_PROMPT_TEXT = 16_384
 
-/** D1: the exact queued text when the host still holds it inline; anything else is not editable. */
-function inlinePromptText(body: unknown): { prompt: string; attachments: number } | null {
-  if (typeof body !== 'string') return null
+function routedDetail(raw: string): Record<string, unknown> | null {
   try {
-    const parsed = JSON.parse(body) as { storage?: unknown; inline?: unknown }
-    if (parsed.storage !== 'inline' || typeof parsed.inline !== 'string') return null
-    const inline = parsed.inline
+    const detail: unknown = JSON.parse(raw)
+    return detail && typeof detail === 'object' && !Array.isArray(detail) &&
+      ('providerId' in detail || 'provider' in detail || 'prompt' in detail || 'attachments' in detail)
+      ? detail as Record<string, unknown> : null
+  } catch { return null }
+}
+
+function queuedInput(row: QueueRow): { prompt: string | null; attachments: number; detail: Record<string, unknown> | null } | null {
+  if (row.origin !== 'local' && row.origin !== 'remote' && row.origin !== 'user') return null
+  if (row.grantId || row.delegationRefs || row.intentCommandId?.startsWith('agent-wake:') ||
+      row.intentCommandId?.startsWith('session-message:approval:')) return null
+  try {
+    const projected: PreparedBody | null = row.body ? JSON.parse(row.body) : null
+    const start: { body?: PreparedBody } | null = row.pendingStart ? JSON.parse(row.pendingStart) : null
+    if (!start && (row.pendingStart !== null || row.intentDigest || !projected || projected.sha256 !== undefined)) return null
+    const body = start ? start.body : projected
+    // Legacy submissions may have only previews. Never reconstruct a lost routing body from one.
+    if (!body && !projected && !row.intentDigest) return { prompt: null, attachments: 0, detail: null }
+    if (!body || body.storage !== 'inline' || typeof body.inline !== 'string') return null
+    const inline = body.inline
     if (inline.length === 0 || inline.length > MAX_INLINE_PROMPT_TEXT) return null
-    let attachments = 0
-    try {
-      const detail = JSON.parse(inline) as { attachments?: unknown }
-      attachments = Array.isArray(detail.attachments) ? detail.attachments.length : 0
-    } catch { attachments = 0 }
-    let prompt = inline
-    try {
-      const detail = JSON.parse(inline) as { prompt?: unknown }
-      if (typeof detail.prompt === 'string') prompt = detail.prompt
-    } catch { /* raw text */ }
-    return { prompt, attachments }
+    if (start || body.sha256 !== undefined || body.bytes !== undefined) {
+      if (body.sha256 !== sha256Hex(inline) || body.bytes !== Buffer.byteLength(inline) ||
+          projected?.sha256 !== body.sha256 || projected.bytes !== body.bytes || projected.storage !== body.storage) return null
+    }
+    const detail = routedDetail(inline)
+    if (!detail) return { prompt: inline, attachments: 0, detail: null }
+    if (detail.prompt !== undefined && typeof detail.prompt !== 'string') return null
+    return { prompt: detail.prompt ?? '', attachments: Array.isArray(detail.attachments) ? detail.attachments.length : 0, detail }
   } catch { return null }
 }
 
@@ -157,10 +189,9 @@ function inlinePromptText(body: unknown): { prompt: string; attachments: number 
 type QueueWriteResult = { ok: true } | { ok: false; reason: string }
 
 function executeQueueCommand(
-  deps: { orchestrationReader?: () => unknown },
+  sink: unknown,
   command: { type: string; commandId: string; actor: string; scope: string; at: number; payload: Record<string, unknown> }
 ): QueueWriteResult {
-  const sink = deps.orchestrationReader?.()
   if (!sink || typeof sink !== 'object' || !('execute' in sink)) {
     return { ok: false, reason: 'orchestration_unavailable' }
   }
@@ -223,7 +254,7 @@ export const queueEditLocalOps: DaemonLocalOpGroup = (deps) => ({
     const own = bound ? undefined : (reader as { getSession?: (key: string) => { sessionKey: string } | undefined }).getSession?.(value.sessionId)
     const sessionKey = bound?.sessionKey ?? own?.sessionKey
     if (!sessionKey) return { ok: false, reason: 'unknown_session' }
-    return executeQueueCommand(deps, {
+    return executeQueueCommand(reader, {
       type: 'run.queue_reorder', commandId: `reorder:${sessionKey}:${Date.now()}`, actor: 'system', scope: 'system',
       at: Date.now(), payload: { sessionKey, order: value.order as string[] }
     })
@@ -234,16 +265,30 @@ export const queueEditLocalOps: DaemonLocalOpGroup = (deps) => ({
     if (typeof value.prompt !== 'string' || value.prompt.length === 0 || value.prompt.length > 100_000) {
       throw new Error('invalid_prompt')
     }
-    const bytes = Buffer.byteLength(value.prompt, 'utf8')
-    return executeQueueCommand(deps, {
-      type: 'run.queue_edit', commandId: `queue-edit:${value.runId}:${Date.now()}`, actor: 'system', scope: 'system',
-      at: Date.now(),
-      payload: {
-        runId: value.runId,
-        promptPreview: value.prompt,
-        userTextPreview: value.prompt,
-        body: { storage: 'inline', sha256: sha256Hex(Buffer.from(value.prompt, 'utf8')), bytes, inline: value.prompt }
-      }
+    const reader = deps.orchestrationReader?.()
+    if (!reader || !('execute' in reader) || !('bodyStore' in reader)) return { ok: false, reason: 'orchestration_unavailable' }
+    const sink = reader as EventSink
+    const row = sink.handle.db.prepare(`${queueRows} WHERE r.run_id = ?`).get(value.runId) as QueueRow | undefined
+    if (!row) return { ok: false, reason: 'invalid_target' }
+    if (row.lifecycle !== 'queued' || row.steerState) return { ok: false, reason: 'illegal_transition' }
+    const original = queuedInput(row)
+    if (!original || (!original.detail && routedDetail(value.prompt))) return { ok: false, reason: 'invalid_target' }
+    if (startsWithSlashCommand(value.prompt) && row.sessionKey && sink.getSession(row.sessionKey)?.conversationId) {
+      return { ok: false, reason: '统一对话仅支持普通文本，不支持 slash 命令' }
+    }
+    const text = original.detail ? JSON.stringify({ ...original.detail, prompt: value.prompt }) : value.prompt
+    const payload = {
+      runId: value.runId,
+      promptPreview: value.prompt.slice(0, PROMPT_PREVIEW_MAX_CHARS),
+      userTextPreview: value.prompt.slice(0, USER_TEXT_PREVIEW_MAX_CHARS),
+      body: sink.bodyStore.prepareBody(text)
+    }
+    if (payload.body.storage === 'inline' && Buffer.byteLength(canonicalJson(payload)) > MAX_PAYLOAD_BYTES) {
+      payload.body = sink.bodyStore.prepareBody(text, true)
+    }
+    return executeQueueCommand(sink, {
+      type: 'run.queue_edit', commandId: `queue-edit:${value.runId}:${randomUUID()}`, actor: 'system', scope: 'system',
+      at: Date.now(), payload
     })
   }
 })

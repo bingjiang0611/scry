@@ -10,7 +10,19 @@ import {
 } from './orchestrator-handlers'
 import { heldQueueEvents } from './orchestrator-queue'
 import { isTerminalRunLifecycle } from './run-transitions'
-import type { PendingOrchestrationEvent, PendingOutboxEffect } from './types'
+import type { PendingOrchestrationEvent, PendingOutboxEffect, RunProjectionRow } from './types'
+
+/** A queued stop only proves non-delivery when the entry was never handed to a live run by steer. */
+function queuedStopDelivery(target: RunProjectionRow): 'unknown' | 'not_sent' {
+  const evidence = target.queueSteerEvidence
+  const steered = target.queueSteerState != null ||
+    evidence?.status === 'pending' ||
+    evidence?.status === 'pending_confirmation' ||
+    evidence?.status === 'unknown'
+  if (!steered) return 'not_sent'
+  // Admission does not prove the Provider recorded the message; only that is unknown, never accepted.
+  return 'unknown'
+}
 
 /**
  * R11: one stop command decides one run. A run that has never started is cancelled outright — there is
@@ -26,15 +38,21 @@ export function decideRunStop(cmd: Extract<OrchestrationCommand, { type: 'run.st
   // R11: a run that never started has no process to stop. Cancelling it is the whole stop, and it
   // must not hold the session queue: the stop named one entry, not the queue behind it.
   const queuedStop = target.lifecycle === 'queued'
+  const delegationTaskId = cmd.payload.delegationTaskId
   const stopEvent = (index: number): PendingOrchestrationEvent => makeEvent(cmd, index, {
     type: 'run.stop_requested',
     stream: `run:${target.runId}`,
     sessionKey: target.sessionKey,
     runId: target.runId,
     cwd: target.cwd,
-    payload: { runId: target.runId, ...(cmd.payload.reason ? { reason: cmd.payload.reason } : {}) }
+    payload: {
+      runId: target.runId,
+      ...(cmd.payload.reason ? { reason: cmd.payload.reason } : {}),
+      ...(delegationTaskId ? { delegationTaskId } : {})
+    }
   })
   if (queuedStop) {
+    const reason = cmd.payload.reason ?? 'stop_requested'
     const cancelled = makeEvent(cmd, 1, {
       type: 'run.cancelled',
       stream: `run:${target.runId}`,
@@ -43,7 +61,8 @@ export function decideRunStop(cmd: Extract<OrchestrationCommand, { type: 'run.st
       cwd: target.cwd,
       payload: {
         runId: target.runId,
-        reason: cmd.payload.reason ?? 'stop_requested',
+        reason,
+        ...(delegationTaskId ? { delegationTaskId } : {}),
         settledAt: cmd.at,
         recoveredAt: null,
         outcome: {
@@ -54,7 +73,22 @@ export function decideRunStop(cmd: Extract<OrchestrationCommand, { type: 'run.st
         }
       }
     })
-    return acceptDecision(cmd, [stopEvent(0), cancelled, ...renumberedQueueEvents(cmd, target.runId, target.sessionKey, view, 2)], [], {
+    const delivery = target.sessionKey
+      ? [makeEvent(cmd, 2, {
+          type: 'turn.delivery',
+          stream: `session:${target.sessionKey}`,
+          sessionKey: target.sessionKey,
+          runId: target.runId,
+          cwd: target.cwd,
+          payload: { runId: target.runId, delivery: queuedStopDelivery(target), reason }
+        })]
+      : []
+    return acceptDecision(cmd, [
+      stopEvent(0),
+      cancelled,
+      ...delivery,
+      ...renumberedQueueEvents(cmd, target.runId, target.sessionKey, view, 2 + delivery.length)
+    ], [], {
       runId: target.runId,
       lifecycle: 'cancelled',
       cascadedCount: 0
@@ -75,11 +109,13 @@ export function decideRunStop(cmd: Extract<OrchestrationCommand, { type: 'run.st
     })
   ]
   if (memberOnly) return acceptDecision(cmd, events, effects, { runId: target.runId, cascadedCount: 0 })
+  const excludeSessionMessage = cmd.payload.excludeSessionMessage === true
   const visited = new Set<string>([target.runId])
   const queue = [target.runId]
   while (queue.length > 0) {
     const parentId = queue.shift()!
     for (const child of view.listNonTerminalChildRuns(parentId)) {
+      if (excludeSessionMessage && (child.intentCommandId ?? '').startsWith('session-message:')) continue
       if (visited.has(child.runId)) continue
       visited.add(child.runId)
       queue.push(child.runId)
@@ -90,7 +126,7 @@ export function decideRunStop(cmd: Extract<OrchestrationCommand, { type: 'run.st
           sessionKey: child.sessionKey,
           runId: child.runId,
           cwd: child.cwd,
-          payload: { runId: child.runId, cascadeRoot: target.runId }
+          payload: { runId: child.runId, cascadeRoot: target.runId, ...(delegationTaskId ? { delegationTaskId } : {}) }
         })
       )
       effects.push(

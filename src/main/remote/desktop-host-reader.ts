@@ -16,7 +16,7 @@ import { cacheDesktopBytePage, desktopHistoryChunk, DESKTOP_PAGE_IDLE_MS, sweepD
 
 // Leave room for the desktop transport's outer response envelope.
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024 - 1024
-const PROVIDERS: readonly string[] = ['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity']
+const PROVIDERS: readonly string[] = ['claude', 'codex', 'qoder', 'opencode', 'pi', 'rotom', 'antigravity']
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid_request')

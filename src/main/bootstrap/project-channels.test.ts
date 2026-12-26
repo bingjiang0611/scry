@@ -77,7 +77,7 @@ describe('Provider context invalidation', () => {
 
 describe('Pi profile removal', () => {
   it('accepts only a stored profile id and invalidates Pi metadata', () => {
-    const remove = vi.fn()
+    const remove = vi.fn((id: string) => ({ id, label: 'Pi', executable: '/fixture/pi' }))
     const invalidate = vi.fn()
     const handlers = piProfileChannelHandlers({ piProfileStore: () => ({ remove }), invalidateRemoteProviderMetadata: invalidate })
     expect(() => handlers['agent:removePiProfile']('pi:default')).toThrow('无效的 Pi Agent Profile')

@@ -1,7 +1,8 @@
 import type { AgentSteerResult } from '../shared/runtime'
 import { isTerminalRunLifecycle } from '../host-runtime/orchestration/run-transitions'
 import { randomUUID } from 'node:crypto'
-import { isPermissionModeWithin, type AgentPermissionMode } from '../shared/runtime-types'
+import type { AgentPermissionMode } from '../shared/runtime-types'
+import { defaultPermissionMode, permissionEffectWithinCaller } from '../shared/permission-policy'
 import type { SessionMessageErrorCode, SessionMessageRequest, SessionMessageResult } from '../shared/session-messaging'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { dispatchMessage, nextHop } from '../host-runtime/orchestration/dispatch-mode'
@@ -11,10 +12,10 @@ import type { OrchestrationCommand } from '../host-runtime/orchestration/orchest
 import type { AgentCallerIdentity } from '../shared/session-messaging'
 import { SESSION_MESSAGING_LIMITS, SESSION_MESSAGING_LIMIT_WINDOWS_MS } from '../shared/session-messaging-limits'
 import { messagingEnabled, submitCommand } from './message-approval'
+import { withTrustedRun, type TrustedRunAuthority } from './trusted-run'
 import { workspaceKeyForCwd } from './workspace-key'
 
-export interface SessionMessagingDeps {
-  sink: EventSink
+export interface SessionMessagingDeps extends TrustedRunAuthority {
   now: () => number
   newRunId: () => string
   pump?: () => void
@@ -104,14 +105,11 @@ async function send(input: SendInput, deps: SessionMessagingDeps): Promise<Sessi
   }
   if (existing && existing.status === 'rejected') return rejected(String(existing.reason), existing.result)
 
-  const crossProvider = Boolean(callerSession?.provider && target.provider && callerSession.provider !== target.provider)
-  // The target session's own recorded tier is what the user configured there; the caller may not
-  // ask for anything wider. A cross-Provider target may only be used at the lowest tier.
+  // Compare the target's recorded tier with the caller's ceiling by effective permission, not by
+  // mode name or rank: same-named tiers differ across Providers.
+  const targetProvider = target.provider ?? null
   const recorded = deps.targetPermissionMode?.(request.targetSessionKey) ?? (target.lastRunId ? deps.sink.getRun(target.lastRunId)?.permissionMode : null) ?? null
-  if (crossProvider && recorded && recorded !== 'default') {
-    return { status: 'rejected', code: 'cross_provider_permission_unsupported', message: '跨 Provider 发消息只能使用最低权限档位' }
-  }
-  const targetMode: AgentPermissionMode = recorded ?? 'default'
+  const targetMode: AgentPermissionMode | null = recorded ?? defaultPermissionMode(targetProvider)
 
   const at = deps.now()
   const db = deps.sink.handle.db
@@ -139,12 +137,11 @@ async function send(input: SendInput, deps: SessionMessagingDeps): Promise<Sessi
   // A new run uses the target's own tier; only a steer writes into the live run's tier.
   const willSteer = mode === 'steer' ||
     (mode === 'auto' && Boolean(target.activeRunId) && deps.steerSupported(target.activeRunId as string))
-  if (willSteer && crossProvider && live?.permissionMode && live.permissionMode !== 'default') {
-    return { status: 'rejected', code: 'cross_provider_permission_unsupported', message: '跨 Provider 发消息只能使用最低权限档位' }
-  }
-  if (!isPermissionModeWithin(tier, targetMode) ||
-      (willSteer && live && !isPermissionModeWithin(tier, live.permissionMode ?? 'default'))) {
-    return { status: 'rejected', code: 'permission_wider_than_caller', message: '目标权限高于发起方' }
+  const callerProvider = source.provider ?? callerSession?.provider ?? null
+  const liveProvider = live?.provider ?? targetProvider
+  if (!targetMode || !permissionEffectWithinCaller(callerProvider, tier, targetProvider, targetMode) ||
+      (willSteer && live && !permissionEffectWithinCaller(callerProvider, tier, liveProvider, live.permissionMode ?? 'default'))) {
+    return { status: 'rejected', code: 'permission_wider_than_caller', message: '目标权限高于发起方或无法证明不超过发起方' }
   }
   const gate = deliveryGate(deps, caller, request, workspace, at)
   if (gate) return gate
@@ -188,10 +185,10 @@ async function send(input: SendInput, deps: SessionMessagingDeps): Promise<Sessi
           at
         })
         const claimed = { ...command, payload: { ...command.payload, claimMode } }
-        const decision = deps.sink.execute({
+        const decision = withTrustedRun(deps, submit => submit({
           ...claimed,
           payloadSha256: sha256Hex(canonicalJson(claimed.payload))
-        } as OrchestrationCommand)
+        }))
         if (decision.kind === 'duplicate') return { runId }
         if (decision.kind === 'rejected') throw new SessionMessageRejection(decision.reason, decision.result ?? null)
         deps.pump?.()

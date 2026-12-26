@@ -83,6 +83,7 @@ extension G0Transport {
       "checkpoint.captured", "checkpoint.forgotten", "checkpoint.rollback_requested",
       "session.created", "session.renamed", "session.pinned",
       "session.unpinned", "session.archived", "session.restored", "session.deleted", "session.forked",
+      "session.delegated", "session.delegation_ready", "session.delegation_failed", "delegation.consumed",
       "session_message.approval", "session_message.grant_recorded", "session_message.grant_revoked", "session_message.sent",
       "session.discovered", "session.withdrawn", "session.imported", "turn.began", "turn.delivery", "turn.discarded",
       "effect.voided", "host.started"

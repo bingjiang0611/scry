@@ -1,8 +1,8 @@
 import type { IpcMainInvokeEvent } from 'electron'
 import type { ProviderContext } from '../../shared/provider'
-import { canonicalizePiAgentPaths, type PiAgentProfile } from '../pi-agent-profiles'
-import { detectAgentsFast, probeCliVersion, PI_VERSION_PROBE_TIMEOUT_MS, type DetectedAgent } from '../claude-locate'
-import { piRpcEnvironment } from '../providers/pi'
+import { canonicalizePiAgentPaths, type CatalogPiProfile } from '../pi-agent-profiles'
+import { detectAgentsFast, type DetectedAgent } from '../claude-locate'
+import { discoverPiVersion } from './pi-profiles'
 import type { ProviderRegistry } from '../providers/registry'
 import type { ProviderCompatibilityStore } from '../provider-compatibility-manifest'
 import { composeProviderDetectionResults, fastProviderDetectionResults } from '../provider-detection'
@@ -43,16 +43,16 @@ export function catalogChannelHandlers(deps: {
 export function providerDetectionChannelHandlers(deps: {
   smokeProviderEnabled: boolean
   smokeDetectedAgents: DetectedAgent[]
-  storedPiProfiles: () => PiAgentProfile[]
+  storedAgentProfiles: () => Promise<CatalogPiProfile[]>
   providerCompatibility: ProviderCompatibilityStore
   detectInstalledAgents: () => Promise<DetectedAgent[]>
   providerRegistry: ProviderRegistry
 }) {
-  const { smokeProviderEnabled, smokeDetectedAgents, storedPiProfiles, providerCompatibility, detectInstalledAgents, providerRegistry } = deps
+  const { smokeProviderEnabled, smokeDetectedAgents, storedAgentProfiles, providerCompatibility, detectInstalledAgents, providerRegistry } = deps
   return {
     'agent:detectFast': async () => {
       if (smokeProviderEnabled) return smokeDetectedAgents
-      return fastProviderDetectionResults(await canonicalizePiAgentPaths(detectAgentsFast()), storedPiProfiles())
+      return fastProviderDetectionResults(await canonicalizePiAgentPaths(detectAgentsFast()), await storedAgentProfiles())
     },
     'agent:detect': async () => {
       // Use the newest policy for this description; hydrate/refresh swallow their own
@@ -67,11 +67,8 @@ export function providerDetectionChannelHandlers(deps: {
       return composeProviderDetectionResults({
         detected,
         descriptors,
-        storedPiProfiles: smokeProviderEnabled ? [] : storedPiProfiles(),
-        probeStoredPiProfile: async (profile) => probeCliVersion(profile.executable, ['--version'], {
-          env: await piRpcEnvironment(profile),
-          timeout: PI_VERSION_PROBE_TIMEOUT_MS
-        }),
+        storedPiProfiles: smokeProviderEnabled ? [] : await storedAgentProfiles(),
+        probeStoredPiProfile: discoverPiVersion,
         // Adapters often report an empty version; the real local version comes from the
         // CLI probe, so judge compatibility on the version that finally applies.
         compatibility: (providerId, version) => providerCompatibility.advisory(providerId, version)

@@ -39,7 +39,7 @@
 | `agent:catalogHealth` | new-op | `sessionStore:catalogHealth` | navigation | — | 会话账本在 daemon |
 | `agent:chooseFolder` | split | `workspaceSelection:chooseFolder` | navigation | main: 原生目录选择框与窗口的当前工作区（同 agent:setCwd）留在 main；daemon 只收选择框给出的路径，校验 canonical 目录并 rememberProject，App 在 daemon 回答后再选中该目录 | 选择框与持久化分开 |
 | `agent:clipboardImage` | main | `—` | — | — | 剪贴板 |
-| `agent:continueAfterRestart` | new-op | `restartNote:continueAfterRestart` | controls | — | C4 显式继续由宿主提交并驱动派发；提示只能被消耗一次 |
+| `agent:continueAfterRestart` | new-op | `restartNote:continueAfterRestart` | controls | — | 显式继续时由宿主重验授权，受理后提示只能消费一次 |
 | `agent:deleteArchivedSessions` | new-op | `sessionPurge:deleteArchivedSessions` | navigation | — | 批量删除要重放既有 preview/指纹语义 |
 | `agent:deleteSession` | new-op | `sessionLifecycle:deleteSession` | navigation | — | App 语义：空 cwd 会话、确认后可删未存档会话、确认框在 App；设备的 sessionAction/sessionDelete 规则不同，不复用 |
 | `agent:detect` | new-op | `providerCatalog:detect` | providers | — | 本机要安装路径、版本与兼容判定；远程设备的 providers 元数据不变 |
@@ -82,7 +82,7 @@
 | `agent:renameProject` | new-op | `projectStore:renameProject` | navigation | — | 设备也读项目目录，必须单一写者 |
 | `agent:renameSession` | new-op | `sessionLifecycle:renameSession` | navigation | — | App 语义：空 cwd 会话、确认后可删未存档会话、确认框在 App；设备的 sessionAction/sessionDelete 规则不同，不复用 |
 | `agent:reorderQueuedRun` | new-op | `hostQueue:reorderQueuedRun` | controls | — | D1 队列在宿主：调序是一次带 receipt 的宿主写入，App 不能只改本地列表 |
-| `agent:restartNote` | new-op | `restartNote:restartNote` | navigation | — | C4 重启提示存在宿主：App 只问有没有待续做的后台任务 |
+| `agent:restartNote` | new-op | `restartNote:restartNote` | navigation | — | 宿主分别确认是否还有后台任务提示，以及能否按原授权继续 |
 | `agent:revealProject` | main | `—` | — | — | 原生 showItemInFolder |
 | `agent:rewindRun` | new-op | `checkpoints:rewindRun` | controls | — | G6 倒回对话会作废这一轮及之后的运行，只能由持有投影与交接游标的宿主执行 |
 | `agent:rollbackRun` | new-op | `checkpoints:rollbackRun` | controls | — | D5 倒回会改工作树，只能由持有 git 与检查点的宿主执行 |

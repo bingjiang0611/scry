@@ -1,12 +1,13 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { LOCAL_USER_ACTOR } from '../host-runtime/orchestration/types'
 import type { AgentCallerIdentity } from '../shared/session-messaging'
 import type { FleetRequest } from '../shared/fleet'
+import { capabilityReady, capabilityUnavailable, type ProviderContext } from '../shared/provider'
 import type { FleetSessionCaller, FleetSessionCommitPort } from './fleet-session'
 import { createFleetSession, FleetSessionError, type FleetSessionDeps } from './fleet-session'
 
@@ -38,7 +39,8 @@ afterEach(() => {
 })
 
 function makeFixture(
-  prepareTrustGate: FleetSessionDeps['prepareTrustGate'] = () => undefined
+  prepareTrustGate: FleetSessionDeps['prepareTrustGate'] = () => undefined,
+  runControls?: FleetSessionDeps['runControls']
 ): Fixture {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'scry-fleet-session-')))
   const userData = join(root, 'user-data')
@@ -62,6 +64,7 @@ function makeFixture(
   const deps: FleetSessionDeps = {
     sink,
     prepareTrustGate,
+    ...(runControls ? { runControls } : {}),
     machineId: MACHINE,
     commit,
     authorizeWorkspace: (cwd) => {
@@ -221,6 +224,88 @@ describe('fleet session creation through the orchestration authority', () => {
     expect(captures).toEqual([retry.session.activeRunId, retry.session.activeRunId])
     expect(replay.session.activeRunId).toBe(retry.session.activeRunId)
     expect(fixture.sink.listEvents().filter((event) => event.type === 'run.intent_recorded')).toHaveLength(1)
+  })
+
+  it.each(['rotom', 'pi'] as const)('keeps %s on its own default profile and requires explicit full access', async (provider) => {
+    const controls = vi.fn((context: ProviderContext) => Promise.resolve(capabilityReady(context, 'read', {
+      models: [{ model: { id: 'model-1', providerId: 'upstream-a' }, label: 'Test', efforts: [] }],
+      permissions: [{ id: 'full_access' as const, label: 'Full', description: 'Full' }]
+    })))
+    const fixture = makeFixture(undefined, controls)
+    const request = createRequest(fixture, { model: { provider, model: 'model-1' } })
+    const caller = remoteCaller({ workspaceCwd: fixture.w1, permissionMode: 'default' })
+    await expect(fixture.fleet.request(request, caller)).rejects.toMatchObject({ code: 'permission_wider_than_caller' })
+    const delegated = { ...caller, permissionMode: 'full_access' as const }
+    await expect(fixture.fleet.request({ ...request, workspace: { kind: 'path', path: fixture.other } }, delegated))
+      .rejects.toMatchObject({ code: 'workspace_not_authorized' })
+    await expect(fixture.fleet.request({ ...request, workspace: { kind: 'path', path: fixture.w2 } }, delegated))
+      .rejects.toMatchObject({ code: 'target_workspace_mismatch' })
+    expect(controls).not.toHaveBeenCalled()
+    expect(fixture.sink.listEvents()).toHaveLength(0)
+    const { session } = await fixture.fleet.request(request, delegated)
+    const profile = `${provider}:default`
+    expect(controls).toHaveBeenCalledWith({ providerId: provider, agentProfileId: profile, cwd: fixture.w1 })
+    expect(session).toMatchObject({ provider, profile })
+    const runId = session.activeRunId!
+    expect(fixture.sink.getRun(runId)).toMatchObject({ provider, profile, permissionMode: 'full_access', modelProviderId: 'upstream-a' })
+    const effect = JSON.parse(outboxStart(fixture, runId).payload)
+    expect(JSON.parse(effect.body.inline)).toMatchObject({
+      providerId: provider, agentProfileId: profile, modelId: 'model-1', modelProviderId: 'upstream-a'
+    })
+    controls.mockRejectedValue(new Error('the catalog is no longer available'))
+    expect((await fixture.fleet.request(request, delegated)).session.sessionKey).toBe(session.sessionKey)
+    await expect(fixture.fleet.request({ ...request, prompt: 'another job' }, delegated))
+      .rejects.toMatchObject({ code: 'command_payload_conflict' })
+    expect(controls).toHaveBeenCalledTimes(1)
+    expect(fixture.sink.listEvents().filter((event) => event.type === 'run.intent_recorded')).toHaveLength(1)
+  })
+
+  it.each([
+    ['absent', 'provider_unavailable'], ['disabled', 'provider_unavailable'],
+    ['missing', 'model_unavailable'], ['unlabeled', 'model_unavailable'],
+    ['ambiguous', 'model_selection_required'], ['profile', 'provider_unavailable'],
+    ['workspace', 'provider_unavailable'], ['permissions', 'permission_wider_than_caller']
+  ])(
+    'refuses %s model evidence without creating a session, run or trust baseline',
+    async (scenario, code) => {
+      const capture = vi.fn()
+      const fixture = makeFixture(capture, scenario === 'absent' ? undefined : async (context) => {
+        if (scenario === 'disabled') return capabilityUnavailable(context, 'unsupported', 'disabled')
+        const providers = scenario === 'ambiguous' ? ['a', 'b'] : ['a']
+        return capabilityReady({
+          ...context,
+          ...(scenario === 'profile' ? { agentProfileId: 'pi:default' } : {}),
+          ...(scenario === 'workspace' ? { cwd: '/different' } : {})
+        }, 'read', {
+          models: providers.map((upstream) => ({
+            model: { id: scenario === 'missing' ? 'other' : 'model-1', ...(scenario === 'unlabeled' ? {} : { providerId: upstream }) },
+            label: 'Model', efforts: [], isDefault: upstream === 'a'
+          })),
+          permissions: scenario === 'permissions' ? [] : [{ id: 'full_access', label: 'Full', description: 'Full' }]
+        })
+      })
+      const request = createRequest(fixture, { model: { provider: 'rotom', model: 'model-1' } })
+      const caller = remoteCaller({ permissionMode: 'full_access' })
+      await expect(fixture.fleet.request(request, caller)).rejects.toMatchObject({ code })
+      expect(fixture.fleet.createReceipt(request.clientRequestId, caller).status).toBe('missing')
+      expect(fixture.sink.listEvents()).toHaveLength(0)
+      expect(capture).not.toHaveBeenCalled()
+      expect(fixture.pumpCalls()).toBe(0)
+    }
+  )
+
+  it('rechecks the workspace after the RPC catalog returns and before storing the first turn', async () => {
+    const fixture = makeFixture(undefined, async (context) => {
+      renameSync(fixture.w1, join(fixture.root, 'moved'))
+      return capabilityReady(context, 'read', {
+        models: [{ model: { id: 'model-1', providerId: 'upstream-a' }, label: 'Test', efforts: [] }],
+        permissions: [{ id: 'full_access', label: 'Full', description: 'Full' }]
+      })
+    })
+    const request = createRequest(fixture, { model: { provider: 'pi', model: 'model-1' } })
+    await expect(fixture.fleet.request(request, remoteCaller({ permissionMode: 'full_access' })))
+      .rejects.toMatchObject({ code: 'workspace_not_authorized' })
+    expect(fixture.sink.listEvents()).toHaveLength(0)
   })
 
   it('creates one independent session and first turn, records receipts, and never duplicates a retry', async () => {

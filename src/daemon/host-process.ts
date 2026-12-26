@@ -38,6 +38,7 @@ import { bridgedWorkbenchShellInputs, createDaemonHintChannel, createDaemonRemot
 import { authoritySubscribeDeps, createAuthorityDetailReader } from './orchestration-authority-subscribe'
 import { createDaemonCatalogScans } from './orchestration-catalog-scan'
 import { createOrchestrationCatalogAccess } from './orchestration-catalog-access'
+import { resumeDelegationDraftCleanup } from './session-delegation'
 import { attachHostProcessOrchestration, disposeProviderRegistryBounded } from './host-process-dispose'
 import { createDaemonInjection } from './mcp/injection-service'
 import { sessionAuthorityFrom } from './mcp/session-messaging-wiring'
@@ -58,6 +59,7 @@ import { createFleetPush } from './fleet-push'
 import type { FleetHostContext, FleetHostRuntime, FleetHostRuntimeFactory } from './fleet-host'
 import { createFleetHostAdapter, type FleetHostAdapter, type FleetHostTransport } from './fleet-host-adapter'
 import type { FleetPortFactory } from '../shared/fleet-host'
+import { createDelegateTargetResolver } from './delegate-target'
 
 export type { DaemonHostProcess, DaemonHostProcessOptions } from './host-process-types'
 
@@ -102,8 +104,33 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   })
   const pi = createPiProfileRuntime({ userDataDir: options.userDataDir })
   let userDataAuthority: EventSink | undefined
+  // Delegate authorization stays exact: known project roots, the cwd of every cataloged session
+  // (a remote run in a project descendant is already its own catalog row), and prepared worktrees.
+  // resolveRemoteProjectDirectory would widen local sessions to arbitrary project descendants.
+  const authorizeDelegateWorkspace = (cwd: string): string => workspace.resolveKnownProjectDirectory(cwd)
+  const resolveDelegateTarget = createDelegateTargetResolver({
+    sink: () => {
+      if (!userDataAuthority) throw new Error('orchestration_unavailable')
+      return userDataAuthority
+    },
+    registry: () => providers.providerRegistry,
+    profiles: { resolve: pi.resolveDelegateProfile },
+    controls: (context) => session.withProviderOperation(
+      context.providerId,
+      () => providers.providerRegistry.runControls(context),
+      context.agentProfileId
+    ),
+    authorizeWorkspace: authorizeDelegateWorkspace
+  })
   const injection = await createDaemonInjection(
-    sessionAuthorityFrom({ pump: () => remoteHostService?.controller.pump(), orchestration: () => orchestrationAuthority, runs: () => pipeline.runs, requestRunStop: (runId) => requestRunStop(runId) }),
+    sessionAuthorityFrom({
+      pump: () => remoteHostService?.controller.pump(),
+      orchestration: () => orchestrationAuthority,
+      runs: () => pipeline.runs,
+      requestRunStop: (runId) => requestRunStop(runId),
+      conversationStore: () => catalog.conversationStore(),
+      resolveDelegateTarget
+    }),
     options.userDataDir,
     log,
     {
@@ -129,6 +156,8 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     isPackaged: options.isPackaged,
     listPiProfiles: pi.listPiProfiles,
     resolvePiProfile: pi.resolvePiProfile,
+    listRotomProfiles: pi.listRotomProfiles,
+    resolveRotomProfile: pi.resolveRotomProfile,
     authority: () => userDataAuthority,
     injection
   })
@@ -268,7 +297,17 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   await startupManagedRecovery
 
   const sessionLinks: DaemonSessionLinks = {
-    deleteNativeProjection: catalogProjection.deleteNative, deleteConversationProjection: catalogProjection.deleteConversation
+    deleteNativeProjection: catalogProjection.deleteNative, deleteConversationProjection: catalogProjection.deleteConversation,
+    resumeDelegationDraftCleanup: async () => {
+      const sink = orchestrationAuthority?.sink
+      if (!sink) return 0
+      try {
+        return (await resumeDelegationDraftCleanup(sink, { conversationStore: catalog.conversationStore })).cleaned
+      } catch (error) {
+        log(`daemon.delegation-draft-cleanup-failed ${error instanceof Error ? error.message : String(error)}`)
+        return 0
+      }
+    }
   }
   const targetBridge = createAppExecutionTargetBridge({
     isPrimaryAppPeer: (fingerprint) => remoteHostService?.authority.isPrimaryAppLocalGrant(fingerprint) ?? false,
@@ -358,7 +397,8 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       userDataDir: options.userDataDir,
       providerRegistry: providers.providerRegistry,
       withProviderOperation: session.withProviderOperation,
-      piProfiles: async () => (await pi.listPiProfiles()).map((profile) => profile.id),
+      profileIds: async (provider) =>
+        (await (provider === 'pi' ? pi.listPiProfiles() : pi.listRotomProfiles())).map((profile) => profile.id),
       activeRuns: () => pipeline.runs.activeStates(),
       homeDir: workspace.homeDir,
       currentCwd: () => currentCwd,
@@ -394,6 +434,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       isPackaged: options.isPackaged,
       sourceControl, checkpoints, providerDiscovery,
       orchestrationReader: () => userDataAuthority,
+      runAdmission: () => orchestrationAuthority,
       steerQueuedRun: createQueuedSteer({
         sink: () => userDataAuthority,
         // A steer has to find the live run through the intent id and the trace id.
@@ -409,7 +450,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       orchestrationStatus: () => authority.status(),
       hostMetrics: () => hostMetrics.read('local'),
       fleet: fleetPorts,
-      sessionMessaging: createSessionMessagingAdmin({ sink: () => orchestrationAuthority?.sink, releaseSession: injection.releaseSession, log }),
+      sessionMessaging: createSessionMessagingAdmin({ authority: () => orchestrationAuthority, releaseSession: injection.releaseSession, log }),
       subscribe: authority.createSubscribeHandler({
         ...authoritySubscribeDeps(() => remoteHostService!, workspace.remoteProjectRoots),
         remoteHostNotices: listHostAdminNotices,
@@ -460,6 +501,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       pump: () => remoteHostService?.controller.pump(),
       hostMetrics,
       providerRegistry: providers.providerRegistry,
+      withProviderOperation: session.withProviderOperation,
       workspace: {
         knownProjectDirectories: () => workspace.knownProjectDirectories(),
         resolveKnownProjectDirectory: (cwd) => workspace.resolveKnownProjectDirectory(cwd),

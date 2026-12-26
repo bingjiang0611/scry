@@ -1,3 +1,4 @@
+import type { TrustedRunAuthority } from './trusted-run'
 import { sessionCollaboration } from './session-collaboration'
 import { answerMessage, messagingEnabled, pendingMessages, toggleMessaging } from './message-approval'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
@@ -5,6 +6,7 @@ import { TERMINAL_RUN_LIFECYCLE_SQL } from '../shared/orchestration-subscribe'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import type { OrchestrationCommand } from '../host-runtime/orchestration/orchestrator-commands'
 import { LOCAL_USER_ACTOR } from '../host-runtime/orchestration/types'
+import { syncDelegationDeliveries } from './session-delegation-delivery'
 import type {
   PendingMessageCaller,
   SessionMessageGrantDecisionInput,
@@ -27,7 +29,7 @@ export interface SessionMessagingAdmin {
 }
 
 export interface SessionMessagingAdminDeps {
-  sink: () => EventSink | undefined
+  authority: () => TrustedRunAuthority | undefined
   /** B's injection host: releases every credential of one session. */
   releaseSession?: (sessionKey: string) => Promise<number>
   now?: () => number
@@ -91,7 +93,7 @@ export function createSessionMessagingAdmin(deps: SessionMessagingAdminDeps): Se
 
   return {
     pendingCallers() {
-      const sink = deps.sink()
+      const sink = deps.authority()?.sink
       if (!sink) throw new Error(UNAVAILABLE)
       return sink.handle.db.prepare(`SELECT s.session_key AS sessionKey, s.conversation_id AS conversationId,
         json_extract(s.catalog, '$.nativeSessionId') AS nativeId, s.provider, s.profile, s.cwd, min(r.expires_at) AS expiresAt
@@ -100,7 +102,7 @@ export function createSessionMessagingAdmin(deps: SessionMessagingAdminDeps): Se
     },
 
     grants(owner, rootId) {
-      const sink = deps.sink()
+      const sink = deps.authority()?.sink
       if (!sink) throw new Error(UNAVAILABLE)
       const sessionKey = typeof owner === 'string' ? owner : sink.handle.db.prepare(
         'SELECT min(session_key) FROM orch_p_run WHERE run_id=? OR app_run_id=? HAVING count(DISTINCT session_key)=1'
@@ -130,19 +132,23 @@ export function createSessionMessagingAdmin(deps: SessionMessagingAdminDeps): Se
     },
 
     decideGrant(input) {
-      const sink = deps.sink()
-      if (!sink) return { granted: false, reason: UNAVAILABLE }
-      return answerMessage(sink, input, now())
+      const authority = deps.authority()
+      if (!authority) return { granted: false, reason: UNAVAILABLE }
+      const result = answerMessage(authority, input, now())
+      syncDelegationDeliveries(authority.sink, { now: now() })
+      return result
     },
 
     revoke(grantId) {
-      const sink = deps.sink()
+      const sink = deps.authority()?.sink
       if (!sink) return { revoked: false, reason: UNAVAILABLE }
-      return writeRevoke(sink, grantId)
+      const result = writeRevoke(sink, grantId)
+      if (result.revoked) syncDelegationDeliveries(sink, { now: now() })
+      return result
     },
 
     async setEnabled(input) {
-      const sink = deps.sink()
+      const sink = deps.authority()?.sink
       if (!sink) throw new Error(UNAVAILABLE)
       toggleMessaging(sink, now(), input.sessionKey, input.enabled)
       if (input.enabled) return { enabled: true, revokedGrants: 0, revokedCredentials: 0 }
@@ -169,6 +175,7 @@ export function createSessionMessagingAdmin(deps: SessionMessagingAdminDeps): Se
         }
       }
       if (refused) reason = 'partial_revoke'
+      syncDelegationDeliveries(sink, { now: now() })
       const stop = this.stopAll(input.sessionKey)
       if (!reason && stop.reason) reason = stop.reason
       return {
@@ -180,7 +187,7 @@ export function createSessionMessagingAdmin(deps: SessionMessagingAdminDeps): Se
     },
 
     stopAll(sessionKey, rootId) {
-      const sink = deps.sink()
+      const sink = deps.authority()?.sink
       if (!sink) return { stopped: false, cancelledRunIds: [], reason: UNAVAILABLE }
       const at = now()
       if (rootId) {
@@ -193,6 +200,7 @@ export function createSessionMessagingAdmin(deps: SessionMessagingAdminDeps): Se
           if (result.kind === 'rejected') return { stopped: false, cancelledRunIds, reason: result.reason }
           cancelledRunIds.push(runId)
         }
+        syncDelegationDeliveries(sink, { now: at })
         return { stopped: true, cancelledRunIds }
       }
       const payload = { sessionKey }
@@ -205,6 +213,7 @@ export function createSessionMessagingAdmin(deps: SessionMessagingAdminDeps): Se
         })
       )
       if (result.kind === 'rejected') return { stopped: false, cancelledRunIds: [], reason: result.reason }
+      syncDelegationDeliveries(sink, { now: at })
       return { stopped: true, cancelledRunIds: [] }
     }
   }

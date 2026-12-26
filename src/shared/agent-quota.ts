@@ -1,6 +1,6 @@
 import type { ProviderId } from './provider.js'
 
-export type QuotaProviderId = Exclude<ProviderId, 'pi'>
+export type QuotaProviderId = Exclude<ProviderId, 'pi' | 'rotom'>
 export const QUOTA_PROVIDER_IDS = ['claude', 'codex', 'qoder', 'opencode', 'antigravity'] as const satisfies readonly QuotaProviderId[]
 
 export type QuotaWindow = {

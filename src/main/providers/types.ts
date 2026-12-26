@@ -124,11 +124,18 @@ export interface McpAuthInteraction {
   prepareLoopbackCallback(): Promise<McpAuthLoopback>
 }
 
+/** Host-only context, kept apart from the user's prompt and native command syntax. */
+export interface ProviderInputNote {
+  text: string
+  consume?: () => void
+}
+
 export interface ProviderRunRequest {
   runId: string
   /** Original input for native command / Skill dispatch, without historical context. */
   prompt: string
   historicalContext?: ProviderHistoricalContext
+  restartNote?: ProviderInputNote
   /** Main-owned, run-scoped retrieval authority; never accepted from renderer input. */
   historyReader?: import('../conversation-history-reader').HistoryReaderConnection
   /** Session-scoped base-server tools; absent when the endpoint is unavailable. */
@@ -178,7 +185,12 @@ export interface SessionPermissionRuleAccess {
   record(sessionId: string, rules: readonly { toolName: string; ruleContent: string }[]): void
 }
 
-export interface ProviderForkLastTurnRequest extends AgentForkLastTurn {
+interface NativeForkGuard {
+  /** Main-owned identity fence: before Provider effects, and again before fork if startup awaited RPC. */
+  beforeFork?: () => Promise<void>
+}
+
+export interface ProviderForkLastTurnRequest extends AgentForkLastTurn, NativeForkGuard {
   sourceSessionId: string
   originalPrompt: string
   cwd?: string
@@ -194,9 +206,7 @@ export interface ForkLastTurnFacet {
   fork(request: ProviderForkLastTurnRequest): Promise<{ externalSessionId?: string }>
 }
 
-export interface ProviderForkSessionRequest extends AgentForkSessionRequest {
-  /** Main-owned identity fence: before Provider effects, and again before fork if startup awaited RPC. */
-  beforeFork?: () => Promise<void>
+export interface ProviderForkSessionRequest extends AgentForkSessionRequest, NativeForkGuard {
   expectedContinuationKey?: string
   codexHookTrust?: CodexHookTrustGrant[]
   openCodePluginTrust?: OpenCodeProjectPluginAuthorization

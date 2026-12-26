@@ -75,6 +75,7 @@ export function sanitizeProviderEnv(input: Record<string, string>, providerId?: 
     qoder: ['ANTHROPIC_', 'CLAUDE_', 'OPENAI_', 'CODEX_', 'OPENCODE_', 'GEMINI_', 'AGY_', 'ANTIGRAVITY_'],
     opencode: ['ANTHROPIC_', 'CLAUDE_', 'OPENAI_', 'CODEX_', 'QODER_', 'GEMINI_', 'AGY_', 'ANTIGRAVITY_'],
     pi: ['ANTHROPIC_', 'CLAUDE_', 'OPENAI_', 'CODEX_', 'QODER_', 'OPENCODE_', 'GEMINI_', 'AGY_', 'ANTIGRAVITY_'],
+    rotom: ['ANTHROPIC_', 'CLAUDE_', 'OPENAI_', 'CODEX_', 'QODER_', 'OPENCODE_', 'GEMINI_', 'AGY_', 'ANTIGRAVITY_'],
     antigravity: ['ANTHROPIC_', 'CLAUDE_', 'OPENAI_', 'CODEX_', 'QODER_', 'OPENCODE_']
   }
   const keepSshForFileStorage = providerId === 'antigravity' && explicitlyAllowed.has('AGY_ACP_FORCE_FILE_STORAGE')

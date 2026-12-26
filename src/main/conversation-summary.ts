@@ -28,6 +28,7 @@ export function conversationSummary(conversation: Conversation, activeRunIds: Re
   return {
     id: conversation.id,
     cwd: conversation.cwd,
+    ...(conversation.delegation ? { delegation: structuredClone(conversation.delegation) } : {}),
     ...(conversation.deletion ? { deletion: structuredClone(conversation.deletion), blockedReason: '统一对话正在删除或已删除，不能执行' } : {}),
     ...(conversation.fork ? { fork: { sourceConversationId: conversation.fork.sourceConversationId, sourceRunId: conversation.fork.sourceRunId,
       bindingId: conversation.fork.bindingId, status: conversation.fork.status, reason: conversation.fork.reason },

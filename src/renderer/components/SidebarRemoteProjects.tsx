@@ -132,10 +132,11 @@ export function SidebarRemoteProjects({
     event.preventDefault()
     if (!group.canManage) return
     const trigger = event.currentTarget
+    const providerId = providerIdForAgentId(session.providerId) ?? 'legacy_unknown'
     setMenu({ group, session, target: {
       cwd: session.cwd, trigger,
       anchor: event.type === 'contextmenu' ? pointerAnchor(event.clientX, event.clientY, trigger) : trigger,
-      session: { ...session, providerId: providerIdForAgentId(session.providerId) ?? 'legacy_unknown',
+      session: { ...session, providerId,
         preview: session.label, mtime: session.ts, count: 0 }
     } })
   }

@@ -33,6 +33,8 @@ extension G0Transport {
     public struct ProviderRow: Decodable, Sendable, Equatable {
       public let provider: String; public let costUsd: Double?; public let inputTokens: Double?
       public let outputTokens: Double?; public let turns: Int
+      public let agent: String?; public let gateway: String?
+      public var identityKey: String { [provider, agent ?? "", gateway ?? ""].joined(separator: "\u{0}") }
     }
     public struct ModelRow: Decodable, Sendable, Equatable {
       public let provider: String; public let model: String?; public let costUsd: Double?
@@ -40,6 +42,8 @@ extension G0Transport {
       // Estimated/inferred cost rows carry the marker; exact rows do not claim one.
       // Optional so a host that predates the marker still decodes.
       public let approximate: Bool?
+      public let agent: String?; public let gateway: String?
+      public var identityKey: String { [provider, model ?? "", agent ?? "", gateway ?? ""].joined(separator: "\u{0}") }
     }
     public struct Analytics: Decodable, Sendable, Equatable {
       public let rangeDays: Int; public let status: String; public let observedAt: Double

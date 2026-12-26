@@ -36,6 +36,7 @@ export function memoryOutbox(seed: Array<{ effectId: string; runId: string | nul
     attempts: 0,
     state: 'pending' as 'pending' | 'done' | 'failed' | 'voided',
     expiresAt: row.expiresAt,
+    lastError: undefined as string | undefined,
     // R1: a settled-deferred row is invisible until its backoff elapses.
     availableAt: undefined as number | undefined
   }))
@@ -46,7 +47,6 @@ export function memoryOutbox(seed: Array<{ effectId: string; runId: string | nul
     claim(owner: string, now: number) {
       void owner
       const expired = rows.filter((r) => r.state === 'pending' && r.expiresAt !== undefined && r.expiresAt <= now)
-      for (const row of expired) row.state = 'voided'
       const row = rows.find((r) => r.state === 'pending' && (r.expiresAt === undefined || r.expiresAt > now)
         && (r.availableAt === undefined || r.availableAt <= now))
       if (!row) return { expired: expired.map((r) => ({ effectId: r.effectId, runId: r.runId })) }
@@ -58,13 +58,32 @@ export function memoryOutbox(seed: Array<{ effectId: string; runId: string | nul
         effect: { effectId: row.effectId, kind: row.kind, runId: row.runId, payload: row.payload, attempts: row.attempts }
       }
     },
+    voidExpired(effectId: string) {
+      const row = rows.find((r) => r.effectId === effectId && r.state === 'pending')
+      if (!row) return false
+      row.state = 'voided'
+      settled.push(`void:${effectId}`)
+      return true
+    },
+    failExpired(effectId: string, _now: number, reason: string) {
+      const row = rows.find((r) =>
+        r.effectId === effectId && r.state === 'pending' && r.expiresAt !== undefined && r.expiresAt <= _now)
+      if (!row) return false
+      row.state = 'failed'
+      row.lastError = reason
+      settled.push(`failExpired:${effectId}`)
+      return true
+    },
     succeed(effectId: string) {
       settled.push(`succeed:${effectId}`)
       return true
     },
-    fail(effectId: string) {
+    fail(effectId: string, _owner?: string, _now?: number, reason?: string) {
       const row = rows.find((item) => item.effectId === effectId)
-      if (row) row.state = 'failed'
+      if (row) {
+        row.state = 'failed'
+        row.lastError = reason
+      }
       settled.push(`fail:${effectId}`)
       return true
     },

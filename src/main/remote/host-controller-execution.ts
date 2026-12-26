@@ -1,4 +1,3 @@
-import { prependRestartNoteToDetail } from '../../daemon/restart-background-note'
 import { RemoteGateway } from './remote-gateway'
 import type { RemoteCommandSource, RemoteHistoryPreviewSource, RemoteHistorySource, RemoteHistoryTurnsPageSource, RemoteHistoryVersionSource } from './remote-gateway'
 import { RemoteDispatcher } from './remote-dispatcher'
@@ -209,9 +208,6 @@ export function createExecution(input: ExecutionDeps): {
         }
         return check
       },
-      // C4: the one turn that continues a session after a restart is told what the previous process
-      // cancelled. Reading the note removes it, so later turns do not repeat it.
-      rewriteDetail: (runId, detail) => prependRestartNoteToDetail(detail, deps.orchestration?.takeRestartBackgroundNote?.(runId)),
       onSettled: (runId, lifecycle, detail) => {
         deps.orchestration!.onRunTerminal(runId, lifecycle, detail)
       },
@@ -220,12 +216,23 @@ export function createExecution(input: ExecutionDeps): {
       },
       // R5: the outbox row carries the canonical id; the ledger is keyed by the v4 id minted for it.
       ledgerIdForRun: (runId) => deps.orchestration!.ledgerIdForRun(runId),
+      ...(deps.orchestration.recoveredRunLifecycle
+        ? { terminalForRun: (runId: string) => deps.orchestration!.recoveredRunLifecycle!(runId) }
+        : {}),
       // B1/A4: stop and answer effects must reach completion from the durable queue, not only
       // from the in-memory request path, so a restart cannot lose them.
       effectExecutor: createControlEffectExecutor({
         stops,
         answer: (runId, value) => interactions.answer(runId, value),
-        ...(deps.rewindThread ? { rewindThread: deps.rewindThread } : {})
+        ...(deps.rewindThread ? { rewindThread: deps.rewindThread } : {}),
+        ...(deps.orchestration?.createDelegation
+          ? { delegateCreate: (effect) => deps.orchestration!.createDelegation!({
+            effectId: effect.effectId,
+            payload: effect.payload,
+            attempts: effect.attempts,
+            ...(effect.causationSeq !== undefined ? { causationSeq: effect.causationSeq } : {})
+          }) }
+          : {})
       })
     } : {}),
     executor: { execute: async (executorInput) => {

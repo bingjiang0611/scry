@@ -36,10 +36,10 @@ function event(backgroundWork: BackgroundWork): TraceEvent {
   }
 }
 
-async function identity(): Promise<PiTaskStatusIdentity> {
+async function identity(providerId: 'pi' | 'rotom' = 'pi'): Promise<PiTaskStatusIdentity> {
   const userDataDir = await mkdtemp(join(tmpdir(), 'scry-task-status-'))
   dirs.push(userDataDir)
-  return { userDataDir, providerId: 'pi', agentProfileId: 'pi:profile', cwd: '/repo', sessionId: 'session-1' }
+  return { userDataDir, providerId, agentProfileId: `${providerId}:profile`, cwd: '/repo', sessionId: 'session-1' }
 }
 
 describe('pi task status persistence', () => {
@@ -109,6 +109,90 @@ describe('pi task status persistence', () => {
     expect(gone?.state).toBe('unknown')
     expect(gone?.status).toBe('unconfirmed')
     expect(status?.runs['run-1'].work.tasks.find((item) => item.taskId === 'kept')?.state).toBe('complete')
+  })
+
+  it('treats a lost row as terminal and inactive instead of waiting', () => {
+    const merged = mergePiTaskWork(undefined, work({
+      phase: 'inactive', revision: 5, lastEventAt: 500,
+      tasks: [task({ state: 'lost', canStop: false })]
+    }))
+    expect(merged).toMatchObject({ phase: 'inactive', taskStop: 'unavailable' })
+    expect(merged.tasks[0]).toMatchObject({ state: 'lost', canStop: false })
+  })
+
+  it('keeps a lost row through stale running snapshots and later complete omissions', async () => {
+    const id = await identity()
+    await persistPiTaskStatus(id, work({
+      revision: 5, lastEventAt: 500, phase: 'inactive',
+      tasks: [task({ state: 'lost', canStop: false })]
+    }))
+    await persistPiTaskStatus(id, work({
+      revision: 2, lastEventAt: 200, phase: 'working',
+      tasks: [task({ state: 'running', canStop: true })]
+    }))
+    await persistPiTaskStatus(id, work({
+      revision: 6, lastEventAt: 600, phase: 'inactive', complete: true, tasks: []
+    }), 'run-1')
+
+    const stored = (await readPiTaskStatus(id))?.runs['run-1'].work
+    expect(stored?.tasks[0]).toMatchObject({ state: 'lost', canStop: false })
+    expect(stored?.phase).toBe('inactive')
+  })
+
+  it('keeps an unconfirmed unknown row inactive through reopen and projection', async () => {
+    const id = await identity()
+    await persistPiTaskStatus(id, work({
+      revision: 2, lastEventAt: 200,
+      tasks: [task({ state: 'running', canStop: true })]
+    }))
+    await persistPiTaskStatus(id, work({
+      revision: 3, lastEventAt: 300, phase: 'inactive', complete: true, tasks: []
+    }), 'run-1')
+
+    const snapshot = await readPiTaskStatus(id)
+    const stored = snapshot?.runs['run-1'].work
+    expect(stored?.tasks[0]).toMatchObject({ state: 'unknown', status: 'unconfirmed', canStop: false })
+    expect(stored?.phase).toBe('inactive')
+
+    const turns = [{ runId: 'run-1', items: [event(work({ revision: 1, lastEventAt: 100 }))] }]
+    applyPiTaskStatusToTurns(turns, snapshot)
+    expect(turns[0].items[0].backgroundWork).toMatchObject({ phase: 'inactive', taskStop: 'unavailable' })
+    expect(turns[0].items[0].backgroundWork?.tasks[0].state).toBe('unknown')
+  })
+
+  it('projects a persisted lost task as lost and inactive after reopen', async () => {
+    const id = await identity()
+    await persistPiTaskStatus(id, work({
+      revision: 4, lastEventAt: 400, phase: 'inactive',
+      tasks: [task({ state: 'lost', canStop: false })]
+    }))
+
+    const snapshot = await readPiTaskStatus(id)
+    expect(snapshot?.runs['run-1'].work).toMatchObject({ phase: 'inactive', taskStop: 'unavailable' })
+    expect(snapshot?.runs['run-1'].work.tasks[0]).toMatchObject({ state: 'lost', canStop: false })
+
+    const turns = [{ runId: 'run-1', items: [event(work({ revision: 1, lastEventAt: 100 }))] }]
+    applyPiTaskStatusToTurns(turns, snapshot)
+    expect(turns[0].items[0].backgroundWork).toMatchObject({ phase: 'inactive', taskStop: 'unavailable' })
+    expect(turns[0].items[0].backgroundWork?.tasks[0]).toMatchObject({ state: 'lost', canStop: false })
+    expect(turns[0].items[0].backgroundWork?.tasks[0].state).not.toBe('complete')
+  })
+
+  it('keeps a lost task inactive in its own run while another run stays active', async () => {
+    const id = await identity()
+    await persistPiTaskStatus(id, work({
+      revision: 5, lastEventAt: 500, phase: 'working',
+      tasks: [
+        task({ taskId: 'lost', attemptId: 'lost', originRunId: 'run-1', state: 'lost', canStop: false }),
+        task({ taskId: 'live', attemptId: 'live', originRunId: 'run-2', state: 'running', canStop: true })
+      ]
+    }))
+
+    const snapshot = await readPiTaskStatus(id)
+    expect(snapshot?.runs['run-1'].work).toMatchObject({ phase: 'inactive', taskStop: 'unavailable' })
+    expect(snapshot?.runs['run-1'].work.tasks[0]).toMatchObject({ state: 'lost', canStop: false })
+    expect(snapshot?.runs['run-2'].work).toMatchObject({ phase: 'waiting', taskStop: 'available' })
+    expect(snapshot?.runs['run-2'].work.tasks[0]).toMatchObject({ state: 'running', canStop: true })
   })
 
   it('exposes the terminal state to the remote background summary', async () => {
@@ -383,5 +467,25 @@ describe('pi task status persistence', () => {
     applyPiTaskStatusToTurns(turns, snapshot)
     expect(turns[0].items[0].backgroundWork?.tasks.find((item) => item.taskId === 'task-1'))
       .toMatchObject({ state: 'running', canStop: false })
+  })
+
+  it('isolates Rotom task status from Pi for the same cwd and native session id', async () => {
+    const pi = await identity('pi')
+    const rotom = { ...pi, providerId: 'rotom' as const, agentProfileId: 'rotom:profile' }
+    expect(taskStatusPath(rotom)).not.toBe(taskStatusPath(pi))
+    await persistPiTaskStatus(rotom, work({
+      providerId: 'rotom', phase: 'inactive', revision: 2, lastEventAt: 200,
+      tasks: [task({ taskId: 'rotom-task', state: 'complete', canStop: false })]
+    }))
+    expect(await readPiTaskStatus(pi)).toBeNull()
+    const snapshot = await readPiTaskStatus(rotom)
+    expect(snapshot).toMatchObject({ providerId: 'rotom', runs: { 'run-1': { work: { providerId: 'rotom' } } } })
+    const rotomTurns = [{ runId: 'run-1', items: [event(work({ providerId: 'rotom', revision: 1 }))] }]
+    applyPiTaskStatusToTurns(rotomTurns, snapshot)
+    expect(rotomTurns[0].items[0].backgroundWork?.tasks[0].state).toBe('complete')
+    const piTurns = [{ runId: 'run-1', items: [event(work({ providerId: 'pi', revision: 1 }))] }]
+    applyPiTaskStatusToTurns(piTurns, snapshot)
+    expect(piTurns[0].items).toHaveLength(1)
+    expect(piTurns[0].items[0].backgroundWork?.providerId).toBe('pi')
   })
 })

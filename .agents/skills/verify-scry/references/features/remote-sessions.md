@@ -3,7 +3,8 @@
 ## Sub-features
 
 - 打开远端：从「机器」页选目标机和项目进入远端工作区/会话，读取远程历史和运行状态。
-- 远端发送与控制：发送、排队、steer、停止、fork、回执未知阻断；控制发送到执行端主机。
+- 远端发送与控制：发送、排队、steer、停止、fork、回执未知阻断；控制发送到执行端主机。Rotom 远端会话按 `rotom`/`rotom:default` 解析 Provider 身份，不折叠成 Pi；注册 Profile id 已带 Provider 前缀时不重复拼接。
+- 远程创建 Pi 或 Rotom 原生分支时，明确的请求权限、主机策略和原会话权限必须一致允许。检查原 Profile、目录和授权状态，凭据撤销、来源不完整或分支能力已关闭时拒绝执行。
 - 远端工作台：总览、文件、Diff、终端、Artifacts 等页签使用远端主机数据和路径，不落回本机。
 - 远端会话与项目管理：归档、恢复、删除 Scry 副本、草稿跨重连保留、附件传输限制；侧栏远端项目行支持多端同步的置顶、重命名、移除（不展示 Finder 打开），托管 worktree 会话按 `projectCwd` 归入源项目。
 - 版本差异：协议不匹配、旧主机不支持操作、输入回执未知时给出明确原因和阻塞。
@@ -15,7 +16,7 @@
 
 ## 怎么验证
 
-- 单测：`npx vitest run src/renderer/remote-controls.test.ts src/renderer/remote-prompt-queue.test.ts src/renderer/remote-run-controls.test.ts src/renderer/remote-workbench.test.ts src/renderer/remote-trace.projection.test.ts src/main/remote/desktop-client-session.test.ts src/main/remote/desktop-client-queue.test.ts src/main/remote/desktop-client-receipts.test.ts src/daemon/host-process-remote-session-actions.test.ts`
+- 单测：`npx vitest run src/renderer/rotom-provider.test.tsx src/renderer/remote-controls.test.ts src/renderer/remote-prompt-queue.test.ts src/renderer/remote-run-controls.test.ts src/renderer/remote-workbench.test.ts src/renderer/remote-trace.projection.test.ts src/main/remote/desktop-client-session.test.ts src/main/remote/desktop-client-queue.test.ts src/main/remote/desktop-client-receipts.test.ts src/daemon/host-process-remote-session-actions.test.ts`
 - 受控 UI：`npm run build && node scripts/desktop-remote-ui-smoke.mjs`，加 `--session-parity-only`、`--composer-history-only`、`--remote-settings-only`、`--session-lifecycle-only`、`--unknown-receipt-only`。
 - 本机 host 链路：`npm run build && node scripts/desktop-remote-host-smoke.mjs --dev`；完整跨 SSH 需两台已授权机器，未跑就写未验证。
 - 核对副作用：发送/排队/停止确实写入或执行在远端主机，重连、重启或重新打开后历史/队列/状态与主机一致。
@@ -33,6 +34,7 @@
 - `ReaderPositionUITests` 覆盖辅助字号下的当前会话和历史页、长回复续发和长历史末尾。向上阅读时展开思考过程不能把位置抢回底部，主动续发后应看见新回复。`HomeUITests` 手动下拉使用调试夹具暂停本机目录缓存写入，放行前不能显示成功，放行后核对提示出现并消失。
 - 同一个 Profile 从项目 A 切到 B，分别在 B 读取完成前后返回 A。项目列表命中缓存时也应只看到 A 的斜杠命令，核实放回后可以向 A 续发。 检查切换目录、移除 Profile、迟到的命令读取和错误。命令、加载状态与错误只能出现在匹配的目录、Provider 和 Profile。
 - 手机读取 Provider 列表超时后点刷新，确认主机收到新请求，旧请求的迟到结果不改变新列表。用只读目录检查缓存写入失败提示，权限错误不能证明设备已锁屏。
+- 手机首次选 Rotom 或 Pi 时，若只列出完全访问、主机未指定默认档位，先显示权限操作，用户确认后才可发送。主机明确指定默认档位时显示实际值。`SheetUITests/testRotomKeepsItsModelsAndRequiresAnExplicitPermission` 覆盖权限、模型、草稿。用 `catalog-refresh.py` 验证仅含目录元数据的刷新不会抹掉原权限，实际档位被移除时先阻止发送，旧版目录和跨项目同样检查。
 - 从主机 A 切到 B 的筛选再打开工具面板，数据与来源都应来自 B。选择全部主机后，工具面板显示实际读取的单台主机。网关仍持有未决回执时保留手机的原请求 ID。下游查无记录不能单独证明可放弃。
 
 ## Gotchas
@@ -43,3 +45,7 @@
 - 远端主机较旧时可能不支持项目管理、删除/归档或工作台；`···` 禁用并显示升级原因，不要把禁用态当回归。
 - 测试实例通常 `SCRY_REMOTE_HOST=0`；验证远端会话要显式连受控 host，不能污染真实用户的远程连接。
 - 远端缓存/准备历史不是当前运行状态；连接断开时不要拿本地缓存断言远程已送达或已完成。
+- 远端 Rotom 的 Provider 标与名称独立于 Pi；历史 `pi:rotom` 远端会话仍按 Pi 身份处理。 委派受理、就绪、失败和结果消费事件可连续订阅，未知类型或乱序回包仍需重新核对。
+- 远端 Pi Profile（`pi:default`、`pi:rotom`、`pi:<hash>`）各自保留独立选项，不按本机 launcher 别名折叠。
+- 对话模型、模型上游 Provider 与 effort 的发送/路由上限分别为 128/128/64 字符；历史存储按旧 240 上限仍可读取。超限偏好会保留并明确显示为待重新选择，发送前必须由用户改选或清除（没有可选 effort 时也能清除为默认；显式清除后重开不复现旧值），不静默换模型或沿用旧值。
+- 待发送的远端 run 过期后取消必须由权威记录，重启从数据库重试，不能只靠内存重试；租约回收要先于过期扫描，权威返回 ok/requeue/throw 未记录取消时不得 void 行或写销账本。fail 也要按权威终态区分：仅 cancelled 才 void/销账，记录 failed 的镜像 failed，已 dispatched/已有终态或非法转换不得虚构终态，行落 failed 且不再热重试；恢复也要认领租约回收后遗留的 voided 过期行。 派发被拒绝后若暂时无法读取终态，只重读权威状态补账，重启从 SQLite 恢复。没有取消证据就不能把作废失败显示成已取消。

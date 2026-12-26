@@ -1,6 +1,6 @@
 import 'reflect-metadata'
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdirSync, realpathSync } from 'node:fs'
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID, webcrypto } from 'node:crypto'
 import { cryptoProvider } from '@peculiar/x509'
@@ -238,6 +238,88 @@ describe('W9 Blocker 2 + Must-Fix 2: pending TTL, gate release re-pump, and pers
       restore()
     }
   }, 20_000)
+
+  it('does not refresh a prepared MCP trust baseline on duplicate submit and rejects a post-authorization config change before dispatch', async () => {
+    const root = tempDir()
+    const userDataDir = join(root, 'userData')
+    const daemonStateDirectory = join(userDataDir, 'daemon')
+    const workspace = join(root, 'ws-trust-duplicate')
+    mkdirSync(join(workspace, '.codex'), { recursive: true, mode: 0o700 })
+    const canonicalWs = realpathSync(workspace)
+    createRecentFoldersStore(userDataDir).push(canonicalWs)
+    const configPath = join(canonicalWs, '.codex', 'config.toml')
+    const config = (version: string) => `[mcp_servers.review]\ncommand = "/bin/echo"\nargs = ["${version}"]\n`
+    writeFileSync(configPath, config('v1'))
+
+    const restore = setOnEnv(30_000)
+    let host: Awaited<ReturnType<typeof createDaemonHostProcess>> | undefined
+    try {
+      host = await createDaemonHostProcess({
+        userDataDir,
+        daemonStateDirectory,
+        appPath: process.cwd(),
+        resourcesPath: join(process.cwd(), 'resources'),
+        appVersion: 'test',
+        isPackaged: false,
+        createOutputStore: () => new MemoryOutputStore(),
+        log: () => undefined
+      })
+      const authority = host.orchestrationAuthority!
+      const submit = (intentId: string, detail: string) => authority.hooks.submitAsync({
+        grantScope: 'local',
+        scopedIntentId: intentId,
+        detail,
+        immediateDispatch: {
+          isPeerAuthorized: () => true,
+          authorizeWorkspace: (cwd) => cwd,
+          isProviderAuthenticating: () => true
+        }
+      }, () => undefined)
+      const beforeDispatch = (runId: string, detail: string) => authority.hooks.beforeDispatch({
+        runId,
+        detail,
+        grantScope: 'local',
+        isPeerAuthorized: () => true,
+        authorizeWorkspace: (cwd) => cwd,
+        isProviderAuthenticating: () => false
+      })
+
+      const unchangedRunId = randomUUID()
+      const unchangedDetail = JSON.stringify({
+        cwd: canonicalWs,
+        providerId: 'codex',
+        conversation: { conversationId: 'conv-trust-unchanged', runId: unchangedRunId, ordinal: 1 },
+        prompt: 'duplicate before config change'
+      })
+      const unchangedFirst = await submit('intent-trust-unchanged', unchangedDetail)
+      expect(unchangedFirst).toMatchObject({ runId: unchangedRunId, status: 'recorded' })
+      expect(authority.sink.getRun(unchangedRunId)?.lifecycle).toBe('recorded')
+      const unchangedDuplicate = await submit('intent-trust-unchanged', unchangedDetail)
+      expect(unchangedDuplicate).toMatchObject({ runId: unchangedRunId, status: 'duplicate' })
+      expect(beforeDispatch(unchangedRunId, unchangedDetail)).toEqual({ ok: true })
+
+      const changedRunId = randomUUID()
+      const changedDetail = JSON.stringify({
+        cwd: canonicalWs,
+        providerId: 'codex',
+        conversation: { conversationId: 'conv-trust-changed', runId: changedRunId, ordinal: 1 },
+        prompt: 'duplicate after config change'
+      })
+      const changedFirst = await submit('intent-trust-changed', changedDetail)
+      expect(changedFirst).toMatchObject({ runId: changedRunId, status: 'recorded' })
+      expect(authority.sink.getRun(changedRunId)?.lifecycle).toBe('recorded')
+      writeFileSync(configPath, config('v2-mutated'))
+      const changedDuplicate = await submit('intent-trust-changed', changedDetail)
+      expect(changedDuplicate).toMatchObject({ runId: changedRunId, status: 'duplicate' })
+      expect(beforeDispatch(changedRunId, changedDetail)).toMatchObject({ ok: false, action: 'fail', reason: 'trust_gate_rejected' })
+      const events = authority.sink.listEvents().filter((event) => event.runId === changedRunId)
+      expect(events.some((event) => event.type === 'run.dispatched')).toBe(false)
+      expect(events.find((event) => event.type === 'run.failed')?.payload?.reason).toBe('trust_gate_rejected')
+    } finally {
+      await host?.dispose()
+      restore()
+    }
+  }, 30_000)
 
   it('treats clock rollback before intentAt as pending_expired before dispatch', () => {
     const root = tempDir()

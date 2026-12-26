@@ -2,11 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useProviderCapabilities } from './useProviderCapabilities'
 import { useUsageInsights } from './useUsageInsights'
 import { useSessionModels } from './useSessionModels'
-import type { CapabilityEnvelope, ProviderContext, ProviderId } from '@shared/provider'
+import { PROVIDER_IDS, type CapabilityEnvelope, type ProviderContext, type ProviderId } from '@shared/provider'
 import { useWorkspaceDiff } from './useWorkspaceDiff'
 import {
-  providerIdForAgentId,
-  runtimeProviderForAgentId,
+  providerIdForAgentId, runtimeProviderForAgentId,
   type AgentModelRef,
   type AgentPermissionMode,
   type AgentRunControlCatalog,
@@ -15,19 +14,16 @@ import {
 import type { ProjectMeta } from '../env'
 import { composerDraftKey } from '../composer-drafts'
 import { registeredPiProfileIdOf } from '../conversation-handoff'
+import { rotomAgentProfileIdOf } from '../rotom-provider'
 import { selectedExternalSessionId } from '../session-selection'
 import {
   contextKey,
   resolveRunControlSelection, retainCachedRunControlCatalog, shouldKeepCachedRunControlCatalog,
   fallbackRunControlCatalog, readRunControlCatalogCache, readRunControlPreferences,
-  writeRunControlPreferences, PROVIDER_IDS
+  writeRunControlPreferences, requestRunControlsForSelectedProvider, shouldResetRunControlCatalog
 } from './integration-model'
 import { lastKnownRunControlCatalog, resolveRunControlDisplay } from './run-control-display'
 import { createRunControlCatalogCache } from '../run-control-catalog-cache'
-import {
-  requestRunControlsForSelectedProvider,
-  shouldResetRunControlCatalog
-} from './integration-model'
 import { useAgentInventory } from './useAgentInventory'
 
 export function useIntegrations(
@@ -40,7 +36,11 @@ export function useIntegrations(
   const { sessionModels, rememberSessionModel, restoreSessionModel, migrateSessionModel } = useSessionModels()
   const storedRunControlPreferences = useMemo(readRunControlPreferences, [])
   const initialProviderId = providerIdForAgentId(storedRunControlPreferences.selectedAgentId) ?? 'claude'
-  const initialAgentProfileId = initialProviderId === 'pi' ? storedRunControlPreferences.selectedAgentId : undefined
+  const initialAgentProfileId = initialProviderId === 'pi'
+    ? storedRunControlPreferences.selectedAgentId
+    : initialProviderId === 'rotom'
+      ? rotomAgentProfileIdOf(storedRunControlPreferences.selectedAgentId)
+      : undefined
   const storedRunControlCatalogs = useMemo(readRunControlCatalogCache, [])
   const runControlCatalogCache = useMemo(
     () => createRunControlCatalogCache(storedRunControlCatalogs),
@@ -92,7 +92,9 @@ export function useIntegrations(
   const selectedRuntimeProvider = runtimeProviderForAgentId(selectedId) ?? 'claude_sdk'
   const selectedProfileId = selectedProviderId === 'pi'
     ? sessionKind === 'conversation' ? registeredPiProfileIdOf(selectedId, agents) ?? selectedId : selectedId
-    : undefined
+    : selectedProviderId === 'rotom'
+      ? rotomAgentProfileIdOf(selectedAgent ?? selectedId)
+      : undefined
   const providerContext = useMemo<ProviderContext>(
     () => ({
       providerId: selectedProviderId,
@@ -160,7 +162,11 @@ export function useIntegrations(
     const stored = runControlsByProvider.current.get(providerId) ?? { permissionMode: 'default' as const }
     const display = resolveRunControlDisplay(runControlCatalogCache.entries, {
       providerId,
-      ...(providerId === 'pi' ? { agentProfileId: agentId } : {}),
+      ...(providerId === 'pi'
+        ? { agentProfileId: agentId }
+        : providerId === 'rotom'
+          ? { agentProfileId: rotomAgentProfileIdOf(agentId) }
+          : {}),
       cwd: cwdRef.current ?? undefined
     }, stored)
     if (display.persistSelection) runControlsByProvider.current.set(providerId, display.controls)

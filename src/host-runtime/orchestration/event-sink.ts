@@ -35,7 +35,7 @@ import {
 } from './event-sink-queries'
 import { WalCheckpointController } from './wal-checkpoint-controller'
 import { prepareEventSinkStatements, type EventSinkStatements } from './event-sink-statements'
-import { createOrchestratorReadView } from './read-view'
+import { createOrchestratorReadView, readDelegationByClientRequestRaw, readDelegationRaw } from './read-view'
 import { buildRollbackRejection, isFatalOrchestrationStoreError, isRetryableOrchestrationStoreError } from './store-fault'
 import { executeSessionDeleteCommand } from './session-delete-command'
 import { decide, type DecisionResult, type OrchestrationCommand, type OrchestratorReadView } from './orchestrator'
@@ -526,6 +526,16 @@ export class EventSink {
   getReceipt(commandId: string, actor: string): CommandReceiptRow | undefined {
     this.assertDeterminate()
     return readReceiptRaw(this.#stmts, commandId, actor)
+  }
+
+  getDelegation(delegationId: string) {
+    this.assertDeterminate()
+    return readDelegationRaw(this.handle.db, delegationId)
+  }
+
+  getDelegationByClientRequest(parentSessionKey: string, clientRequestId: string) {
+    this.assertDeterminate()
+    return readDelegationByClientRequestRaw(this.handle.db, parentSessionKey, clientRequestId)
   }
 
   getRun(runId: string): RunProjectionRow | undefined {

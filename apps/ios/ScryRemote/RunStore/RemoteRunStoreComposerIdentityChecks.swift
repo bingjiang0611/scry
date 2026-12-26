@@ -299,6 +299,47 @@ extension RemoteRunStore {
         calls == 2 && store.providers == .loaded([fresh]) && store.providerDiscoverySupported == true &&
         store.providersTask == nil && store.connectionObservation == .reachable))
     }
+    for id in ["rotom", "pi", "codex"] {
+      let store = RemoteRunStore(connections: connections, stateDirectory: directory.appendingPathComponent("permissions-" + id))
+      let profile = id == "codex" ? nil : "\(id):default"
+      let metadata = G0Transport.RunProviderRef(id: id, label: id, available: true, agentProfileId: profile)
+      let normal = G0Transport.RunControlOption(id: "default", label: "默认审批")
+      let full = G0Transport.RunControlOption(id: "full_access", label: "本机完全访问")
+      let catalog = G0Transport.RunProviderRef(id: id, label: id, available: true, agentProfileId: profile,
+        permissions: id == "codex" ? [normal, full] : [full])
+      let changed = G0Transport.RunProviderRef(id: id, label: id, available: true,
+        agentProfileId: profile, permissions: [normal])
+      store.chosen = .init(path: "/repo", label: "repo")
+      store.commandsFixture = { _, _, _ in .init(commands: []) }
+      store.providersFixture = { ([metadata], 2) }
+      store.providerControlsFixture = { _, _, _ in catalog }
+      store.chooseProvider(catalog)
+      await store.providerControlsTask?.value
+      await store.commandsTask?.value
+      store.choosePermission(full.id)
+      let hold = CatalogTestGate()
+      store.providerControlsFixture = { _, _, _ in await hold.pause(); return catalog }
+      store.loadProviders(force: true)
+      await store.providersTask?.value
+      if store.providerControlsTask != nil { await hold.waitForArrival() }
+      checks.append(("providers.\(id).metadataRetainsVisibleChoice",
+        store.chosenProvider == catalog && store.permissionMode == full.id && !store.controlsReady && store.providerControlsLoading))
+      await hold.release()
+      await store.providerControlsTask?.value
+      checks.append(("providers.\(id).controlsPreserveValidPermission", store.permissionMode == full.id && store.controlsReady))
+      store.providerControlsFixture = { _, _, _ in changed }
+      store.loadProviders(force: true)
+      await store.providersTask?.value
+      await store.providerControlsTask?.value
+      checks.append(("providers.\(id).refreshBlocksRemovedPermission", store.permissionMode == full.id &&
+        store.permissionSelectionIssue != nil && !store.controlsReady))
+      store.providersFixture = { ([changed], 1) }
+      store.loadProviders(force: true)
+      await store.providersTask?.value
+      checks.append(("providers.\(id).legacyRefreshCannotRewriteChoice", !store.controlsReady && store.permissionMode == full.id))
+      store.choosePermission(normal.id)
+      checks.append(("providers.\(id).explicitChangeUnblocks", store.controlsReady && store.permissionMode == normal.id))
+    }
     let denied = directory.appendingPathComponent("read-only")
     try FileManager.default.createDirectory(at: denied, withIntermediateDirectories: true)
     try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: denied.path)

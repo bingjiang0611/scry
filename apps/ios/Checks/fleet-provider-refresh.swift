@@ -428,6 +428,8 @@ struct FleetProviderRefreshChecks {
       if !passed { failures += 1 }
     }
 
+    check("Rotom is independently selectable", FleetLimits.providerIds.contains("rotom") &&
+          FleetPresentation.providerLabel("rotom") == "Rotom" && FleetPresentation.providerLabel("pi") == "Pi")
     let unsupported = FleetFailure.classify(FleetTransportError.host(code: "model_permission_unsupported"))
     check("schedule.unsupportedPermissionExplained",
           unsupported.message.contains("请更换首选模型或备用模型") && !unsupported.allowsRetry && !unsupported.isIndeterminateForWrite)

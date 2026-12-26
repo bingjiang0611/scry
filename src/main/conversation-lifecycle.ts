@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
 import { normalizeSessionTitle, SESSION_TITLE_MAX_LENGTH } from '../shared/session-title'
 import { conversationCoverage, isUncertainTurn, planConversationContinuation, projectedTurns, type Conversation, type ConversationArchiveRef,
-  type ConversationBinding, type ConversationDeletionResult, type ConversationItemRef, type ConversationTarget,
+  type ConversationBinding, type ConversationDelegation, type ConversationDeletionResult, type ConversationItemRef, type ConversationTarget,
   type ConversationTurn, type SideChatOrigin } from '../shared/conversation'
 import { conversationIdPattern, nativeOwnerKey, requireValue, sideChatSource, text, type ConversationLedger } from './conversation-store'
 import { sideChatPlanRefs } from './conversation-side-chat-snapshot'
@@ -84,6 +84,61 @@ export async function createSideChatConversation(
     requireValue(origin.source.kind !== 'native-session' || origin.source.cwd === canonical, '侧聊工作区与冻结来源不一致')
     const conversation = ledger.checked({
       version: 1, id: seed.id, cwd: canonical, revision: 0, bindings: [], turns: [], sideChat: origin
+    })
+    await ledger.persist(conversation, true)
+    return { conversation: structuredClone(conversation), created: true }
+  })
+}
+
+
+export interface DelegatedConversationSeed {
+  id: string
+  cwd: string
+  title: string
+  delegation: ConversationDelegation
+}
+
+/**
+ * Scheme C: publish one delegated conversation under its reserved id. Like side-chat creation,
+ * the id is fixed and a retry is idempotent; an existing file is reused only when it proves the
+ * same delegation origin, cwd and target. It never creates a side chat or seeds parent history.
+ */
+export async function createDelegatedConversation(
+  ledger: ConversationLedger,
+  seed: DelegatedConversationSeed
+): Promise<{ conversation: Conversation; created: boolean }> {
+  return ledger.admission.run('ownership', async () => {
+    requireValue(conversationIdPattern.test(seed.id), '委派对话 ID 无效')
+    const canonical = await canonicalDirectory(seed.cwd)
+    const existing = await ledger.read(seed.id)
+    if (existing) {
+      const origin = existing.delegation
+      requireValue(origin !== undefined &&
+        origin.taskId === seed.delegation.taskId &&
+        origin.parentSessionKey === seed.delegation.parentSessionKey &&
+        origin.parentRunId === seed.delegation.parentRunId &&
+        origin.commandId === seed.delegation.commandId &&
+        origin.intentHash === seed.delegation.intentHash &&
+        origin.providerId === seed.delegation.providerId &&
+        (origin.agentProfileId ?? null) === (seed.delegation.agentProfileId ?? null) &&
+        existing.cwd === canonical, '委派建档冲突：文件已存在但不是同一委派来源')
+      requireValue(existing.deletion === undefined, '委派建档冲突：委派对话正在删除或已删除，不能复用')
+      return { conversation: structuredClone(existing), created: false }
+    }
+    for (const item of (await ledger.loadOwnership()).values()) {
+      if (item.delegation?.commandId === seed.delegation.commandId) {
+        requireValue(false, '委派命令冲突：已有其他文件使用同一建档命令')
+      }
+    }
+    const conversation = ledger.checked({
+      version: 1,
+      id: seed.id,
+      cwd: canonical,
+      revision: 0,
+      title: normalizeSessionTitle(seed.title),
+      delegation: seed.delegation,
+      bindings: [],
+      turns: []
     })
     await ledger.persist(conversation, true)
     return { conversation: structuredClone(conversation), created: true }

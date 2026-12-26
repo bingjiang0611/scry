@@ -57,7 +57,7 @@ export interface AnalyticsToolRow { tsStart: number }
 export interface AnalyticsDangerRow { tsStart: number; level: string }
 export interface AnalyticsMcpRow { server: string; durationMs: number; isError: number }
 
-const PROVIDERS: ProviderId[] = ['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity']
+const PROVIDERS: ProviderId[] = ['claude', 'codex', 'qoder', 'opencode', 'pi', 'rotom', 'antigravity']
 export const localDay = (ms: number): string => {
   const date = new Date(ms)
   const y = date.getFullYear()

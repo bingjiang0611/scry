@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { isAbsolute, relative } from 'node:path'
 import type { AgentSteerResult } from '../shared/runtime'
+import type { ProviderRegistry } from '../main/providers/registry'
 import { permissionEffectWithinCaller, supportedPermissionModes } from '../shared/permission-policy'
 import { isProviderId, type ProviderId } from '../shared/provider'
 import { isAgentPermissionMode, isPermissionModeWithin, type AgentPermissionMode } from '../shared/runtime-types'
@@ -9,6 +10,7 @@ import type { AgentCallerIdentity, SessionMessageErrorCode, SessionMessageResult
 import {
   FLEET_MAX_CLIENT_REQUEST_ID,
   FLEET_SESSION_MAX_INTERRUPT_REASON,
+  type FleetModelChoice,
   type FleetOrigin,
   type FleetRequest,
   type FleetResult,
@@ -21,9 +23,10 @@ import {
 } from '../shared/fleet'
 import { parseFleetRequest } from '../shared/fleet'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
-import type { DaemonOrchestrationAuthority } from './orchestration-authority'
+import { withTrustedRun, type TrustedRunAuthority } from './trusted-run'
 import type { OrchestrationCommand } from '../host-runtime/orchestration/orchestrator-commands'
 import { buildSubmitCommandForAuthority } from '../host-runtime/orchestration/authority-dispatch'
+import { normalizeRunSelection } from '../host-runtime/orchestration/run-metadata'
 import { stopRunWithSink } from '../host-runtime/orchestration/authority-commands'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { deliveryGateReads } from '../host-runtime/orchestration/session-messaging-gate'
@@ -75,13 +78,14 @@ export interface FleetSessionLiveRun {
   steerSupported(): boolean
 }
 
-export interface FleetSessionDeps extends Pick<DaemonOrchestrationAuthority, 'sink' | 'prepareTrustGate'> {
+export interface FleetSessionDeps extends TrustedRunAuthority {
   machineId: string
   commit: FleetSessionCommitPort
   /** Authorizes and canonicalizes an exact workspace for the call's scope. */
   authorizeWorkspace: (cwd: string, scope: 'local' | 'remote') => string
   resolveRepository?: (repository: string) => string | Promise<string>
   verifyBranch?: (cwd: string, branch: string) => boolean | Promise<boolean>
+  runControls?: ProviderRegistry['runControls']
   now?: () => number
   pump?: () => void
   liveRun?: (runId: string) => FleetSessionLiveRun | undefined
@@ -506,27 +510,38 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
     }
   }
 
-  // A replay must never capture a fresh repository configuration for an already accepted run.
-  function submitWithTrust(
-    command: Extract<OrchestrationCommand, { type: 'run.submit' }>,
-    onAccepted?: () => void
-  ): ReturnType<EventSink['execute']> {
-    let rollback: (() => void) | undefined
-    try {
-      return deps.sink.runInBatchTransaction(() => {
-        const result = deps.sink.execute(command, { requireExternalBodyDurable: true })
-        if (result.kind === 'accepted') {
-          const { runId, provider, cwd } = command.payload
-          const release = deps.prepareTrustGate(runId, provider, cwd)
-          if (release) rollback = release
-          onAccepted?.()
-        }
-        return result
-      })
-    } catch (error) {
-      if (!deps.sink.isWriteIndeterminate()) rollback?.()
-      throw error
+  async function resolveModelUpstream(
+    choice: FleetModelChoice, profile: string, cwd: string, permissionMode: AgentPermissionMode
+  ): Promise<string> {
+    const providerId = choice.provider
+    const modelId = choice.model
+    if (!normalizeRunSelection({ modelId }) || modelId.trim() !== modelId) {
+      throw new FleetSessionError('invalid_request', '模型名称无法用于首轮请求')
     }
+    let controls
+    try {
+      controls = await deps.runControls?.({ providerId, agentProfileId: profile, cwd })
+    } catch {
+      throw new FleetSessionError('provider_unavailable', '无法读取执行机的模型列表，请稍后重试')
+    }
+    if (!controls || controls.state !== 'ready' || !controls.data || controls.providerId !== providerId ||
+        controls.agentProfileId !== profile || controls.cwd !== cwd) {
+      throw new FleetSessionError('provider_unavailable', '执行机上的目标配置不可用，请检查 Provider 和工作区')
+    }
+    if (!controls.data.permissions.some((entry) => entry.id === permissionMode)) {
+      throw new FleetSessionError('permission_wider_than_caller', '目标配置不支持当前权限，请检查执行机上的 Provider')
+    }
+    const matches = controls.data.models.filter((entry) => entry.model.id === modelId)
+    const upstreams = new Set(matches.map((entry) => entry.model.providerId))
+    if (upstreams.size > 1) {
+      throw new FleetSessionError('model_selection_required', '执行机上有多个上游提供同名模型，请选择名称唯一的模型')
+    }
+    const [modelProviderId] = upstreams
+    if (!modelProviderId || modelProviderId.trim() !== modelProviderId || modelProviderId.includes('\0') ||
+        !normalizeRunSelection({ modelProviderId })) {
+      throw new FleetSessionError('model_unavailable', '执行机无法确认模型上游，请检查模型名称')
+    }
+    return modelProviderId
   }
 
   async function createSession(
@@ -542,11 +557,24 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
     if (!supportedPermissionModes(provider).includes(caller.permissionMode)) {
       throw new FleetSessionError('permission_wider_than_caller', '所选 Provider 不支持当前权限，请更换 Provider 或核对宿主权限')
     }
+    const profile = provider === 'rotom' || provider === 'pi' ? `${provider}:default` : null
+    let modelProviderId: string | undefined
+    if (profile) {
+      // Rebuild the original intent on retries. Re-probing could bind a changed upstream to the same request.
+      const prior = deps.sink.getRun(ids.runId)
+      if (prior) modelProviderId = prior.modelProviderId ?? undefined
+      else {
+        modelProviderId = await resolveModelUpstream(request.model, profile, cwd, caller.permissionMode)
+        if (await resolveCreateWorkspace(request.workspace, caller, boundWorkspace(caller)) !== cwd) {
+          throw new FleetSessionError('target_workspace_mismatch', '读取模型期间工作区已改变，请重新核对工作区')
+        }
+      }
+    }
     const at = now()
     const createPayload = {
       sessionKey: ids.sessionKey,
       provider,
-      profile: null,
+      profile,
       cwd,
       ...(request.title !== undefined ? { title: request.title } : {})
     }
@@ -568,9 +596,11 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
     recordOwner(ids.sessionKey, caller, at)
     const detail = JSON.stringify({
       providerId: provider,
+      ...(profile ? { agentProfileId: profile } : {}),
       cwd,
       prompt: request.prompt,
       modelId: request.model.model,
+      ...(modelProviderId ? { modelProviderId } : {}),
       ...(request.model.effort !== undefined ? { effort: request.model.effort } : {}),
       permissionMode: caller.permissionMode,
       fleet: {
@@ -609,7 +639,7 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
       if (caller.origin.kind === 'agent') built.cmd.payload.origin = 'agent'
       else if (caller.origin.kind === 'schedule') built.cmd.payload.origin = 'system'
       built.cmd.payload.permissionMode = caller.permissionMode
-      submitted = submitWithTrust(built.cmd)
+      submitted = withTrustedRun(deps, submit => submit(built.cmd))
     } finally {
       unpinBody?.()
     }
@@ -979,6 +1009,7 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
   function sendDeps(agent: AgentCallerIdentity): SessionMessagingDeps {
     return {
       sink: deps.sink,
+      prepareTrustGate: deps.prepareTrustGate,
       now,
       newRunId: () => randomUUID(),
       ...(deps.pump ? { pump: deps.pump } : {}),
@@ -1169,13 +1200,16 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
       authorizeCallerActor(caller.actor)
       let decision: ReturnType<EventSink['execute']>
       try {
-        decision = submitWithTrust({ ...built.cmd, payloadSha256: sha256Hex(canonicalJson(built.cmd.payload)) }, () => {
+        decision = withTrustedRun(deps, submit => {
+          const sent = submit({ ...built.cmd, payloadSha256: sha256Hex(canonicalJson(built.cmd.payload)) })
+          if (sent.kind !== 'accepted') return sent
           const upsert = ownerDb.prepare(
             `INSERT INTO orch_p_session_message_counter (kind, scope_key, window_start, count)
              VALUES (?, ?, ?, 1)
              ON CONFLICT(kind, scope_key, window_start) DO UPDATE SET count = count + 1`
           )
           for (const counter of counters) upsert.run(counter.kind, counter.scopeKey, counter.windowStart)
+          return sent
         })
       } catch (error) {
         if (error instanceof FleetSessionError) throw error

@@ -16,7 +16,7 @@ const resuming = (Object.keys(PROVIDER_SESSION_CAPABILITIES) as ProviderId[])
 
 describe('C4 resume failure code', () => {
   it('covers every Provider the capability table lets resume', () => {
-    expect(resuming.sort()).toEqual(['antigravity', 'claude', 'codex', 'opencode', 'pi', 'qoder'])
+    expect(resuming.sort()).toEqual(['antigravity', 'claude', 'codex', 'opencode', 'pi', 'qoder', 'rotom'])
   })
 
   it.each(resuming)('adds the code for %s when its message only says the session is gone', (providerId) => {

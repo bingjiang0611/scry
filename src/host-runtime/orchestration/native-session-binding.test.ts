@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { canonicalJson, sha256Hex } from './canonical-json'
 import { EventSink } from './event-sink'
+import { readBoundNativeSession } from './provider-session-records'
 import { SubscribeEngine } from './subscribe-engine'
 import { SubscribeHub } from './subscribe-hub'
 
@@ -68,6 +69,63 @@ it('links a dispatched native run to the scoped legacy session on binding and co
     expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
   } finally {
     hub.close()
+    sink.close()
+    rmSync(userDataDir, { recursive: true, force: true })
+  }
+})
+
+it('moves a custom Pi binding to Rotom only when the session_bound run carries the verified legacy profile', () => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'scry-migrated-binding-'))
+  const sink = EventSink.open({ userDataDir, fullfsync: false })
+  try {
+    const cwd = '/tmp/ws'
+    const sessionKey = 'custom-conversation'
+    const nativeSessionId = 'native-custom'
+    const legacyProfile = 'pi:0123456789abcdef'
+    const rotomProfile = 'rotom:0123456789abcdef'
+    const imported = {
+      sessionKey, cwd, provider: 'pi', profile: legacyProfile, ts: 10,
+      catalog: { nativeSessionId, projectCwd: null, preview: null, runtimeProvider: 'pi_rpc' as const }
+    }
+    expect(sink.execute({
+      type: 'session.import', commandId: 'import-custom', actor: 'system', scope: 'system', at: 10,
+      payload: imported, payloadSha256: sha256Hex(canonicalJson(imported))
+    }).kind).toBe('accepted')
+    const submitted = {
+      runId: 'run-custom', sessionKey, cwd, provider: 'rotom', profile: rotomProfile,
+      claimMode: 'immediate' as const, dispatchImmediately: true, promptPreview: '继续'
+    }
+    expect(sink.execute({
+      type: 'run.submit', commandId: 'start-custom', actor: 'system', scope: 'local', at: 11,
+      payload: submitted, payloadSha256: sha256Hex(canonicalJson(submitted))
+    }).kind).toBe('accepted')
+
+    // A matching profile name without verified evidence leaves the old Pi writer in place.
+    const unverified = { runId: submitted.runId, step: 'session_bound' as const, nativeSessionId, attachNative: true as const }
+    expect(sink.execute({
+      type: 'run.effect_result', commandId: 'bound-unverified', actor: 'effect:native-bind', scope: 'system', at: 12,
+      payload: unverified, payloadSha256: sha256Hex(canonicalJson(unverified))
+    }).kind).toBe('accepted')
+    expect(readBoundNativeSession(sink.handle.db, sessionKey)).toMatchObject({
+      provider: 'pi', profile: legacyProfile, nativeSessionId
+    })
+
+    const verified = { ...unverified, legacyRotomFrom: legacyProfile }
+    expect(sink.execute({
+      type: 'run.effect_result', commandId: 'bound-verified', actor: 'effect:native-bind', scope: 'system', at: 13,
+      payload: verified, payloadSha256: sha256Hex(canonicalJson(verified))
+    }).kind).toBe('accepted')
+    const rows = sink.handle.db.prepare(
+      'SELECT provider, profile, is_current FROM orch_binding WHERE session_key = ? ORDER BY created_at'
+    ).all(sessionKey)
+    expect(rows).toEqual([
+      { provider: 'pi', profile: legacyProfile, is_current: 0 },
+      { provider: 'rotom', profile: rotomProfile, is_current: 1 }
+    ])
+    expect(readBoundNativeSession(sink.handle.db, sessionKey)).toMatchObject({
+      provider: 'rotom', profile: rotomProfile, nativeSessionId
+    })
+  } finally {
     sink.close()
     rmSync(userDataDir, { recursive: true, force: true })
   }

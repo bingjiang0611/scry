@@ -33,6 +33,7 @@ export interface RunProviderBootstrapDependencies {
   adapter: { historicalContext?: boolean }
   request: AgentStartRequest
   runtimePrompt: string
+  restartNote?: import('../providers/types').ProviderInputNote
   managedConversation?: ManagedConversationStart
   orchestration?: OrchestrationInjection
   runId: string
@@ -166,6 +167,7 @@ export function createRunProvider(deps: RunProviderBootstrapDependencies): () =>
     handle.current = providerRegistry.run(providerId, {
       runId,
       prompt: runtimePrompt,
+      ...(deps.restartNote ? { restartNote: deps.restartNote } : {}),
       ...(managedConversation?.historicalContext ? { historicalContext: managedConversation.historicalContext } : {}),
       ...(managedConversation?.historyReader ? { historyReader: managedConversation.historyReader } : {}),
       ...(managedConversation ? {
@@ -260,7 +262,7 @@ export function createRunProvider(deps: RunProviderBootstrapDependencies): () =>
     let result: Awaited<ProviderRunHandle['promise']>
     try {
       try { result = await handle.current!.promise } finally {
-        if (providerId === 'pi') piRunDiagnostics.record(runId, 'main_finalization')
+        if (providerId === 'pi' || providerId === 'rotom') piRunDiagnostics.record(runId, 'main_finalization')
         steering.close()
         await steering.idle()
       }

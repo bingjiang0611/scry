@@ -1,8 +1,8 @@
 import { join } from 'node:path'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
-import { createPiAdapter } from './pi'
-import { withFixture } from './pi-test-fixture'
+import { createPiAdapter, createRotomAdapter } from './pi'
+import { withFixture, withRotomFixture } from './pi-test-fixture'
 import type { TraceEvent } from '../../shared/trace'
 
 describe('Pi RPC Provider', () => {
@@ -273,9 +273,12 @@ describe('Pi RPC Provider', () => {
     })
   }, 15_000)
 
-  it.each(['fixture-pi', 'rotom'])('cold-resumes an existing native session through --session with %s', async (executableName) => {
-    await withFixture(async (profile, cwd) => {
-      const adapter = createPiAdapter({ listProfiles: async () => [profile], resolveProfile: async () => profile })
+  it.each(['pi', 'pi:rotom', 'rotom'])('cold-resumes an existing native session through --session with %s', async (identity) => {
+    const fixture = identity === 'pi' ? withFixture : withRotomFixture
+    await fixture(async (source, cwd) => {
+      const profile = identity === 'pi:rotom' ? { ...source, id: identity, providerId: 'pi' as const } : source
+      const create = identity === 'rotom' ? createRotomAdapter : createPiAdapter
+      const adapter = create({ listProfiles: async () => [profile], resolveProfile: async () => profile })
       try {
         await expect(adapter.run({
           runId: 'cold-resume', prompt: 'continue existing history', cwd, resume: 'pi-session-1',
@@ -290,7 +293,7 @@ describe('Pi RPC Provider', () => {
       } finally {
         await adapter.dispose?.()
       }
-    }, executableName)
+    })
   })
 
 })

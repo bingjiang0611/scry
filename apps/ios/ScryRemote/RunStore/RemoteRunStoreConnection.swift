@@ -192,7 +192,7 @@ extension RemoteRunStore {
     projects = .idle; directories = .idle; chosen = nil
     modelSelectionSession = nil; modelSelections = []
     providers = .idle; commands = .idle; chosenProvider = nil; chosenModelId = nil; chosenEffort = nil; permissionMode = "default"
-    catalog = .idle; catalogRefreshFailure = nil; catalogEvidence = .none; catalogVerifiedAt = nil; catalogRefreshInFlight = false; history = .idle; historyPreview = .idle; historyPreviewKey = nil; historyWindow = nil; historyWindowKey = nil; piBackground = nil; historyCapacityLimit = false; reachable = nil; connectionObservation = .unverified
+    catalog = .idle; catalogRefreshFailure = nil; catalogEvidence = .none; catalogVerifiedAt = nil; catalogRefreshInFlight = false; history = .idle; historyPreview = .idle; historyPreviewKey = nil; historyWindow = nil; historyWindowKey = nil; historyBackground = nil; historyCapacityLimit = false; reachable = nil; connectionObservation = .unverified
     catalogLoadedAt = nil; providersLoadedAt = nil; projectsLoadedAt = nil; commandCache = [:]; cachedHistory = nil; historyFollowingLatest = true
     historyRequestGeneration += 1
     historySyncing = false; historyFromCache = false; historyFetchedAt = nil

@@ -1,28 +1,32 @@
-import type { ProviderId } from './provider.js'
 import { parseWorkspaceStartSelection } from './workspace-selection-input.js'
 import { boundedControlValue, normalizeAgentAttachments } from './runtime-input.js'
-import { isAgentPermissionMode } from './runtime-types.js'
+import { isAgentPermissionMode, isProviderId, type ProviderId } from './runtime-types.js'
 import type { AgentForkSessionRequest, AgentStartRequest, NormalizedAgentStartRequest, RuntimeProvider } from './runtime-types.js'
 
 export function runtimeProviderForAgentId(agentId: string | undefined): RuntimeProvider | undefined {
-  if (!agentId || agentId === 'claude') return 'claude_sdk'
-  if (agentId === 'codex') return 'codex_cli'
-  if (agentId === 'qoder') return 'qoder_cli'
-  if (agentId === 'opencode') return 'opencode_server'
-  if (agentId === 'pi' || agentId.startsWith('pi:')) return 'pi_rpc'
-  if (agentId === 'antigravity') return 'antigravity_acp'
-  return undefined
+  if (!agentId) return 'claude_sdk'
+  const provider = providerIdForAgentId(agentId)
+  return provider && runtimeProviderForProviderId(provider)
 }
 
 export function isPiAgentProfileId(agentId: unknown): agentId is string {
   return typeof agentId === 'string' && /^pi:[a-f0-9]{16}$/.test(agentId)
 }
 
+export function isRotomAgentProfileId(agentId: unknown): agentId is string {
+  return typeof agentId === 'string' && /^(?:rotom:default|rotom:[a-f0-9]{16})$/.test(agentId)
+}
+
+function validateRpcProfile(providerId: string, agentProfileId: string | undefined): void {
+  if (providerId === 'rotom' && !isRotomAgentProfileId(agentProfileId)) throw new Error('Rotom Provider 的 agentProfileId 无效')
+  if (providerId === 'pi' && (!agentProfileId || agentProfileId.startsWith('rotom:'))) throw new Error('Pi Provider 的 agentProfileId 无效')
+}
+
 export function providerIdForAgentId(agentId: string | undefined): ProviderId | undefined {
   if (!agentId) return undefined
-  if (agentId === 'claude') return 'claude'
-  if (agentId === 'codex' || agentId === 'qoder' || agentId === 'opencode' || agentId === 'antigravity') return agentId
-  if (agentId === 'pi' || agentId.startsWith('pi:')) return 'pi'
+  if (isProviderId(agentId)) return agentId
+  if (agentId.startsWith('pi:')) return 'pi'
+  if (agentId.startsWith('rotom:')) return 'rotom'
   return undefined
 }
 
@@ -39,7 +43,7 @@ export function runtimeProviderForProviderId(providerId: ProviderId): RuntimePro
   if (providerId === 'codex') return 'codex_cli'
   if (providerId === 'qoder') return 'qoder_cli'
   if (providerId === 'opencode') return 'opencode_server'
-  if (providerId === 'pi') return 'pi_rpc'
+  if (providerId === 'pi' || providerId === 'rotom') return 'pi_rpc'
   if (providerId === 'antigravity') return 'antigravity_acp'
   return 'claude_sdk'
 }
@@ -61,12 +65,16 @@ export function normalizeAgentStartRequest(payload: AgentStartRequest): Normaliz
   }
   const providerId = payload.providerId ?? mappedProviderId ?? 'claude'
   const agentId = explicitAgentId ?? providerId
-  const agentProfileId = boundedControlValue(payload.agentProfileId) ??
-    (providerId === 'pi' && explicitAgentId?.startsWith('pi:') ? explicitAgentId : undefined)
-  if (providerId === 'pi' && !agentProfileId) {
-    throw new Error('Pi Provider 缺少 agentProfileId')
+  let agentProfileId = boundedControlValue(payload.agentProfileId)
+  if (payload.agentProfileId === undefined) {
+    if (providerId === 'pi' && agentId.startsWith('pi:')) agentProfileId = agentId
+    if (providerId === 'rotom') agentProfileId = agentId === 'rotom' ? 'rotom:default' : agentId
   }
+  validateRpcProfile(providerId, agentProfileId)
   const expectedRuntime = runtimeProviderForProviderId(providerId)
+  if (payload.runtimeProvider !== undefined && payload.runtimeProvider !== expectedRuntime) {
+    throw new Error(`runtimeProvider=${String(payload.runtimeProvider)} 与 provider=${providerId} 不匹配`)
+  }
   const modelId = boundedControlValue(payload.model?.id)
   const modelProviderId = boundedControlValue(payload.model?.providerId)
   const effort = boundedControlValue(payload.effort)
@@ -126,7 +134,7 @@ export function normalizeAgentStartRequest(payload: AgentStartRequest): Normaliz
     agentId,
     ...(agentProfileId ? { agentProfileId } : {}),
     backend: payload.backend ?? 'local',
-    runtimeProvider: payload.runtimeProvider ?? expectedRuntime,
+    runtimeProvider: expectedRuntime,
     attachments: normalizeAgentAttachments(payload.attachments),
     ...(modelId ? { model: { id: modelId, ...(modelProviderId ? { providerId: modelProviderId } : {}) } } : {}),
     ...(effort ? { effort } : {}),
@@ -146,7 +154,7 @@ export function normalizeAgentForkSessionRequest(payload: unknown): AgentForkSes
   const modelId = boundedControlValue(value.model?.id)
   const modelProviderId = boundedControlValue(value.model?.providerId)
   const permissionMode = value.permissionMode ?? 'default'
-  if (!providerId || !['claude', 'codex', 'qoder', 'opencode', 'pi'].includes(providerId)) {
+  if (!providerId || !['claude', 'codex', 'qoder', 'opencode', 'pi', 'rotom'].includes(providerId)) {
     throw new Error('当前 Provider 不支持从指定轮次创建分支')
   }
   if (!sourceSessionId || !sourceRunId || !sourceProviderTurnId || !sourceForkTurnId) {
@@ -155,7 +163,7 @@ export function normalizeAgentForkSessionRequest(payload: unknown): AgentForkSes
   if (!isAgentPermissionMode(permissionMode)) {
     throw new Error(`permissionMode=${String(permissionMode)} 不受支持`)
   }
-  if (providerId === 'pi' && !agentProfileId) throw new Error('Pi 分支缺少 agentProfileId')
+  validateRpcProfile(providerId, agentProfileId)
   return {
     providerId: providerId as ProviderId,
     ...(agentProfileId ? { agentProfileId } : {}),

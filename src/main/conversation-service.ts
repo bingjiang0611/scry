@@ -77,7 +77,7 @@ export class ConversationService {
 
   async listArchived(): Promise<ConversationSummary[]> {
     return this.catalogProjection(await this.deps.store.list()).conversations
-      .filter((conversation) => conversation.archivedAt !== undefined && !conversation.sideChat && !conversation.deletion)
+      .filter((conversation) => conversation.archivedAt !== undefined && !conversation.sideChat && !conversation.delegation && !conversation.deletion)
   }
 
   async nativeSessionAliases(cwd: string): Promise<Set<string>> {
@@ -116,6 +116,7 @@ export class ConversationService {
       return binding ? [`${binding.providerId}\0${conversation.cwd}\0${turn.runId}`] : []
     })))
     const conversations = stored
+      .filter(conversation => !conversation.delegation)
       .filter(conversation => conversation.deletion?.status !== 'complete' || conversation.deletion.retainedCopies)
       .flatMap((conversation) => {
         const projection = this.deps.readProjection?.(conversation)
@@ -180,8 +181,13 @@ export class ConversationService {
     if (!conversation) throw new Error('找不到对话，不会自动创建空历史')
     if (conversation.archivedAt) throw new Error('对话已存档，请先恢复')
     const target = await this.target(conversation.cwd, request)
+    const legacy = await this.deps.legacyRotomBinding?.({
+      conversation, providerId: request.providerId, agentProfileId: request.agentProfileId
+    }) ?? { status: 'none' as const }
+    if (legacy.status === 'blocked') throw new Error(legacy.reason)
+    const legacyBindingId = legacy.status === 'migrate' ? legacy.bindingId : undefined
     const continuation: ConversationContinuation = await planHistory(this.deps.store.userData, conversation, target,
-      await historyCursor(this.deps, conversation, target))
+      await historyCursor(this.deps, conversation, target, legacyBindingId), false, legacyBindingId)
     if (continuation.kind === 'blocked') throw new Error(continuation.reason)
     return {
       conversationId: id,

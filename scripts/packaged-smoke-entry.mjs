@@ -1,5 +1,6 @@
 import { constants, cpSync, createReadStream, lstatSync, readFileSync, readlinkSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { finished } from 'node:stream/promises'
 import asar from '@electron/asar'
 import { packagedAppLayout } from './packaged-app-layout.mjs'
 
@@ -17,7 +18,8 @@ export async function addPackagedSmokeEntry(source, target, entry, extracted) {
     return makeStream(extracted, name, entry.unpacked === true)
   })
   entries.push(makeStream(extracted, ENTRY, false))
-  await asar.createPackageFromStreams(target, entries)
+  const archive = await asar.createPackageFromStreams(target, entries)
+  await finished(archive)
 }
 
 function makeStream(extracted, path, unpacked) {

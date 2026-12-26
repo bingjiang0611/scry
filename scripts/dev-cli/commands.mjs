@@ -164,7 +164,7 @@ export const commands = group('Scry development and isolated instance diagnostic
     'select-project': cmd('Open a project draft by pointer', ui.uiSelectProject, { ...id, cwd: path('Project directory') }, { timeout }),
     'new-chat': cmd('Open a new chat by pointer', ui.uiNewChat, id, { cwd: path('Project directory'), conv: str('Conversation ID', { key: 'convId' }), timeout }),
     'select-provider': cmd('Select a Provider by pointer', ui.uiSelectProvider, { ...id, provider }, { profile, timeout }),
-    'select-profile': cmd('Select a Pi profile by pointer', ui.uiSelectProvider, { ...id, profile }, { provider: { ...provider, default: 'pi' }, timeout }),
+    'select-profile': cmd('Select a Pi or Rotom profile by pointer', ui.uiSelectProvider, { ...id, profile }, { provider, timeout }),
     'select-model': cmd('Select a model by pointer', ui.uiSelectModel, { ...id, model }, { effort, timeout }),
     send: cmd('Send a prompt by pointer', ui.uiSend, { ...id, prompt }, { timeout }),
     answer: cmd('Answer a visible question by pointer', ui.uiAnswer, { ...id, choice: str('Visible choice or answer') }, { 'question-id': str('Question ID'), timeout })

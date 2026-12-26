@@ -17,7 +17,7 @@ const require = createRequire(import.meta.url)
  */
 describe('W34: V26 keys the handoff cursor by the conversation binding', () => {
   it('replaces the Provider+id primary key with the binding key', () => {
-    expect(ORCHESTRATION_SCHEMA_VERSION).toBe(26)
+    expect(ORCHESTRATION_SCHEMA_VERSION).toBe(31)
     const statements = ORCHESTRATION_MIGRATIONS[25]!.join(' ')
     expect(statements).toContain('profile TEXT NOT NULL DEFAULT')
     expect(statements).toContain('PRIMARY KEY (provider, profile, cwd, native_session_id)')
@@ -55,7 +55,7 @@ describe('W34: V26 keys the handoff cursor by the conversation binding', () => {
 
       const upgraded = openOrchestrationDatabase({ userDataDir: userData })
       try {
-        expect(upgraded.db.pragma('user_version', { simple: true })).toBe(26)
+        expect(upgraded.db.pragma('user_version', { simple: true })).toBe(31)
         expect(upgraded.db.prepare(
           `SELECT provider, profile, cwd, native_session_id, session_key, synced_through_ordinal
            FROM orch_handoff_cursor ORDER BY native_session_id`

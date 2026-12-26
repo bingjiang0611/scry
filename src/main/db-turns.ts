@@ -31,6 +31,7 @@ export function recordTurn(args: RecordTurnArgs, options: { queueOnFailure?: boo
        FROM model_price_versions WHERE effective_from <= ? AND (effective_to IS NULL OR effective_to > ?)`
     ).all(ts, ts) as LocalModelPriceVersion[]
     const billing = billingRowsFromItems({
+      providerId: args.providerId,
       runId: args.runId,
       sessionId: internalSessionId,
       cwd,

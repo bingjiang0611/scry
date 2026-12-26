@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   shapeAnalyticsPanel, shapeLlmPanel, shapeMcpPanel, shapeMcpScan,
-  TOOL_PANEL_FINDING_ROWS, TOOL_PANEL_HISTORY_ROWS, TOOL_PANEL_MODEL_ROWS
+  TOOL_PANEL_FINDING_ROWS, TOOL_PANEL_HISTORY_ROWS, TOOL_PANEL_MODEL_ROWS, TOOL_PANEL_PROVIDER_ROWS
 } from './tool-panel'
 import type { LlmPerformanceHistory, LlmPerformanceSummary } from './llm-performance'
 import type { McpSnapshot } from './provider'
@@ -63,6 +63,117 @@ describe('tool panel shaping', () => {
       ['qoder', null, 9]
     ])
     expect(panel.analytics?.byModel.map(row => row.approximate)).toEqual([false, false, false])
+  })
+
+  it('keeps same-name non-qoder model rows distinct by agent and gateway without merging numbers or estimates', () => {
+    const panel = shapeAnalyticsPanel(analytics({
+      byModel: [
+        { provider: 'openai', agent: 'rotom', gateway: 'openai', model: 'gpt-5', ...aggregate({ costUsd: 0.1, turns: 1, tokenKnownRows: 1 }) },
+        { provider: 'openai', agent: 'pi', gateway: 'openai', model: 'gpt-5', ...aggregate({ costUsd: 0.2, turns: 2, tokenKnownRows: 2, estimatedCostRows: 1 }) },
+        { provider: 'openai', agent: 'pi', gateway: 'azure', model: 'gpt-5', ...aggregate({ costUsd: 0.25, turns: 5, tokenKnownRows: 4 }) },
+        { provider: 'codex', model: 'gpt-5', ...aggregate({ costUsd: 0.3, turns: 4, tokenKnownRows: 3 }) }
+      ] as never
+    }))
+    expect(panel.analytics?.byModel).toEqual([
+      { provider: 'codex', model: 'gpt-5', costUsd: 0.3, turns: 4, tokenKnownRows: 3, approximate: false },
+      { provider: 'openai', agent: 'pi', gateway: 'azure', model: 'gpt-5', costUsd: 0.25, turns: 5, tokenKnownRows: 4, approximate: false },
+      { provider: 'openai', agent: 'pi', gateway: 'openai', model: 'gpt-5', costUsd: 0.2, turns: 2, tokenKnownRows: 2, approximate: true },
+      { provider: 'openai', agent: 'rotom', gateway: 'openai', model: 'gpt-5', costUsd: 0.1, turns: 1, tokenKnownRows: 1, approximate: false }
+    ])
+  })
+
+  it('caps same-name model identity rows without collapsing them before truncation', () => {
+    const rows = Array.from({ length: TOOL_PANEL_MODEL_ROWS + 1 }, (_, index) => ({
+      provider: 'openai', agent: index % 2 === 0 ? 'pi' : 'rotom', gateway: 'openai', model: 'gpt-5',
+      ...aggregate({ costUsd: index })
+    })) as never[]
+    const panel = shapeAnalyticsPanel(analytics({ byModel: rows }))
+    expect(panel.analytics?.byModel).toHaveLength(TOOL_PANEL_MODEL_ROWS)
+    expect(panel.analytics?.byModelTruncated).toBe(true)
+    expect(panel.analytics?.byModel[0]).toMatchObject({ provider: 'openai', agent: 'pi', gateway: 'openai', model: 'gpt-5', costUsd: 20 })
+  })
+
+  it('keeps agent and gateway identity on provider rows without merging or zero-filling', () => {
+    const panel = shapeAnalyticsPanel(analytics({
+      byProvider: [
+        { provider: 'openai', agent: 'rotom', gateway: 'openai', ...aggregate({ costUsd: 0.1, inputTokens: 10, outputTokens: 2, turns: 1 }) },
+        { provider: 'openai', agent: 'pi', gateway: 'openai', ...aggregate({ costUsd: null, inputTokens: 20, outputTokens: null, turns: 2 }) }
+      ] as never
+    }))
+    expect(panel.analytics?.byProvider).toEqual([
+      { provider: 'openai', agent: 'rotom', gateway: 'openai', costUsd: 0.1, inputTokens: 10, outputTokens: 2, turns: 1 },
+      { provider: 'openai', agent: 'pi', gateway: 'openai', costUsd: null, inputTokens: 20, outputTokens: null, turns: 2 }
+    ])
+    expect(panel.analytics?.byProviderTruncated).toBe(false)
+  })
+
+  it('caps provider identity rows instead of provider names', () => {
+    const rows = Array.from({ length: TOOL_PANEL_PROVIDER_ROWS + 1 }, (_, index) => ({
+      provider: 'openai', agent: index % 2 === 0 ? 'pi' : 'rotom', gateway: `gw-${index}`,
+      ...aggregate({ costUsd: index })
+    })) as never[]
+    const panel = shapeAnalyticsPanel(analytics({ byProvider: rows }))
+    expect(panel.analytics?.byProvider).toHaveLength(TOOL_PANEL_PROVIDER_ROWS)
+    expect(panel.analytics?.byProviderTruncated).toBe(true)
+    expect(panel.analytics?.byProvider[0]).toMatchObject({ provider: 'openai', agent: 'pi', gateway: 'gw-0' })
+  })
+
+  it('aggregates identity-split qoder provider rows into one qoder model row', () => {
+    const panel = shapeAnalyticsPanel(analytics({
+      byModel: [
+        { provider: 'qoder', agent: 'qoder', model: null, ...aggregate({ costUsd: 9 }) },
+        { provider: 'qoder', agent: 'pi', gateway: 'qoder', model: null, ...aggregate({ costUsd: 0.025 }) }
+      ] as never,
+      byProvider: [
+        { provider: 'qoder', agent: 'qoder', ...aggregate({ costUsd: 9, turns: 110, tokenKnownRows: 2 }) },
+        { provider: 'qoder', agent: 'pi', gateway: 'qoder', ...aggregate({ costUsd: 0.025, turns: 4, tokenKnownRows: 1, estimatedCostRows: 1 }) }
+      ] as never
+    }))
+    expect(panel.analytics?.byModel).toEqual([{
+      provider: 'qoder', model: null, costUsd: 9.025, turns: 114, tokenKnownRows: 3, approximate: true
+    }])
+  })
+
+  it('keeps qoder model cost, turns and tokens on the same cost-known rows', () => {
+    const panel = shapeAnalyticsPanel(analytics({
+      byProvider: [
+        { provider: 'qoder', agent: 'qoder', ...aggregate({ costUsd: 9, turns: 110, tokenKnownRows: 2 }) },
+        { provider: 'qoder', agent: 'pi', gateway: 'qoder', ...aggregate({ costUsd: null, turns: 5, tokenKnownRows: 3 }) }
+      ] as never
+    }))
+    expect(panel.analytics?.byModel).toEqual([{
+      provider: 'qoder', model: null, costUsd: 9, turns: 110, tokenKnownRows: 2, approximate: false
+    }])
+    expect(panel.analytics?.byProvider.map(row => [row.agent, row.costUsd, row.turns])).toEqual([
+      ['qoder', 9, 110],
+      ['pi', null, 5]
+    ])
+  })
+
+  it('omits the qoder model row when no qoder identity has a known cost', () => {
+    const panel = shapeAnalyticsPanel(analytics({
+      byProvider: [
+        { provider: 'qoder', agent: 'qoder', ...aggregate({ costUsd: null, turns: 2 }) },
+        { provider: 'qoder', agent: 'pi', gateway: 'qoder', ...aggregate({ costUsd: null, turns: 3 }) }
+      ] as never
+    }))
+    expect(panel.analytics?.byModel).toEqual([])
+    expect(panel.analytics?.byProvider.map(row => [row.agent, row.costUsd, row.turns])).toEqual([
+      ['qoder', null, 2],
+      ['pi', null, 3]
+    ])
+  })
+
+  it('treats zero qoder cost as known and excludes cost-unknown identities from the model row', () => {
+    const panel = shapeAnalyticsPanel(analytics({
+      byProvider: [
+        { provider: 'qoder', agent: 'qoder', ...aggregate({ costUsd: 0, turns: 4, tokenKnownRows: 2 }) },
+        { provider: 'qoder', agent: 'pi', gateway: 'qoder', ...aggregate({ costUsd: null, turns: 6, tokenKnownRows: 1 }) }
+      ] as never
+    }))
+    expect(panel.analytics?.byModel).toEqual([{
+      provider: 'qoder', model: null, costUsd: 0, turns: 4, tokenKnownRows: 2, approximate: false
+    }])
   })
 
   it('reports running sessions grouped by model without inventing a measurement', () => {

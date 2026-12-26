@@ -81,6 +81,8 @@ function Fixture() {
       <button id="unsupported" onClick={() => setWork((work) => ({ ...work, taskStop: 'unavailable' }))}>unsupported</button>
       <button id="pi-wait" onClick={() => { setDone(false); setWork({ ...initial, providerId: 'pi', taskStop: 'unavailable',
         tasks: [{ taskId: 'child', toolUseId: 'child', tool: 'Agent', description: 'worker', observedAt: Date.now() }] }) }}>Pi wait</button>
+      <button id="rotom-run" onClick={() => { setDone(false); setWork({ ...initial, providerId: 'rotom', taskStop: 'unavailable',
+        tasks: [{ taskId: 'child', toolUseId: 'child', tool: 'Agent', kind: 'subagent', state: 'running', description: 'worker', observedAt: Date.now() }] }) }}>Rotom running</button>
     </nav>
     <ChatView
       turns={[{ runId: run, get userText() { clock.turnReads++; return '迁移笔记（隔离测试）' }, done, items: [

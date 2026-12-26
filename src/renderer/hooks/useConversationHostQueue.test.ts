@@ -1,10 +1,11 @@
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import type { ConversationSummary } from '@shared/conversation-api'
 import { useConversationHostQueue } from './useConversationHostQueue'
 
 const hooks = vi.hoisted(() => ({ index: 0, state: [] as unknown[] }))
 vi.mock('react', () => ({
   useCallback: (fn: unknown) => fn,
+  useMemo: (build: () => unknown) => build(),
   useState: (initial: unknown) => {
     const slot = hooks.index++
     if (!(slot in hooks.state)) hooks.state[slot] = initial
@@ -12,7 +13,35 @@ vi.mock('react', () => ({
   }
 }))
 vi.mock('./useHostQueue', () => ({ useSessionHostQueueWithRelease: () => ({ state: { status: 'ready', items: [] } }) }))
-vi.mock('./useHostQueueWrites', () => ({ useHostQueueWrites: () => ({}) }))
+
+beforeEach(() => {
+  hooks.index = 0
+  hooks.state = []
+})
+
+it('keeps the queued run identity and assigns each user-initiated steer its own attempt id', async () => {
+  const calls: Array<{ runId: string; liveRunId: string; messageId: string }> = []
+  vi.stubGlobal('window', { scry: { steerQueuedRun: async (request: (typeof calls)[number]) => {
+    calls.push(request)
+    return { ok: false, outcome: 'rejected' }
+  } } })
+  try {
+    const { hostQueueActions } = useConversationHostQueue({
+      conversation: { id: 'session', cwd: '/project', title: 'session', revision: 0, turnCount: 0 },
+      activeRunId: 'live', refreshKey: 0, refresh: vi.fn(), setInput: vi.fn(), setError: vi.fn()
+    })
+    hostQueueActions.steer('queued')
+    await Promise.resolve()
+    hostQueueActions.steer('queued')
+    expect(calls).toHaveLength(2)
+    for (const call of calls) {
+      expect(call).toMatchObject({ runId: 'queued', liveRunId: 'live', messageId: expect.any(String) })
+    }
+    expect(calls[0]!.messageId).not.toBe(calls[1]!.messageId)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
 
 it('forgets the queued edit on conversation change without overwriting the new draft', () => {
   const setInput = vi.fn()

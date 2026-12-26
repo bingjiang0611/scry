@@ -16,16 +16,13 @@ export function useHostQueueWrites(input: {
   refresh: () => void
   /** Puts a queued entry's exact text in the composer so the normal send saves it back. */
   beginEdit: (runId: string, text: string) => void
-  /** D1: the host holds the entry, asks the live run, then applies its answer. */
-  steerQueued: (runId: string, liveRunId: string, messageId: string) =>
-    Promise<{ ok: boolean; reason?: string; outcome?: 'accepted' | 'rejected' | 'unknown' | 'refused' }>
   /** D1: an unknown receipt goes back to the queue on the user's word. */
   requeueQueued: (runId: string) => Promise<{ ok: boolean; reason?: string }>
   setError: (message: string | null) => void
   /** The live run a steer is aimed at; absent means the host will refuse with `no_live_run`. */
   liveRunId: () => string | null
 }): HostQueueActions & { error: string | null } {
-  const { state, sessionId, refresh, beginEdit, steerQueued, requeueQueued, setError, liveRunId } = input
+  const { state, sessionId, refresh, beginEdit, requeueQueued, setError, liveRunId } = input
   const [busyRunId, setBusyRunId] = useState<string | null>(null)
   const [error, setLocalError] = useState<string | null>(null)
 
@@ -94,9 +91,11 @@ export function useHostQueueWrites(input: {
   }, [refresh, fail, setError])
 
   const steer = useCallback((runId: string) => {
+    const steerQueuedRun = window.scry.steerQueuedRun
+    if (typeof steerQueuedRun !== 'function') { fail(HOST_QUEUE_COPY.stalePreload); return }
     setLocalError(null)
     setBusyRunId(runId)
-    void steerQueued(runId, liveRunId() ?? '', runId).then(
+    void steerQueuedRun({ runId, liveRunId: liveRunId() ?? '', messageId: crypto.randomUUID() }).then(
       (answer) => {
         setBusyRunId(null)
         // The host recorded a receipt either way, so the panel is re-read even when the steer was not
@@ -108,7 +107,7 @@ export function useHostQueueWrites(input: {
       },
       (reason: unknown) => { setBusyRunId(null); fail(reasonText(reason)) }
     )
-  }, [steerQueued, liveRunId, refresh, fail, setError])
+  }, [liveRunId, refresh, fail, setError])
 
   const requeue = useCallback((runId: string) => {
     setLocalError(null)

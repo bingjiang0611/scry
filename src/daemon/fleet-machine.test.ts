@@ -7,7 +7,7 @@ import type {
   MachineWorkspace,
   FleetModelPlan
 } from '../shared/fleet'
-import type { ProviderId } from '../shared/provider'
+import { PROVIDER_IDS, type ProviderId } from '../shared/provider'
 import {
   FleetMachineError,
   createFleetMachines,
@@ -243,6 +243,7 @@ describe('machine.list and machine.status', () => {
         { providerId: 'qoder', availability: 'unknown', models: null },
         { providerId: 'opencode', availability: 'unknown', models: null },
         { providerId: 'pi', availability: 'unknown', models: null },
+        { providerId: 'rotom', availability: 'unknown', models: null },
         { providerId: 'antigravity', availability: 'unknown', models: null }
       ],
       workspaces: [
@@ -352,7 +353,7 @@ describe('machine.list and machine.status', () => {
       workspaces: [],
       activeRunIds: []
     })
-    expect(failed.status.providers).toHaveLength(6)
+    expect(failed.status.providers.map((entry) => entry.providerId)).toEqual(PROVIDER_IDS)
     expect(failed.status.providers.every((entry) => entry.availability === 'unknown' && entry.models === null)).toBe(true)
     expect((await machines.request({ op: 'machine.list' })).machines[0]).toMatchObject({
       availability: 'unknown',
@@ -501,6 +502,7 @@ describe('machine.workspaces and machine.providers', () => {
       { providerId: 'qoder', availability: 'unknown', models: null },
       { providerId: 'opencode', availability: 'unknown', models: null },
       { providerId: 'pi', availability: 'ready', models: ['pi-1'] },
+      { providerId: 'rotom', availability: 'unknown', models: null },
       { providerId: 'antigravity', availability: 'unknown', models: null }
     ])
   })

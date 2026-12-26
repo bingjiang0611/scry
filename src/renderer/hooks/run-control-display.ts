@@ -2,11 +2,11 @@ import type { CapabilityEnvelope, ProviderContext, ProviderId } from '@shared/pr
 import type { AgentRunControlCatalog, AgentRunControls } from '@shared/runtime'
 import { contextKey, fallbackRunControlCatalog, resolveRunControlSelection } from './integration-model'
 
-// 运行控制目录只描述模型、推理强度与权限，不含项目级 Skill/命令。Pi 的这些选项来自
-// Pi 自身配置（get_available_models / get_available_thinking_levels / 静态权限），
+// 运行控制目录只描述模型、推理强度与权限，不含项目级 Skill/命令。Pi 与 Rotom 的这些选项来自
+// 各自配置（get_available_models / get_available_thinking_levels / 静态权限），
 // 与 cwd 无关；其他 Provider 可能按目录返回模型（例如 OpenCode 按 directory 请求），
 // 所以只在已证明与 cwd 无关的 Provider 上跨目录复用，新 Provider 需先给出证据。
-const cwdIndependentRunControlCatalog: ReadonlySet<ProviderId> = new Set<ProviderId>(['pi'])
+const cwdIndependentRunControlCatalog: ReadonlySet<ProviderId> = new Set<ProviderId>(['pi', 'rotom'])
 
 /**
  * 同一 Provider+Profile 的最后已知运行控制目录。切换会话时 cwd 往往变化，精确上下文

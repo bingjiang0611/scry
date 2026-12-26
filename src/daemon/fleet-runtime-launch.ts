@@ -765,13 +765,14 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
       return observeExecution(accepted.runId, created.session.sessionKey, acceptedAt)
     } catch (error) {
       if (error instanceof FleetSessionError) {
-        const definite = [
+        const modelRefusal = ['provider_unavailable', 'model_unavailable', 'model_selection_required'].includes(error.code)
+        const definite = modelRefusal || [
           'invalid_request', 'machine_mismatch', 'workspace_not_authorized', 'workspace_not_resolved',
           'target_workspace_mismatch', 'workspace_branch_mismatch', 'branch_not_supported', 'permission_wider_than_caller'
         ].includes(error.code)
         if (definite) {
           db.prepare('DELETE FROM fleet_runtime_launch WHERE run_id = ?').run(binding.runId)
-          throw new FleetRouterError('launch_rejected', `target rejected launch: ${error.code}`, { outcomeUnknown: false })
+          throw new FleetRouterError(modelRefusal ? error.code : 'launch_rejected', `target rejected launch: ${error.code}`, { outcomeUnknown: false })
         }
       }
       try { updateReceipt(db, binding.runId, { status: 'unknown', updatedAt: clock() }) }

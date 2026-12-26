@@ -9,10 +9,10 @@ import {
 } from './analytics-format'
 import { useFirstReadyList } from '../hooks/useFirstReadyList'
 import { agentTable, averageCost, chartMax, dailySeries, totalTokens, type AgentFilter, type CostMetric } from './analytics-data'
-import { PROVIDER_LABELS } from '@shared/provider'
+import { uiProviderLabel } from '../constants/provider-copy'
 
 const seriesColor = (index: number): string => `var(--analytics-series-${index % 7})`
-const agentName = (agent: string): string => PROVIDER_LABELS[agent as keyof typeof PROVIDER_LABELS] ?? agent
+const agentName = (agent: string): string => uiProviderLabel(agent)
 
 function DailyChart({ analytics, metric, agent }: { analytics: UsageAnalytics; metric: CostMetric; agent: AgentFilter }) {
   const [active, setActive] = useState<number | null>(null)

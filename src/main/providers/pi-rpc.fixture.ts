@@ -100,7 +100,24 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
       send({ type: 'extension_ui_request', id: 'persisted', method: 'setStatus', statusKey: 'persisted', text: 'Persisted' })
       return
     }
-    if (command.message === 'background-child' || command.message.startsWith('background-cleared')) {
+    if (command.message === 'private-notify-fixture') {
+      send({ type: 'extension_ui_request', method: 'setWidget', widgetKey: 'subagent-async',
+        widgetLines: ['PI_SUBAGENT_ASYNC_JSON:' + JSON.stringify({ kind: 'pi-subagents.async-status-snapshot', version: 1,
+          generatedAt: Date.now(), runs: [{ id: 'known-run', kind: 'subagent', label: 'worker', state: 'running' }] })] })
+      send({ type: 'message_end', message: {
+        role: 'custom', customType: 'subagent-notify', content: 'SECRET raw diagnostics',
+        details: { items: [
+          { agent: 'worker', status: 'completed', runId: 'known-run' },
+          { agent: 'ghost', status: 'failed', runId: 'ghost-secret-id' }
+        ] }
+      } })
+      send({ type: 'message_end', message: {
+        role: 'custom', customType: 'subagent-notify', content: 'SECRET no reference',
+        details: { agent: 'nameless', status: 'completed' }
+      } })
+      send({ type: 'agent_end', messages: [] })
+      send({ type: 'agent_settled' })
+    } else if (command.message === 'background-child' || command.message.startsWith('background-cleared')) {
       const snapshot = (state, id = 'child-1') => send({ type: 'extension_ui_request', method: 'setWidget', widgetKey: 'subagent-async',
         widgetLines: ['PI_SUBAGENT_ASYNC_JSON:' + JSON.stringify({ kind: 'pi-subagents.async-status-snapshot', version: 1,
           generatedAt: Date.now(), omitted: { runs: 0, children: 0, byteLimitExceeded: false },
@@ -132,6 +149,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
         require('node:readline').createInterface({ input: fs.createReadStream(${JSON.stringify(releasePipe)}) }).once('line', (line) => {
           if (line === 'exit') process.exit(2)
           snapshot('complete')
+          if (line === 'host-only') return
           send({ type: 'agent_start' })
           send({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'Child reviewed; parent continued' }], stopReason: 'stop' } })
           send({ type: 'agent_end', messages: [] })

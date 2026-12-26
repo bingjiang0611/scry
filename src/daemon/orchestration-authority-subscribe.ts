@@ -264,6 +264,7 @@ export function handleAuthorityRunProgress(
         commandSuffix: suffix,
         nativeSessionId: marker.externalSessionId,
         attachNative: true,
+        ...(typeof marker.legacyRotomFrom === 'string' ? { legacyRotomFrom: marker.legacyRotomFrom } : {}),
         catalogRunId: hub.liveRunMeta(canonicalRunId)?.scryRunId
       })
     } else if (marker.event === 'question_opened' && typeof marker.questionId === 'string') {

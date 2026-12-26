@@ -1,4 +1,4 @@
-import { correctHandoffSynced, readBoundNativeSession, recordHandoffSynced } from '../host-runtime/orchestration/provider-session-records'
+import { correctHandoffSynced, recordHandoffSynced, resolveBoundNativeSession } from '../host-runtime/orchestration/provider-session-records'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 
 /**
@@ -20,11 +20,13 @@ export function correctSessionHandoffCursor(
     // because the App's row for a conversation carries no native id of its own. A conversation that was
     // rewound before still has its old id in the ledger, so `is_current = 1` comes first: the cursor belongs
     // to the thread the host resumes, and correcting the retired one would hand the same turns over twice.
-    const bound = options.nativeSessionId ? undefined : readBoundNativeSession(sink.handle.db, sessionKey)
+    const bound = resolveBoundNativeSession(sink.handle.db, sessionKey)
     const nativeSessionId = options.nativeSessionId ?? bound?.nativeSessionId ?? session?.catalog?.nativeSessionId
-    const provider = options.provider ?? bound?.provider ?? session?.provider
-    const profile = bound?.profile ?? session?.profile ?? ''
-    const cwd = bound?.cwd ?? session?.cwd ?? ''
+    const identity = bound && (!options.nativeSessionId || bound.nativeSessionId === options.nativeSessionId) &&
+      (!options.provider || bound.provider === options.provider) ? bound : undefined
+    const provider = options.provider ?? identity?.provider ?? session?.provider
+    const profile = identity?.profile ?? session?.profile ?? ''
+    const cwd = identity?.cwd ?? session?.cwd ?? ''
     if (!nativeSessionId || !provider) return
     const boundary = options.discardFromOrdinal
     const row = sink.handle.db
@@ -43,6 +45,7 @@ export function correctSessionHandoffCursor(
       profile,
       cwd,
       nativeSessionId,
+      sessionKey,
       ...(options.at === undefined ? {} : { at: options.at }),
       syncedThroughOrdinal: synced
     })

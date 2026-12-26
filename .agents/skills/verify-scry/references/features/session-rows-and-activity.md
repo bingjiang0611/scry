@@ -3,6 +3,8 @@
 ## Sub-features
 
 - 会话行：所有视图统一 52px 两行。第一行标题/草稿；第二行先后是 Provider 品牌标、worktree 的 branch 标、主机/相对时间或状态。行内不再显示左侧 gutter 状态图标，状态图标只保留在动态分组标题上；可访问状态仍在 `role=status`/`aria-label`，不显示轮数和「后台命令运行中」「等待回答」可见文案。
+- 公开标题：`[prompt redacted]`/`[REDACTED]` 等脱敏占位不进入行标题、菜单 aria-label 或 hover 卡；使用会话公开标题或稳定的任务兜底标题（如 `任务 · 6c5b4a` 或 `任务 · 未命名`）。
+- 协作分组：侧栏按协作成员的真实 `parentRowId`/`parentKey` 把子会话折叠到父行下，显示 Provider 名与协作状态（等待中/已失联等）；不匹配或无父级的行保持原位，不丢行、不改变项目顺序。
 - 活动分组：未读的完成结果先进「待查看」，用户查看（未读清除）后进入「已完成」；未读的失败、取消、中断结果同样留在「待查看」。
 - 行内操作：置顶、重命名、存档、删除入口在设置里；hover/选中时操作区渐变淡出，按钮不占固定盒子。
 - 侧栏视图：`项目` 和 `动态` 两个页签，顶部不再显示「动态」标题；动态按「需要回复 / 进行中 / 待查看 / 已完成」分组，组头是可折叠按钮（`aria-expanded`），组内不显示计数。
@@ -15,7 +17,7 @@
 
 ## 怎么验证
 
-- 单测：`npx vitest run src/renderer/sidebar-activity.test.ts src/renderer/sidebar-activity-side-chat.test.ts src/renderer/sidebar-run-state.test.ts src/renderer/components/SidebarDrafts.test.tsx src/renderer/components/SidebarLiveRow.test.tsx src/renderer/session-archive-effects.test.ts`
+- 单测：`npx vitest run src/renderer/collaboration-model.test.ts src/renderer/components/SidebarProjects.collaboration.test.tsx src/renderer/components/SidebarLiveRow.test.tsx src/renderer/sidebar-activity.test.ts src/renderer/sidebar-activity-side-chat.test.ts src/renderer/sidebar-run-state.test.ts src/renderer/components/SidebarDrafts.test.tsx src/renderer/session-archive-effects.test.ts`
 - 渲染夹具：`node scripts/session-capability-ui-smoke.mjs --sidebar-activity-only` 覆盖统一 52px、Provider/branch 顺序、分组标题光球、行无 gutter 图标、未读完成先进待查看、折叠组、FLIP、reduced-motion/forced-colors、搜索与清理；只证明组件状态与分组映射，不证明主进程落盘。
 - 动效单测：`npx vitest run src/renderer/motion.test.ts src/renderer/radius-system.test.ts src/renderer/design-system.test.ts src/renderer/components/SidebarLiveRow.test.tsx`。
 - 真实 App：`npm run build && node scripts/electron-security-smoke.mjs --dev-conversation-ownership-only`，再跑 `node scripts/electron-security-smoke.mjs --dev-unified-conversation-only` 覆盖对话管理路径。
@@ -30,3 +32,4 @@
 - 列表重排时点击可能落到别的行上；用真实指针点击并断言目标会话，不要只调 DOM `.click()`。
 - 隐藏 fixture 通过不代表 IPC/持久化正确；开发版和测试实例里的侧栏还要再验。
 - 侧聊子项不能重复出现在根列表或根搜索结果里。
+- 协作折叠不能代替真实关系证据：没有父级/成员匹配的行不能硬塞进主会话；脱敏占位也不能当标题显示。 打开重命名时占位标题留空，输入有效名称后才能保存，取消不写入。

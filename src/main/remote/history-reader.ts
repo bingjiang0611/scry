@@ -16,6 +16,8 @@ type HistoryContext = Parameters<typeof readTraceArchiveVersionAsync>[0] & {
   // Pi native history is read-only evidence. The caller supplies the fixed,
   // host-owned default root; profile-owned custom launchers are not guessed.
   piSessionRoot?: string
+  /** Verified legacy Rotom profile: read its rotom_ transcript while keeping Pi identity. */
+  legacyRotom?: boolean
 }
 type PageRequest = { before?: number; limit: number; snapshot?: string }
 type ActiveReader = () => ActiveRun | undefined
@@ -49,7 +51,7 @@ export function backgroundSummary(work: BackgroundWork): RemoteBackgroundSummary
     kind: task.kind ?? 'step'
   }))
   return {
-    source: 'pi',
+    source: work.providerId === 'rotom' ? 'rotom' : 'pi',
     state: work.phase,
     count: Math.min(work.tasks.length, 32),
     tasks,
@@ -60,7 +62,8 @@ export function backgroundSummary(work: BackgroundWork): RemoteBackgroundSummary
 export function latestBackground(turns: readonly { items: readonly TraceEvent[] }[]): RemoteBackgroundSummary | undefined {
   for (let index = turns.length - 1; index >= 0; index--) {
     let work: BackgroundWork | undefined
-    for (const item of turns[index].items) if (item.backgroundWork?.providerId === 'pi') work = item.backgroundWork
+    for (const item of turns[index].items)
+      if (item.backgroundWork?.providerId === 'pi' || item.backgroundWork?.providerId === 'rotom') work = item.backgroundWork
     if (work) return backgroundSummary(work)
   }
   return undefined
@@ -71,9 +74,9 @@ function hash(value: unknown): string {
 }
 
 function taskIdentity(args: HistoryContext): PiTaskStatusIdentity | null {
-  if (args.providerId !== 'pi') return null
+  if (args.providerId !== 'pi' && args.providerId !== 'rotom') return null
   return {
-    userDataDir: args.userDataDir, providerId: 'pi',
+    userDataDir: args.userDataDir, providerId: args.providerId,
     agentProfileId: Object.hasOwn(args, 'agentProfileId') ? args.agentProfileId : undefined,
     cwd: args.cwd, sessionId: args.sessionId
   }
@@ -84,8 +87,13 @@ async function sourceVersion(args: HistoryContext, run: HistoryRun | undefined):
   const taskVersion = taskIdentity(args) ? await readPiTaskStatusVersion(taskIdentity(args)!) : null
   const archiveVersion = hash([archive.version, taskVersion])
   let native: string | null = null
-  if (!run && args.historyScope === 'session' && args.providerId === 'pi' && args.piSessionRoot) {
-    try { native = await readPiNativeHistoryRevision({ sessionRoot: args.piSessionRoot, cwd: args.cwd, sessionId: args.sessionId }) }
+  if (!run && args.historyScope === 'session' && (args.providerId === 'pi' || args.providerId === 'rotom') && args.piSessionRoot) {
+    try {
+      native = await readPiNativeHistoryRevision({
+        sessionRoot: args.piSessionRoot, cwd: args.cwd, sessionId: args.sessionId, providerId: args.providerId,
+        ...(args.legacyRotom ? { legacyRotom: true } : {})
+      })
+    }
     catch (error) {
       // A version probe is not a native-content read. The page reader applies
       // the desktop's archive-preserving recovery policy and reports its warning.
@@ -131,13 +139,14 @@ async function readSessionTurns(args: HistoryContext, active: boolean): Promise<
   let nativeWarning = false
   const taskStatus = taskIdentity(args) ? await readPiTaskStatus(taskIdentity(args)!) : null
   if (taskStatus && archived) applyPiTaskStatusToTurns(archived.turns, taskStatus)
-  if (args.providerId === 'pi' && args.piSessionRoot) {
+  if ((args.providerId === 'pi' || args.providerId === 'rotom') && args.piSessionRoot) {
     const native = await readPiDisplayHistory({
-      sessionRoot: args.piSessionRoot, cwd: args.cwd, sessionId: args.sessionId, active
+      sessionRoot: args.piSessionRoot, cwd: args.cwd, sessionId: args.sessionId, providerId: args.providerId, active,
+      ...(args.legacyRotom ? { legacyRotom: true } : {})
     }, archived ? async () => mergeSessionTurns([], archived, { userDataDir: args.userDataDir }, { hydrateAttachments: false }) : undefined)
     if (native.turns) {
       if (taskStatus) applyPiTaskStatusToTurns(native.turns, taskStatus)
-      return { turns: native.turns.map(pageTurn), source: 'pi_native', background: latestBackground(native.turns) ?? latestBackground(archived?.turns ?? []) }
+      return { turns: native.turns.map(pageTurn), source: args.providerId === 'rotom' ? 'rotom_native' : 'pi_native', background: latestBackground(native.turns) ?? latestBackground(archived?.turns ?? []) }
     }
     nativeWarning = Boolean(native.error)
   }
@@ -165,7 +174,7 @@ async function readSessionTurns(args: HistoryContext, active: boolean): Promise<
 // The cache budget estimates retained projections, not peak materialization memory.
 async function sessionDisplay(args: HistoryContext, parts: string[], active: boolean): Promise<SessionDisplay> {
   const key = JSON.stringify([args.cwd, args.providerId, args.sessionId, args.userDataDir,
-    args.agentProfileId, args.piSessionRoot, parts[0], parts[1], parts[4], active])
+    args.agentProfileId, args.piSessionRoot, args.legacyRotom === true, parts[0], parts[1], parts[4], active])
   const cached = sessionDisplays.get(key)
   if (cached) {
     sessionDisplays.delete(key)

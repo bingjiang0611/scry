@@ -5,10 +5,12 @@ import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonica
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import type { MessageApproval, OrchestrationCommand } from '../host-runtime/orchestration/orchestrator-commands'
 import { LOCAL_USER_ACTOR } from '../host-runtime/orchestration/types'
+import { defaultPermissionMode } from '../shared/permission-policy'
 import type { AgentPermissionMode } from '../shared/runtime-types'
 import type { AgentCallerIdentity, SessionMessageRequest } from '../shared/session-messaging'
 import type { SessionMessageGrantDecisionInput, SessionMessageGrantDecisionResult, SessionMessageGrantsResult } from '../shared/session-messaging-ipc'
 import { workspaceKeyForCwd } from './workspace-key'
+import { withTrustedRun, type TrustedRunAuthority } from './trusted-run'
 
 export function submitCommand(sink: EventSink, input: {
   runId: string
@@ -109,7 +111,8 @@ export function messageHistory(sink: EventSink, caller: string, sessionKey?: str
     ORDER BY expires_at DESC, rowid DESC LIMIT 32`).all(caller, sessionKey ?? null, sessionKey ?? null, sessionKey ?? null)
 }
 
-export function answerMessage(sink: EventSink, input: SessionMessageGrantDecisionInput, at: number): SessionMessageGrantDecisionResult {
+export function answerMessage(authority: TrustedRunAuthority, input: SessionMessageGrantDecisionInput, at: number): SessionMessageGrantDecisionResult {
+  const { sink } = authority
   const { callerSessionKey: caller, targetSessionKey: target, choice, requestId } = input
   if (!requestId) return { granted: false, reason: 'invalid_request' }
   expire(sink, caller, at)
@@ -130,20 +133,22 @@ export function answerMessage(sink: EventSink, input: SessionMessageGrantDecisio
   const grantCommandId = choice === 'once' ? 'once:' + requestId : requestId
   const grantId = 'grant:' + grantCommandId
   const tier = y.lastRunId ? sink.getRun(y.lastRunId)?.permissionMode : null
+  const permissionMode: AgentPermissionMode = tier ?? defaultPermissionMode(y.provider) ?? 'default'
   const command = submitCommand(sink, {
     runId: randomUUID(), identity: { runId: run.runId, sessionKey: caller, providerSessionKey: row.provider_key,
-      hop: run.hop ?? 0, grantId }, permissionMode: tier ?? (x.provider === y.provider ? run.permissionMode ?? 'default' : 'default'),
+      hop: run.hop ?? 0, grantId }, permissionMode,
     request: { targetSessionKey: target, message: row.message, clientRequestId: row.client_id },
     target: y, targetWorkspaceKey: workspaceKeyForCwd(y.cwd), callerWorkspaceKey: workspaceKeyForCwd(x.cwd), grantId, at
   })
   if (y.activeRunId || row.mode === 'queue') command.payload.claimMode = 'queued'
   const grant = { grantId, callerSessionKey: caller, targetSessionKey: target }
   const revoke = { grantId, automatic: true }
-  return sink.runInBatchTransaction(() => {
+  return withTrustedRun(authority, submit => {
     const result = sink.execute({ type: 'session_message.grant', actor: LOCAL_USER_ACTOR, scope: 'system', commandId: grantCommandId,
       at, payload: grant, payloadSha256: sha256Hex(canonicalJson(grant)) })
     if (result.kind !== 'accepted') return { granted: false, reason: result.kind === 'rejected' ? result.reason : 'invalid_request' }
-    const sent = sink.execute({ ...command, actor: LOCAL_USER_ACTOR, commandId: requestId + ':send',
+    const sent = submit({ ...command, actor: LOCAL_USER_ACTOR,
+      commandId: `session-message:approval:${encodeURIComponent(requestId)}:send`,
       payloadSha256: sha256Hex(canonicalJson(command.payload)) })
     if (choice === 'once' || sent.kind !== 'accepted') {
       const revoked = sink.execute({ type: 'session_message.revoke', actor: LOCAL_USER_ACTOR, scope: 'system', at,

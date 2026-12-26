@@ -41,6 +41,12 @@ const PROVIDER_TERMINALS: Partial<Record<ProviderId, Readonly<Record<string, Tur
     length: 'failed',
     error: 'failed',
     aborted: 'failed'
+  },
+  rotom: {
+    stop: 'completed',
+    length: 'failed',
+    error: 'failed',
+    aborted: 'failed'
   }
 }
 

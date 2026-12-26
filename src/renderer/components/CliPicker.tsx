@@ -2,7 +2,7 @@ import { useEffect, useId, useRef } from 'react'
 import { usePickerOpen, useMenuDismiss, type PickerOpenProps } from './picker-state'
 import { OverlayPortal } from './OverlayPortal'
 import { useOverlayDismiss, useOverlayPosition } from '../hooks/useOverlayPosition'
-import { providerIdForAgentId } from '@shared/runtime'
+import { isPiAgentProfileId, isRotomAgentProfileId, providerIdForAgentId } from '@shared/runtime'
 import { AGENT_PICKER_COPY } from '../constants/agent-picker-copy'
 import { COMPOSER_ATTENTION_COPY } from '../constants/composer-attention-copy'
 import { PI_PICKER_COPY } from '../constants/copy'
@@ -34,9 +34,28 @@ function isDetectedPiProfile(id: string): boolean {
   return id === 'pi' || id === 'pi:default' || id === 'pi:rotom'
 }
 
+function isLocalLauncherPath(path: string): boolean {
+  return path.startsWith('/') || path.startsWith('\\\\') || /^[A-Za-z]:[\\/]/.test(path)
+}
+
 export function piProfileName(agent: DetectedAgent): string {
   if (agent.id === 'pi:default') return PI_PICKER_COPY.nativePi
   return agent.name.replace(/^Pi\s*·\s*/, '') || basename(agent.path)
+}
+
+function legacyRegistration(agent: DetectedAgent): boolean {
+  return isPiAgentProfileId(agent.registrationId) && agent.id === agent.registrationId.replace(/^pi:/, 'rotom:')
+}
+
+function removableProfiles(agents: DetectedAgent[]) {
+  return agents.flatMap((agent) => {
+    if (!isLocalLauncherPath(agent.path)) return []
+    if (isPiAgentProfileId(agent.id)) return [{ id: agent.id, label: PI_PICKER_COPY.removeLabel(piProfileName(agent)) }]
+    const id = agent.registrationId
+    if (!id || !isRotomAgentProfileId(agent.id) || agent.id === 'rotom:default') return []
+    if (id === agent.id) return [{ id, label: PI_PICKER_COPY.removeRotom(agent.name) }]
+    return legacyRegistration(agent) ? [{ id, label: PI_PICKER_COPY.removeLegacyPi(agent.name) }] : []
+  })
 }
 
 // Remote agents use `${providerId}:${profile}` ids; the prefix still names the Provider.
@@ -84,7 +103,7 @@ export function CliPicker({
   const selectedAdvisory = providerCompatibilityNotice(sel)
   const piProfiles = agents.filter((agent) => providerIdForAgentId(agent.id) === 'pi')
   const detectedPiByPath = new Map(piProfiles
-    .filter((agent) => agent.id === 'pi:default' || agent.id === 'pi:rotom')
+    .filter((agent) => isLocalLauncherPath(agent.path) && (agent.id === 'pi:default' || agent.id === 'pi:rotom'))
     .map((agent) => [agent.path, agent]))
   const selectedPi = piProfiles.find((agent) => agent.id === selectedId)
   // Main supplies canonical paths. Collapse only detected/saved launcher aliases;
@@ -96,8 +115,8 @@ export function CliPicker({
     return agent.id === representative.id
   })
   const codeAgents = agents.filter((agent) => providerIdForAgentId(agent.id) !== 'pi')
-  const removablePiAgents = onRemovePi ? piAgents.filter(agent => !isDetectedPiProfile(agent.id)) : []
-  const hasManagementActions = !disabled && Boolean(onAddPi || onRescan || removablePiAgents.length > 0)
+  const registrations = onRemovePi ? removableProfiles(agents) : []
+  const hasManagementActions = !disabled && Boolean(onAddPi || onRescan || registrations.length > 0)
   useEffect(() => {
     if (disabled) setOpen(false)
   }, [disabled])
@@ -175,7 +194,7 @@ export function CliPicker({
               <MenuCheck selected={a.id === selectedId} />
               <span className="agicon"><ProviderGlyph provider={agentGlyphProvider(a.id) ?? 'claude'} /></span>
               <span className="agent-option-name">
-                {a.name}
+                {legacyRegistration(a) ? PI_PICKER_COPY.legacyRotom(a.name) : a.name}
                 {unavailableIds?.has(a.id) && a.id !== selectedId ? ' · 不可用' : ''}
               </span>
             </button>
@@ -210,9 +229,10 @@ export function CliPicker({
               <MenuSeparator />
               {onAddPi && <MenuItem icon={<Icon name="plus" />} onClick={() => { dismissMenu(); onAddPi() }}>添加 Pi Agent…</MenuItem>}
               {onRescan && <MenuItem disabled={scanning} icon={<TurningIcon busy={scanning} />} onClick={() => onRescan()}>重新扫描 PATH</MenuItem>}
-              {onRemovePi && removablePiAgents.map(agent => (
-                <MenuItem key={agent.id} icon={<Icon name="x" />} onClick={() => { dismissMenu(); onRemovePi(agent.id) }}>
-                  {PI_PICKER_COPY.removeLabel(piProfileName(agent))}
+              {onRemovePi && registrations.map(({ id, label }) => (
+                <MenuItem key={id} icon={<Icon name="x" />} title={PI_PICKER_COPY.removeTitle}
+                  onClick={() => { dismissMenu(); onRemovePi(id) }}>
+                  {label}
                 </MenuItem>
               ))}
             </div>

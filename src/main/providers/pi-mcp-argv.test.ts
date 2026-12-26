@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createPiAdapter } from './pi'
 import { withFixture } from './pi-test-fixture'
-import { piHistoryAuthority, piMayReuse, piSessionReadyTag } from './pi-history-authority'
+import { piExtensionEnv, piHistoryAuthority, piMayReuse, piSessionReadyTag } from './pi-history-authority'
+import { ORCHESTRATION_SERVER_NAME } from './orchestration-injection'
 import { prepareOrchestrationInjection } from './orchestration-injection'
 import type { HistoryReaderConnection } from '../conversation-history-reader'
 
@@ -81,6 +82,14 @@ describe('Pi launch authority', () => {
       }
     })
   }, 20_000)
+
+  it('forwards the full orchestration env contract, including the server group, to the extension', async () => {
+    const injection = await sessionInjection()
+    expect(piExtensionEnv(piHistoryAuthority({ orchestration: injection })!, injection)).toEqual({
+      ...injection.env(), SCRY_HISTORY_READER_SNAPSHOT: piSessionReadyTag(CREDENTIAL)
+    })
+    expect(injection.env().SCRY_MCP_GROUP).toBe(ORCHESTRATION_SERVER_NAME)
+  })
 
   it('launches the extension with the credential in the environment, never in argv', async () => {
     await withFixture(async (profile, cwd) => {

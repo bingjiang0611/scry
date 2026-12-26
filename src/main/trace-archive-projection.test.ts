@@ -98,6 +98,28 @@ const event = (overrides: Record<string, unknown>): Record<string, unknown> => (
 })
 
 describe('readArchiveTurnProjection', () => {
+  it('projects a Rotom archive when only the root identifies the shared Pi RPC product', async () => {
+    const raw = JSON.stringify({
+      version: 3, cwd, sessionId,
+      turns: [{ runId, userText: 'question', ts: 1, done: true, items: [event({ runtimeProvider: 'pi_rpc' })] }],
+      providerId: 'rotom', runtimeProvider: 'pi_rpc'
+    })
+    const turn = await read(raw, { providerId: 'rotom' })
+    expect(turn.events).toEqual([{ kind: 'text', text: 'answer', stage: 'text' }])
+  })
+
+  it.each([
+    { rootProvider: undefined, eventProvider: undefined },
+    { rootProvider: 'rotom', eventProvider: 'pi' }
+  ])('rejects unproven or conflicting Rotom ownership ($rootProvider / $eventProvider)', async ({ rootProvider, eventProvider }) => {
+    const raw = JSON.stringify({
+      version: 3, cwd, sessionId, providerId: rootProvider, runtimeProvider: 'pi_rpc',
+      turns: [{ runId, userText: 'question', ts: 1, done: true,
+        items: [event({ providerId: eventProvider, runtimeProvider: 'pi_rpc' })] }]
+    })
+    await expect(read(raw, { providerId: 'rotom' })).rejects.toThrow('Provider')
+  })
+
   it('projects visible text and steer evidence, skipping tool payloads', async () => {
     const turn = await read(archive([
       event({ stage: 'tool:Bash', kind: 'tool', outputContent: { storage: 'inline', content: 'x'.repeat(2_000_000) } }),

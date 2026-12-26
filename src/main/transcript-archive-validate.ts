@@ -2,8 +2,7 @@ import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { lstat, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDiffSnapshotStage, normalizeTurnDiffSnapshot } from '../shared/trace'
-import { providerIdForRuntime, type RuntimeProvider } from '../shared/runtime'
-import type { ProviderId } from '../shared/provider'
+import { isProviderId, providerIdForRuntime, type ProviderId, type RuntimeProvider } from '../shared/runtime'
 import {
   type TraceArchive,
   type TraceArchiveTurn,
@@ -18,7 +17,6 @@ export type ArchiveInspection =
   | { status: 'invalid'; reason: 'untrusted' | 'corrupt' | 'identity_mismatch' | 'provider_mismatch'; error: string }
   | { status: 'valid'; archive: TraceArchive }
 
-const PROVIDER_IDS = new Set<ProviderId>(['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity'])
 const RUNTIME_PROVIDERS = new Set<RuntimeProvider>(['claude_sdk', 'codex_cli', 'qoder_cli', 'opencode_server', 'pi_rpc', 'antigravity_acp'])
 
 function isArchiveShape(value: unknown): value is TraceArchive {
@@ -51,12 +49,15 @@ function archiveProviderIdentities(archive: TraceArchive): { ids: Set<ProviderId
   let invalid = false
   const collect = (providerId: unknown, runtimeProvider: unknown): void => {
     if (providerId !== undefined) {
-      if (typeof providerId === 'string' && PROVIDER_IDS.has(providerId as ProviderId)) ids.add(providerId as ProviderId)
+      if (isProviderId(providerId)) ids.add(providerId)
       else invalid = true
     }
     if (runtimeProvider !== undefined) {
       if (typeof runtimeProvider === 'string' && RUNTIME_PROVIDERS.has(runtimeProvider as RuntimeProvider)) {
-        ids.add(providerIdForRuntime(runtimeProvider as RuntimeProvider))
+        // A runtime-only event inherits the archive's explicit product, never the reader's request.
+        if (!(runtimeProvider === 'pi_rpc' && (providerId ?? archive.providerId) === 'rotom')) {
+          ids.add(providerIdForRuntime(runtimeProvider as RuntimeProvider))
+        }
       } else invalid = true
     }
   }

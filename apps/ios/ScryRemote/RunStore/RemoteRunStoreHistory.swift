@@ -65,7 +65,7 @@ extension RemoteRunStore {
     // Keep the current window until a new response actually replaces it. A
     // pending/failed refresh must not resurrect a retired full-cache base.
     if retainedWindow == nil {
-      historyWindow = nil; historyWindowKey = nil; piBackground = nil
+      historyWindow = nil; historyWindowKey = nil; historyBackground = nil
       historyFromCache = false; historyFetchedAt = nil
       if let memory { showHistory(memory, key: key, cached: true, persisted: cachedHistory?.persisted == true) }
       else if let screen = warmedScreens[key], !hasLocalTurns {
@@ -162,12 +162,12 @@ extension RemoteRunStore {
               } else {
                 recent = try await client.historyTurnsPage(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, before: nil, limit: 3, snapshot: nil, agentProfileId: agentProfileId, includeBackground: true)
               }
-              var piBackground = recent.background
-              if piBackground == nil, providerId == "pi" {
-                piBackground = (try? await client.historyTurnsPage(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, before: nil, limit: 3, snapshot: nil, agentProfileId: agentProfileId, includeBackground: true))?.background
+              var historyBackground = recent.background
+              if historyBackground == nil, G0Transport.RunHistoryBackground.supports(providerId: providerId) {
+                historyBackground = (try? await client.historyTurnsPage(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, before: nil, limit: 3, snapshot: nil, agentProfileId: agentProfileId, includeBackground: true))?.background
               }
               guard current() else { return }
-              self.piBackground = piBackground
+              self.historyBackground = historyBackground
               self.historyDetailCursor = first?.nextCursor
               self.recordSuccess()
               // Session display may legitimately mix transcript-only legacy/fork

@@ -324,4 +324,178 @@ describe('AuthorityMcpTrustGate authorization baseline', () => {
     expect(buildCalls).toBe(0)
     expect(saveCalls).toBe(0)
   })
+
+  it('F10: keeps process-local baselines under durable cache pressure while evicted durable entries reload from the store', () => {
+    const { cwd } = codexWorkspace()
+    const saved = new Map<string, AuthorityTrustBaselineRecord>()
+    const store: AuthorityTrustBaselineStore = {
+      load: (runId) => {
+        const record = saved.get(runId)
+        return record ? { state: 'found', record } : { state: 'missing' }
+      },
+      save: (runId, record) => {
+        if (runId.startsWith('delegation-wake:')) return false
+        saved.set(runId, record)
+        return true
+      },
+      delete: (runId) => { saved.delete(runId) }
+    }
+    const gate = new AuthorityMcpTrustGate({ baselineStore: store })
+    const wakeKey = 'delegation-wake:held'
+    gate.prepareIfAbsent(wakeKey, 'codex', cwd, { persist: false })
+    gate.prepareIfAbsent('delegation-first-run', 'codex', cwd, { persist: false })
+    gate.prepare('run-oldest-durable', 'codex', cwd)
+    for (let i = 0; i < 4_200; i += 1) {
+      gate.prepare(`run-pressure-${i}`, 'codex', cwd)
+    }
+    writeFileSync(join(cwd, '.codex', 'config.toml'), '[mcp_servers.review]\ncommand = "/bin/echo"\nargs = ["v2"]\n')
+
+    expect(gate.hasAuthorizationBaseline(wakeKey, 'codex', cwd)).toBe(true)
+    expect(gate.verify(wakeKey, 'codex', cwd, { requireBaseline: true }).ok).toBe(false)
+    expect(gate.verify('delegation-first-run', 'codex', cwd, { requireBaseline: true }).ok).toBe(false)
+    expect(gate.verify('run-oldest-durable', 'codex', cwd, { requireBaseline: true }).ok).toBe(false)
+    expect(saved.has('run-oldest-durable')).toBe(true)
+    expect(saved.has(wakeKey)).toBe(false)
+
+    writeFileSync(join(cwd, '.codex', 'config.toml'), '[mcp_servers.review]\ncommand = "/bin/echo"\nargs = ["v1"]\n')
+    expect(gate.verify(wakeKey, 'codex', cwd, { requireBaseline: true })).toEqual({ ok: true })
+    expect(gate.verify('delegation-first-run', 'codex', cwd, { requireBaseline: true })).toEqual({ ok: true })
+    expect(gate.verify('run-oldest-durable', 'codex', cwd, { requireBaseline: true })).toEqual({ ok: true })
+  })
+
+  it('F10: reclaims process-local baselines on release or delete and ignores releases from superseded preparations', () => {
+    const { cwd } = codexWorkspace()
+    const saved = new Map<string, AuthorityTrustBaselineRecord>()
+    const store: AuthorityTrustBaselineStore = {
+      load: (runId) => {
+        const record = saved.get(runId)
+        return record ? { state: 'found', record } : { state: 'missing' }
+      },
+      save: (runId, record) => {
+        if (runId.startsWith('delegation-wake:')) return false
+        saved.set(runId, record)
+        return true
+      },
+      delete: (runId) => { saved.delete(runId) }
+    }
+    const gate = new AuthorityMcpTrustGate({ baselineStore: store })
+    const release = gate.prepare('delegation-wake:rollback', 'codex', cwd)
+    expect(typeof release).toBe('function')
+    release!()
+    expect(gate.hasAuthorizationBaseline('delegation-wake:rollback', 'codex', cwd)).toBe(false)
+    expect(gate.verify('delegation-wake:rollback', 'codex', cwd, { requireBaseline: true }).ok).toBe(false)
+
+    gate.prepare('delegation-wake:deleted', 'codex', cwd)
+    gate.delete('delegation-wake:deleted')
+    expect(gate.hasAuthorizationBaseline('delegation-wake:deleted', 'codex', cwd)).toBe(false)
+
+    const staleRelease = gate.prepare('delegation-wake:retoken', 'codex', cwd)
+    gate.delete('delegation-wake:retoken')
+    gate.prepare('delegation-wake:retoken', 'codex', cwd)
+    staleRelease!()
+    expect(gate.verify('delegation-wake:retoken', 'codex', cwd, { requireBaseline: true })).toEqual({ ok: true })
+
+    const durableRelease = gate.prepare('run-durable-retoken', 'codex', cwd)
+    for (let i = 0; i < 4_200; i += 1) gate.prepare(`run-durable-pressure-${i}`, 'codex', cwd)
+    expect(gate.verify('run-durable-retoken', 'codex', cwd, { requireBaseline: true })).toEqual({ ok: true })
+    expect(saved.has('run-durable-retoken')).toBe(true)
+    durableRelease!()
+    expect(saved.has('run-durable-retoken')).toBe(true)
+    expect(gate.verify('run-durable-retoken', 'codex', cwd, { requireBaseline: true })).toEqual({ ok: true })
+  })
+
+  it('F10: keeps an ordinary baseline whose save fails process-local, rejects drift, and reclaims it on release without touching a newer preparation', () => {
+    const { cwd } = codexWorkspace()
+    const seen: Array<{ runId: string; present: boolean }> = []
+    const gate = new AuthorityMcpTrustGate({
+      onLocalBaseline: (runId, present) => { seen.push({ runId, present }) },
+      baselineStore: {
+        load: () => ({ state: 'missing' }),
+        save: (runId) => {
+          if (runId === 'run-ordinary-save-fail') throw new Error('disk unavailable')
+          return false
+        },
+        delete: () => {}
+      }
+    })
+    const release = gate.prepare('run-ordinary-save-fail', 'codex', cwd)
+    expect(typeof release).toBe('function')
+    for (let i = 0; i < 4_200; i += 1) gate.prepare(`run-ordinary-save-pressure-${i}`, 'codex', cwd)
+    expect(seen).toContainEqual({ runId: 'run-ordinary-save-fail', present: true })
+
+    writeFileSync(join(cwd, '.codex', 'config.toml'), '[mcp_servers.review]\ncommand = "/bin/echo"\nargs = ["v2"]\n')
+    const drift = gate.verify('run-ordinary-save-fail', 'codex', cwd, { requireBaseline: true })
+    expect(drift.ok).toBe(false)
+    if (!drift.ok) expect(drift.detail).toContain('授权后发生变化')
+    writeFileSync(join(cwd, '.codex', 'config.toml'), '[mcp_servers.review]\ncommand = "/bin/echo"\nargs = ["v1"]\n')
+
+    release!()
+    expect(seen).toContainEqual({ runId: 'run-ordinary-save-fail', present: false })
+    expect(gate.hasAuthorizationBaseline('run-ordinary-save-fail', 'codex', cwd)).toBe(false)
+
+    const staleRelease = gate.prepare('run-ordinary-retoken', 'codex', cwd)
+    gate.delete('run-ordinary-retoken')
+    gate.prepare('run-ordinary-retoken', 'codex', cwd)
+    staleRelease!()
+    expect(gate.verify('run-ordinary-retoken', 'codex', cwd, { requireBaseline: true })).toEqual({ ok: true })
+  })
+
+  it('keeps a copied wake baseline process-local when the source authorization baseline is process-local', () => {
+    const { cwd } = codexWorkspace()
+    const saved = new Map<string, AuthorityTrustBaselineRecord>()
+    const store: AuthorityTrustBaselineStore = {
+      load: (runId) => {
+        const record = saved.get(runId)
+        return record ? { state: 'found', record } : { state: 'missing' }
+      },
+      save: (runId, record) => {
+        saved.set(runId, record)
+        return true
+      },
+      delete: (runId) => { saved.delete(runId) }
+    }
+    const gate = new AuthorityMcpTrustGate({ baselineStore: store })
+    gate.prepareIfAbsent('delegation-first-run', 'codex', cwd, { persist: false })
+    const release = gate.copyAuthorizationBaseline('delegation-first-run', 'bg-wake-local', 'codex', cwd)
+    expect(typeof release).toBe('function')
+    expect(saved.has('bg-wake-local')).toBe(false)
+    expect(gate.verify('bg-wake-local', 'codex', cwd, { requireBaseline: true })).toEqual({ ok: true })
+
+    const restarted = new AuthorityMcpTrustGate({ baselineStore: store })
+    expect(restarted.verify('bg-wake-local', 'codex', cwd, { requireBaseline: true }).ok).toBe(false)
+    release!()
+    expect(gate.hasAuthorizationBaseline('bg-wake-local', 'codex', cwd)).toBe(false)
+    expect(saved.has('bg-wake-local')).toBe(false)
+  })
+
+  it('retries persisting a copied wake baseline after a transient save failure and releases it on rollback', () => {
+    const { cwd } = codexWorkspace()
+    const saved = new Map<string, AuthorityTrustBaselineRecord>()
+    let failing = true
+    const store: AuthorityTrustBaselineStore = {
+      load: (runId) => {
+        const record = saved.get(runId)
+        return record ? { state: 'found', record } : { state: 'missing' }
+      },
+      save: (runId, record) => {
+        if (runId === 'bg-wake-retry' && failing) throw new Error('sqlite_busy')
+        saved.set(runId, record)
+        return true
+      },
+      delete: (runId) => { saved.delete(runId) }
+    }
+    const gate = new AuthorityMcpTrustGate({ baselineStore: store })
+    gate.prepare('run-answered-durable', 'codex', cwd)
+    gate.copyAuthorizationBaseline('run-answered-durable', 'bg-wake-retry', 'codex', cwd)
+    expect(saved.has('bg-wake-retry')).toBe(false)
+    expect(gate.verify('bg-wake-retry', 'codex', cwd, { requireBaseline: true })).toEqual({ ok: true })
+
+    failing = false
+    const retried = gate.copyAuthorizationBaseline('run-answered-durable', 'bg-wake-retry', 'codex', cwd)
+    expect(saved.has('bg-wake-retry')).toBe(true)
+    expect(gate.verify('bg-wake-retry', 'codex', cwd, { requireBaseline: true })).toEqual({ ok: true })
+    retried!()
+    expect(saved.has('bg-wake-retry')).toBe(false)
+    expect(gate.verify('bg-wake-retry', 'codex', cwd, { requireBaseline: true }).ok).toBe(false)
+  })
 })

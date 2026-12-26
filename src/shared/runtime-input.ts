@@ -10,7 +10,7 @@ export function normalizeAgentSteerRequest(payload: unknown): AgentSteerRequest 
   if (!runId || !messageId || !/^[A-Za-z0-9_-]{1,80}$/.test(messageId) || !sessionId) {
     throw new Error('Steer 缺少可信 run、消息或会话身份')
   }
-  if (!['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity'].includes(value.providerId ?? '')) {
+  if (!['claude', 'codex', 'qoder', 'opencode', 'pi', 'rotom', 'antigravity'].includes(value.providerId ?? '')) {
     throw new Error('Steer Provider 无效')
   }
   if (value.agentProfileId !== undefined && !boundedControlValue(value.agentProfileId)) throw new Error('Steer profile 无效')
@@ -271,11 +271,11 @@ export function normalizeAgentQuestionResponse(
   }
   if (response.behavior !== 'answered' || !response.answers || typeof response.answers !== 'object') return null
   if (response.nativeCustomAnswer !== undefined && (
-    response.nativeCustomAnswer !== true || request.providerId !== 'pi' || request.source !== 'pi_extension_ui:select' ||
+    response.nativeCustomAnswer !== true || (request.providerId !== 'pi' && request.providerId !== 'rotom') || request.source !== 'pi_extension_ui:select' ||
     request.questions.length !== 1 || request.questions[0].allowCustomAnswer === false
   )) return null
   if (response.nativeCustomAnswers !== undefined && (
-    request.providerId !== 'pi' || request.source !== 'pi_questionnaire' ||
+    (request.providerId !== 'pi' && request.providerId !== 'rotom') || request.source !== 'pi_questionnaire' ||
     !Array.isArray(response.nativeCustomAnswers) || response.nativeCustomAnswers.length > request.questions.length ||
     !response.nativeCustomAnswers.every((text) => typeof text === 'string' &&
       request.questions.some((question) => question.question === text && question.allowCustomAnswer !== false))

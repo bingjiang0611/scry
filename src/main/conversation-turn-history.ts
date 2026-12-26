@@ -37,9 +37,9 @@ export function createConversationTurnLoader({
       const context = { userDataDir }
       const binding = conversation.bindings.find((candidate) => candidate.id === turns
         .find((turn) => turn.archive?.sessionId === group.sessionId)?.bindingId)
-      const status = group.providerId === 'pi'
+      const status = group.providerId === 'pi' || group.providerId === 'rotom'
         ? await readPiTaskStatus({
-          userDataDir, providerId: 'pi', agentProfileId: binding?.agentProfileId,
+          userDataDir, providerId: group.providerId, agentProfileId: binding?.agentProfileId,
           cwd: conversation.cwd, sessionId: group.sessionId
         })
         : null

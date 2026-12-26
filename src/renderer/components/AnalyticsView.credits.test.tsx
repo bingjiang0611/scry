@@ -29,6 +29,18 @@ const render = (data: UsageAnalytics, creditsPending = false): string => renderT
     error={null} tab="cost" onRangeChange={() => {}} onRefresh={() => {}} />
 )
 
+it('keeps the analytics filter order and distinct Pi and Rotom labels', () => {
+  const html = render(analytics({
+    byAgent: (['rotom', 'antigravity', 'pi', 'claude', 'opencode', 'codex', 'qoder'] as const)
+      .map(agent => ({ agent, ...base }))
+  }))
+  const options = [...html.matchAll(/<option value="([^"]+)">([^<]+)<\/option>/g)]
+  expect(options.map(([, id, label]) => [id, label])).toEqual([
+    ['pi', 'Pi'], ['claude', 'Claude Code'], ['codex', 'Codex'], ['qoder', 'Qoder'],
+    ['opencode', 'OpenCode'], ['antigravity', 'Antigravity'], ['rotom', 'Rotom']
+  ])
+})
+
 describe('分析页的 Qoder Credits', () => {
   it('Credits 折算进成本，来源与覆盖写在提示里', () => {
     const credits = {

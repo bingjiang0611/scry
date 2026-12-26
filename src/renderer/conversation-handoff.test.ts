@@ -41,11 +41,12 @@ describe('same-composer Agent handoff', () => {
     expect(conversationTarget('qoder')).toEqual({ providerId: 'qoder' })
     expect(conversationTarget('opencode')).toEqual({ providerId: 'opencode' })
     expect(() => conversationTarget('gemini')).toThrow('尚未注册 Provider adapter')
-    // Adoption source: only the three Providers with an adoptable captured archive.
+    // Adoption source: only the four Providers with an adoptable captured archive.
     expect(legacyAdoptionSourceTarget('claude')).toEqual({ providerId: 'claude' })
     expect(legacyAdoptionSourceTarget('pi:0123456789abcdef')).toEqual({ providerId: 'pi', agentProfileId: 'pi:0123456789abcdef' })
-    expect(() => legacyAdoptionSourceTarget('qoder')).toThrow('迁移来源仅支持 Claude/Codex/Pi')
-    expect(() => legacyAdoptionSourceTarget('opencode')).toThrow('迁移来源仅支持 Claude/Codex/Pi')
+    expect(legacyAdoptionSourceTarget('rotom')).toEqual({ providerId: 'rotom', agentProfileId: 'rotom:default' })
+    expect(() => legacyAdoptionSourceTarget('qoder')).toThrow('迁移来源仅支持 Claude/Codex/Pi/Rotom')
+    expect(() => legacyAdoptionSourceTarget('opencode')).toThrow('迁移来源仅支持 Claude/Codex/Pi/Rotom')
   })
 
   // 回归：旧捕获的来源身份就是当时记录的历史启动器 id，宿主按这个身份匹配记录。
@@ -81,6 +82,23 @@ describe('same-composer Agent handoff', () => {
     // 另一个 Pi 启动器不是这个 Agent 的身份。
     expect(registeredPiProfileIdOf('pi:rotom', [
       { id: 'pi:rotom' }, { id: 'pi:fedcba9876543210', agentProfileId: 'pi:fedcba9876543210' }])).toBeUndefined()
+  })
+
+
+  it('sends Rotom as its own Provider with a registered default profile, never as a Pi alias', () => {
+    expect(conversationTarget('rotom')).toEqual({ providerId: 'rotom', agentProfileId: 'rotom:default' })
+    expect(conversationTarget('rotom:default')).toEqual({ providerId: 'rotom', agentProfileId: 'rotom:default' })
+    expect(conversationTarget('rotom:rotom:default')).toEqual({ providerId: 'rotom', agentProfileId: 'rotom:default' })
+    expect(conversationTarget('rotom', { permissionMode: 'full_access' }))
+      .toEqual({ providerId: 'rotom', agentProfileId: 'rotom:default', permissionMode: 'full_access' })
+    expect(conversationTarget('rotom:default', undefined, [{ id: 'rotom:default', name: 'Rotom' }]))
+      .toEqual({ providerId: 'rotom', agentProfileId: 'rotom:default' })
+    expect(selectedAgentProfileId('rotom', [])).toBe('rotom:default')
+    expect(selectedAgentProfileId('rotom:default', [])).toBe('rotom:default')
+    // Historical Pi profile stays Pi; Rotom adoption uses its own Provider, never a Pi alias.
+    expect(conversationTarget('pi:rotom', undefined, [{ id: 'pi:rotom', agentProfileId: 'pi:0123456789abcdef' }]))
+      .toEqual({ providerId: 'pi', agentProfileId: 'pi:0123456789abcdef' })
+    expect(legacyAdoptionSourceTarget('rotom')).toEqual({ providerId: 'rotom', agentProfileId: 'rotom:default' })
   })
 
   it('blocks a legacy Pi agent without an exact registered profile before any IPC', async () => {

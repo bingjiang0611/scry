@@ -502,6 +502,63 @@ describe('Usage Analytics 范围聚合', () => {
     expect(analytics.byDay.find((row) => row.day === '2026-09-01')).toMatchObject({ inputTokens: null, costUsd: null, turns: 0 })
   })
 
+  it('keeps Rotom and Pi separate when both use pi_rpc', () => {
+    const analytics = buildUsageAnalytics({
+      nowMs: now,
+      rangeDays: 7,
+      tokens: [
+        { tsStart: at(0), provider: 'openai', providerId: 'rotom', runtimeProvider: 'pi_rpc', upstreamProvider: 'openai', model: 'gpt-5', inputTokens: 10, outputTokens: 2, cacheReadTokens: null, cacheWriteTokens: null, reasoningTokens: null, runId: 'run-rotom' },
+        { tsStart: at(0), provider: 'openai', providerId: 'pi', runtimeProvider: 'pi_rpc', upstreamProvider: 'openai', model: 'gpt-5', inputTokens: 20, outputTokens: 3, cacheReadTokens: null, cacheWriteTokens: null, reasoningTokens: null, runId: 'run-pi' }
+      ],
+      costs: [
+        { tsStart: at(0), provider: 'openai', providerId: 'rotom', runtimeProvider: 'pi_rpc', upstreamProvider: 'openai', model: 'gpt-5', costUsd: 0.1, costSource: 'provider_reported', confidence: 'provider_reported' },
+        { tsStart: at(0), provider: 'openai', providerId: 'pi', runtimeProvider: 'pi_rpc', upstreamProvider: 'openai', model: 'gpt-5', costUsd: 0.2, costSource: 'provider_reported', confidence: 'provider_reported' }
+      ]
+    })
+    expect(analytics.byAgent).toEqual(expect.arrayContaining([
+      expect.objectContaining({ agent: 'rotom', inputTokens: 10, outputTokens: 2, costUsd: 0.1 }),
+      expect.objectContaining({ agent: 'pi', inputTokens: 20, outputTokens: 3, costUsd: 0.2 })
+    ]))
+    expect(analytics.byModel.map((row) => [row.agent, row.model, row.costUsd])).toEqual(expect.arrayContaining([
+      ['rotom', 'gpt-5', 0.1], ['pi', 'gpt-5', 0.2]
+    ]))
+    expect(analytics.byProvider).toHaveLength(2)
+    expect(analytics.byProvider).toEqual(expect.arrayContaining([
+      expect.objectContaining({ provider: 'openai', agent: 'rotom', gateway: 'openai', inputTokens: 10, outputTokens: 2, costUsd: 0.1 }),
+      expect.objectContaining({ provider: 'openai', agent: 'pi', gateway: 'openai', inputTokens: 20, outputTokens: 3, costUsd: 0.2 })
+    ]))
+    expect(analytics.dailyByProvider).toHaveLength(2)
+    expect(analytics.dailyByProvider).toEqual(expect.arrayContaining([
+      expect.objectContaining({ day: '2026-09-03', provider: 'openai', agent: 'rotom', gateway: 'openai', inputTokens: 10, outputTokens: 2, costUsd: 0.1 }),
+      expect.objectContaining({ day: '2026-09-03', provider: 'openai', agent: 'pi', gateway: 'openai', inputTokens: 20, outputTokens: 3, costUsd: 0.2 })
+    ]))
+    expect(analytics.byProvider.reduce((sum, row) => sum + (row.inputTokens ?? 0), 0)).toBe(analytics.totals.inputTokens)
+    expect(analytics.byProvider.reduce((sum, row) => sum + (row.costUsd ?? 0), 0)).toBeCloseTo(analytics.totals.costUsd ?? 0, 6)
+    expect(analytics.dailyByProvider.reduce((sum, row) => sum + (row.outputTokens ?? 0), 0)).toBe(analytics.totals.outputTokens)
+  })
+
+  it('keeps unknown and mixed billing sources separated without losing aggregates', () => {
+    const analytics = buildUsageAnalytics({
+      nowMs: now,
+      rangeDays: 7,
+      tokens: [
+        { tsStart: at(0), provider: 'unknown', model: null, inputTokens: 5, outputTokens: 1, cacheReadTokens: null, cacheWriteTokens: null, reasoningTokens: null, runId: 'run-unknown' },
+        { tsStart: at(0), provider: 'openai', runtimeProvider: 'pi_rpc', upstreamProvider: 'openai', model: 'gpt-5', inputTokens: 7, outputTokens: 2, cacheReadTokens: null, cacheWriteTokens: null, reasoningTokens: null, runId: 'run-legacy' },
+        { tsStart: at(0), provider: 'openai', providerId: 'rotom', runtimeProvider: 'pi_rpc', upstreamProvider: 'openai', model: 'gpt-5', inputTokens: 11, outputTokens: 3, cacheReadTokens: null, cacheWriteTokens: null, reasoningTokens: null, runId: 'run-rotom' }
+      ],
+      costs: []
+    })
+    expect(analytics.byProvider).toEqual(expect.arrayContaining([
+      expect.objectContaining({ provider: 'unknown', agent: 'pi', inputTokens: 5 }),
+      expect.objectContaining({ provider: 'openai', agent: 'pi', gateway: 'openai', inputTokens: 7 }),
+      expect.objectContaining({ provider: 'openai', agent: 'rotom', gateway: 'openai', inputTokens: 11 })
+    ]))
+    expect(analytics.byProvider).toHaveLength(3)
+    expect(analytics.dailyByProvider).toHaveLength(3)
+    expect(analytics.byProvider.reduce((sum, row) => sum + (row.inputTokens ?? 0), 0)).toBe(analytics.totals.inputTokens)
+    expect(analytics.dailyByProvider.reduce((sum, row) => sum + (row.inputTokens ?? 0), 0)).toBe(analytics.totals.inputTokens)
+  })
+
   it('保留字段级覆盖和 inferred 成本，不把部分 Token 或推断成本伪装成完整值', () => {
     const analytics = buildUsageAnalytics({
       nowMs: now,
@@ -549,6 +606,29 @@ describe('Usage Analytics 范围聚合', () => {
       db.prepare('DELETE FROM usage_ledger WHERE id=?').run('model-cost')
       insert.run(...usageLedgerObjectToRow({ ...base, id: 'turn-cost', model: null, usageKind: 'result', cost: 3 }))
       expect(eligible()).toBe(0)
+    } finally {
+      db.close()
+    }
+  })
+
+  sqliteIt('SQL selects the recorded Provider identity from ledger metadata', () => {
+    const db = new nodeSqlite!.DatabaseSync(':memory:')
+    try {
+      for (const stmt of [...DDL_V4, ...DDL_V15]) db.prepare(stmt).run()
+      const insert = db.prepare(sqlInsert('usage_ledger', USAGE_LEDGER_COLS))
+      insert.run(...usageLedgerObjectToRow({
+        id: 'rotom-row', provider: 'openai', source: 'pi_rpc_result', sourceKind: 'provider_reported',
+        sessionId: 'session-rotom', runId: 'run-rotom', model: 'gpt-5', usageKind: 'model',
+        inputTokens: 10, outputTokens: 2, cost: 0.1, costUnit: 'usd', costSource: 'provider_reported',
+        confidence: 'provider_reported', attributionMethod: 'direct', bucketStart: at(0), bucketEnd: at(0),
+        metadata: { providerId: 'rotom', runtimeProvider: 'pi_rpc', upstreamProvider: 'openai' }, createdTs: at(0)
+      }))
+      expect(db.prepare(USAGE_ANALYTICS_TOKENS_SQL).all(at(2), at(-1))).toEqual([
+        expect.objectContaining({ provider: 'openai', providerId: 'rotom', runtimeProvider: 'pi_rpc' })
+      ])
+      expect(db.prepare(USAGE_ANALYTICS_COSTS_SQL).all(at(2), at(-1))).toEqual([
+        expect.objectContaining({ provider: 'openai', providerId: 'rotom', costUsd: 0.1 })
+      ])
     } finally {
       db.close()
     }

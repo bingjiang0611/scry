@@ -126,10 +126,11 @@ describe('HostQueuePanel steer states', () => {
     steer: () => undefined, remove: () => undefined, requeue: () => undefined }
 
   it('marks a pending steer and keeps its actions disabled', () => {
-    const html = renderToStaticMarkup(<HostQueuePanel actions={actions}
-      state={{ status: 'ready', items: [item({ steerState: 'pending' })] }} />)
+    const html = renderToStaticMarkup(<HostQueuePanel actions={actions} onRelease={() => {}}
+      state={{ status: 'ready', items: [item({ steerState: 'pending', held: true })] }} />)
     expect(html).toContain('is-steer-pending')
     expect(html).toContain(HOST_QUEUE_COPY.steerPending)
+    expect(html).not.toContain(HOST_QUEUE_COPY.releaseLabel(1))
   })
 
   it('says an unknown receipt blocks the messages behind it and offers requeue and delete', () => {

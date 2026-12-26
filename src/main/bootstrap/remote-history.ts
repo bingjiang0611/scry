@@ -9,6 +9,8 @@ import { mergeSessionTurns } from '../session-history'
 import { flattenTraceItems, previewTraceItems } from '../remote/trace-output'
 import { applyPiTaskStatusToTurns, readPiTaskStatus } from '../pi-task-status-store'
 import type { RemoteHostRuntime } from '../../host-runtime/host-runtime-types'
+import { createPiProfileRuntime } from './pi-profiles'
+import { isLegacyRotomReadProfile } from '../legacy-rotom-binding'
 
 type HistoryRequest = Parameters<typeof bindRemoteHistoryContext>[0]
 type HistoryPageRequest = HistoryRequest & { before?: number; limit?: number; snapshot?: string }
@@ -16,16 +18,25 @@ type HistoryPageRequest = HistoryRequest & { before?: number; limit?: number; sn
 export function createRemoteHistoryHandlers(runtime: RemoteHostRuntime, userDataDir: string) {
   const bindRemoteHistory = (input: HistoryRequest) =>
     bindRemoteHistoryContext(input, runtime.appSessionStore().load(), runtime.resolveRemoteProjectDirectory)
+  const legacyRotomProfiles = createPiProfileRuntime({ userDataDir })
+  const resolveLegacyRotomProfile = async (id: string) => {
+    const profile = await legacyRotomProfiles.resolveLegacyRotomProfile(id)
+    return profile ? { id: profile.id } : undefined
+  }
+  const isLegacyRotom = (providerId: string, profile: string | null | undefined) =>
+    providerId === 'pi' && isLegacyRotomReadProfile(profile ?? undefined, resolveLegacyRotomProfile)
   return {
     readHistoryVersion: async ({ providerId, cwd, externalSessionId, historyScope, agentProfileId }: HistoryRequest) => {
       const bound = bindRemoteHistory({ providerId, cwd, externalSessionId, historyScope, agentProfileId })
       const canonical = bound.canonical
+      const legacyRotom = await isLegacyRotom(providerId, bound.profile)
       return readRemoteHistoryVersion({
         cwd: canonical, sessionId: externalSessionId, providerId: providerId as ProviderId,
         userDataDir: userDataDir,
         historyScope: bound.scope,
         ...(bound.profile !== undefined ? { agentProfileId: bound.profile } : {}),
-        ...(providerId === 'pi' ? { piSessionRoot: join(runtime.homeDir, '.pi', 'agent', 'sessions') } : {})
+        ...(legacyRotom ? { legacyRotom: true } : {}),
+        ...((providerId === 'pi' || providerId === 'rotom') ? { piSessionRoot: join(runtime.homeDir, '.pi', 'agent', 'sessions') } : {})
       }, () => runtime.runs.activeStates().find((run) =>
         run.providerId === providerId && run.cwd === canonical &&
         (bound.profile === undefined || (run.agentProfileId ?? null) === bound.profile) &&
@@ -34,12 +45,14 @@ export function createRemoteHistoryHandlers(runtime: RemoteHostRuntime, userData
     readHistoryTurnsPage: async ({ providerId, cwd, externalSessionId, historyScope, agentProfileId, before, limit = 3, snapshot }: HistoryPageRequest) => {
       const bound = bindRemoteHistory({ providerId, cwd, externalSessionId, historyScope, agentProfileId })
       const canonical = bound.canonical
+      const legacyRotom = await isLegacyRotom(providerId, bound.profile)
       return readRemoteHistoryTurnsPage({
         cwd: canonical, sessionId: externalSessionId, providerId: providerId as ProviderId,
         userDataDir: userDataDir,
         historyScope: bound.scope,
         ...(bound.profile !== undefined ? { agentProfileId: bound.profile } : {}),
-        ...(providerId === 'pi' ? { piSessionRoot: join(runtime.homeDir, '.pi', 'agent', 'sessions') } : {})
+        ...(legacyRotom ? { legacyRotom: true } : {}),
+        ...((providerId === 'pi' || providerId === 'rotom') ? { piSessionRoot: join(runtime.homeDir, '.pi', 'agent', 'sessions') } : {})
       }, { before, limit, snapshot }, () => runtime.runs.activeStates().find((run) =>
         run.providerId === providerId && run.cwd === canonical &&
         (bound.profile === undefined || (run.agentProfileId ?? null) === bound.profile) &&
@@ -51,10 +64,12 @@ export function createRemoteHistoryHandlers(runtime: RemoteHostRuntime, userData
       try {
         const bound = bindRemoteHistory({ providerId, cwd, externalSessionId, historyScope, agentProfileId })
         canonical = bound.canonical
-        if (historyScope !== undefined || agentProfileId !== undefined) return readRemoteProfilePreview({
+        if (historyScope !== undefined || agentProfileId !== undefined) return await readRemoteProfilePreview({
           cwd: canonical, sessionId: externalSessionId, providerId: providerId as ProviderId,
           userDataDir: userDataDir, historyScope: bound.scope,
-          ...(bound.profile !== undefined ? { agentProfileId: bound.profile } : {})
+          ...(bound.profile !== undefined ? { agentProfileId: bound.profile } : {}),
+          ...(await isLegacyRotom(providerId, bound.profile) ? { legacyRotom: true } : {}),
+          ...((providerId === 'pi' || providerId === 'rotom') ? { piSessionRoot: join(runtime.homeDir, '.pi', 'agent', 'sessions') } : {})
         }, () => runtime.runs.activeStates().find((run) => run.providerId === providerId && run.cwd === canonical &&
           (bound.profile === undefined || (run.agentProfileId ?? null) === bound.profile) && (run.externalSessionId === externalSessionId || run.sessionId === externalSessionId)))
       } catch { return { status: 'unavailable' as const, reason: 'no_fast_evidence' as const } }
@@ -108,7 +123,8 @@ export function createRemoteHistoryHandlers(runtime: RemoteHostRuntime, userData
         cwd: canonical, sessionId: externalSessionId, providerId: providerId as ProviderId,
         userDataDir: userDataDir, historyScope: scope,
         ...(profile !== undefined ? { agentProfileId: profile } : {}),
-        ...(providerId === 'pi' ? { piSessionRoot: join(runtime.homeDir, '.pi', 'agent', 'sessions') } : {})
+        ...(await isLegacyRotom(providerId, profile) ? { legacyRotom: true } : {}),
+        ...((providerId === 'pi' || providerId === 'rotom') ? { piSessionRoot: join(runtime.homeDir, '.pi', 'agent', 'sessions') } : {})
       }, () => runtime.runs.activeStates().find((run) => run.providerId === providerId && run.cwd === canonical &&
         (profile === undefined || (run.agentProfileId ?? null) === profile) && (run.externalSessionId === externalSessionId || run.sessionId === externalSessionId)))
       const archived = await readTraceArchiveAsync({ cwd: canonical, sessionId: externalSessionId, providerId: providerId as ProviderId, userDataDir })
@@ -131,9 +147,9 @@ export function createRemoteHistoryHandlers(runtime: RemoteHostRuntime, userData
         (run.externalSessionId === externalSessionId || run.sessionId === externalSessionId))
       if (turns.length === 0 && !archived && !activeRun) return []
       const merged = mergeSessionTurns(turns, archived, { userDataDir })
-      if (providerId === 'pi') {
+      if (providerId === 'pi' || providerId === 'rotom') {
         const status = await readPiTaskStatus({
-          userDataDir, providerId: 'pi', agentProfileId: profile ?? undefined,
+          userDataDir, providerId: providerId as ProviderId, agentProfileId: profile ?? undefined,
           cwd: canonical, sessionId: externalSessionId
         })
         applyPiTaskStatusToTurns(merged, status)

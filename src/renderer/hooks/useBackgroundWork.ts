@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { latestBackgroundWork, type BackgroundWork } from '@shared/background-work'
+import { usesPiRpcTransport } from '../rotom-provider'
 
 /** Sidebar projection of the same snapshots archived in each run's trace. */
 export function useBackgroundWork(): Readonly<Record<string, BackgroundWork>> {
@@ -18,7 +19,7 @@ export function useBackgroundWork(): Readonly<Record<string, BackgroundWork>> {
       changed.add(runId)
       setWorkByRun((previous) => {
         const next = { ...previous }
-        if (!work || (work.phase === 'inactive' && (work.providerId !== 'pi' || work.tasks.length === 0))) delete next[runId]
+        if (!work || (work.phase === 'inactive' && (!usesPiRpcTransport(work.providerId) || work.tasks.length === 0))) delete next[runId]
         else next[runId] = work
         return next
       })
@@ -28,16 +29,16 @@ export function useBackgroundWork(): Readonly<Record<string, BackgroundWork>> {
       setWorkByRun((previous) => {
         const current = previous[runId]
         if (!current) return previous
-        if (current.providerId === 'pi' && current.tasks.length > 0) return previous
+        if (usesPiRpcTransport(current.providerId) && current.tasks.length > 0) return previous
         const next = { ...previous }
         delete next[runId]
         return next
       })
     }
-    // A kept Pi process still owns its child work after the main turn ends. Late task,
+    // A kept Pi or Rotom process still owns its child work after the main turn ends. Late task,
     // delivery and UI frames remain authoritative until the process is actually released.
     const off = window.scry.onBackgroundWork?.(({ runId, work }) => {
-      if (terminal.has(runId) && work.providerId !== 'pi') return
+      if (terminal.has(runId) && !usesPiRpcTransport(work.providerId)) return
       update(runId, work)
     })
     const offDone = window.scry.onTurnDone(finish)
@@ -50,7 +51,7 @@ export function useBackgroundWork(): Readonly<Record<string, BackgroundWork>> {
         if (!run.done && !terminal.has(run.runId) && (!changed.has(run.runId) || work?.revision !== undefined)) update(run.runId, work)
       }
     }).catch(() => { /* Missing snapshots remain unknown, never a guessed waiting state. */ })
-    // Kept Pi sessions outlive their foreground run, so activeRuns() is already empty on reload.
+    // Kept Pi and Rotom sessions outlive their foreground run, so activeRuns() is already empty on reload.
     void window.scry.activeBackgroundWork?.().then((entries) => {
       if (disposed) return
       for (const { runId, work } of entries) update(runId, work)

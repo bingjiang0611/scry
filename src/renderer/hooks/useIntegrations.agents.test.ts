@@ -93,6 +93,34 @@ describe('Agent 切换时的运行控制门禁', () => {
     expect(resolveRunControlSelection(catalog, { permissionMode: 'auto_review' }).permissionMode).toBe('default')
   })
 
+  it('blocks selected model or effort values beyond the conversation routing bounds', () => {
+    const modelId = 'm'.repeat(128)
+    const providerId = 'u'.repeat(128)
+    const effort = 'e'.repeat(64)
+    const catalog: AgentRunControlCatalog = {
+      models: [{
+        model: { id: modelId, providerId },
+        label: 'At limit',
+        efforts: [{ id: effort, label: 'At limit effort' }]
+      }],
+      permissions: [{ id: 'default', label: 'Default', description: 'Native approvals' }]
+    }
+    const capability: CapabilityEnvelope<AgentRunControlCatalog> = {
+      providerId: 'opencode', mode: 'read', state: 'ready', data: catalog
+    }
+    expect(runControlSendBlockedReason('opencode', capability, false, {
+      model: { id: modelId, providerId }, effort, permissionMode: 'default'
+    })).toBeNull()
+    for (const controls of [
+      { model: { id: 'm'.repeat(129) }, permissionMode: 'default' as const },
+      { model: { id: modelId, providerId: 'u'.repeat(129) }, permissionMode: 'default' as const },
+      { effort: 'e'.repeat(65), permissionMode: 'default' as const }
+    ]) {
+      expect(runControlSendBlockedReason('opencode', capability, false, controls))
+        .toBe('当前 Provider 不支持所选模型、推理强度或权限，请重新选择')
+    }
+  })
+
   it('按唯一可用权限初始化 Pi，且不改写主机权限语义', () => {
     const catalog: AgentRunControlCatalog = {
       models: [{ model: { id: 'pi-model' }, label: 'Pi', efforts: [] }],

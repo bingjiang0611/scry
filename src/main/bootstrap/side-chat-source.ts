@@ -8,6 +8,8 @@ import { streamPiNativeTurns } from '../pi-native-stream'
 import { providerTurnTerminal } from '../conversation-turn-terminal'
 import { locatePiNativeSession } from '../pi-native-history'
 import { archivedTranscriptPath, transcriptPath } from '../transcript-archive'
+import { createPiProfileRuntime } from './pi-profiles'
+import { isLegacyRotomReadProfile } from '../legacy-rotom-binding'
 
 export interface SideChatSourceRuntime {
   appSessionStore: () => ReturnType<typeof createAppSessionStore>
@@ -38,6 +40,11 @@ async function firstTrustedFile(paths: readonly string[]): Promise<string | unde
  * no ownership is written here.
  */
 export function createSideChatSourceDeps(runtime: SideChatSourceRuntime): SideChatSourceDeps {
+  const legacyRotomProfiles = createPiProfileRuntime({ userDataDir: runtime.userDataDir })
+  const resolveLegacyRotomProfile = async (id: string) => {
+    const profile = await legacyRotomProfiles.resolveLegacyRotomProfile(id)
+    return profile ? { id: profile.id } : undefined
+  }
   const assertNativeSource = async (source: SideChatNativeSource): Promise<void> => {
     const cwd = runtime.resolveKnownProjectDirectory(source.cwd)
     if (cwd !== source.cwd) throw new Error('侧聊原生来源工作区不是已授权的规范目录')
@@ -67,18 +74,21 @@ export function createSideChatSourceDeps(runtime: SideChatSourceRuntime): SideCh
    * position in the frozen prefix, not by an invented run.
    */
   const streamNativeTurns = async (source: SideChatNativeSource): Promise<AsyncGenerator<StreamedTurn> | null> => {
-    if (source.providerId === 'pi') {
-      // Pi names its identity once in the session header and nests records by parent, so its
+    if (source.providerId === 'pi' || source.providerId === 'rotom') {
+      // Pi/Rotom name their identity once in the session header and nests records by parent, so its
       // reader proves the header, selects the active leaf's ancestry and only then reads
       // bodies. Custom profile-owned roots stay unavailable rather than guessed.
+      const legacyRotom = source.providerId === 'pi' &&
+        await isLegacyRotomReadProfile(source.agentProfileId, resolveLegacyRotomProfile)
       const located = await locatePiNativeSession({
         sessionRoot: join(runtime.homeDir, '.pi', 'agent', 'sessions'),
-        cwd: source.cwd, sessionId: source.nativeSessionId
+        cwd: source.cwd, sessionId: source.nativeSessionId, providerId: source.providerId,
+        ...(legacyRotom ? { legacyRotom: true } : {})
       })
       if (!located) return null
       return streamPiNativeTurns({
         path: located.canonical, sessionId: source.nativeSessionId, cwd: source.cwd,
-        terminalOf: stopReason => providerTurnTerminal('pi', stopReason)
+        terminalOf: stopReason => providerTurnTerminal(source.providerId, stopReason)
       })
     }
     if (source.providerId !== 'claude') return null

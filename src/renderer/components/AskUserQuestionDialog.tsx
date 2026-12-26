@@ -1,19 +1,11 @@
 import { useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import type { AgentIntervention, AgentQuestionRequest, AgentQuestionResponse } from '@shared/runtime'
-import type { ProviderId } from '@shared/provider'
+import { usesPiRpcTransport } from '../rotom-provider'
+import { SHORT_PROVIDER_LABELS } from '../constants/provider-copy'
 import Markdown from './MarkdownImpl'
 import { Icon } from './primitives/Icon'
 import { QUESTIONNAIRE_COPY } from '../constants/copy'
 import { Button } from './primitives/Button'
-
-const providerLabels = {
-  claude: 'Claude',
-  codex: 'Codex',
-  qoder: 'Qoder',
-  opencode: 'OpenCode',
-  pi: 'Pi',
-  antigravity: 'Antigravity'
-} satisfies Record<ProviderId, string>
 
 const GENERIC_OPTION_DESCRIPTIONS = new Set(['选择此项'])
 const GENERATED_FREE_TEXT_LABELS = new Set(['type something', 'type something.'])
@@ -108,7 +100,7 @@ export function AskUserQuestionInline({
   onRespond: (response: AgentQuestionResponse) => Promise<void>
   onSubmitted?: (answers: Record<string, string>) => void
 }) {
-  const groupedPiQuestionnaire = request.providerId === 'pi' && request.source === 'pi_questionnaire'
+  const groupedPiQuestionnaire = usesPiRpcTransport(request.providerId) && request.source === 'pi_questionnaire'
   const submittingRef = useRef(false)
   const [drafts, setDrafts] = useState<QuestionDrafts>(() => initialQuestionDrafts(request))
   const [submitting, setSubmitting] = useState(false)
@@ -145,7 +137,7 @@ export function AskUserQuestionInline({
       questionId: request.questionId,
       behavior: 'answered',
       answers,
-      ...(request.providerId === 'pi' && request.source === 'pi_extension_ui:select' &&
+      ...(usesPiRpcTransport(request.providerId) && request.source === 'pi_extension_ui:select' &&
         request.questions.length === 1 && drafts[request.questions[0].question].useOther
         ? { nativeCustomAnswer: true } : {}),
       ...(groupedPiQuestionnaire ? {
@@ -210,7 +202,7 @@ export function AskUserQuestionInline({
       onKeyDown={onFormKeyDown}
     >
       <h3 id={titleId} className="visually-hidden">
-        {providerLabels[request.providerId ?? 'claude']} 需要你的选择
+        {SHORT_PROVIDER_LABELS[request.providerId ?? 'claude']} 需要你的选择
       </h3>
       {queuedCount > 1 && <span className="question-queue">还有 {queuedCount - 1} 组待回答</span>}
 
@@ -222,7 +214,7 @@ export function AskUserQuestionInline({
           const options = closedChoice ? question.options : question.options.filter((option) => !isGeneratedFreeTextOption(option.label))
           const useSelect = !question.multiSelect && options.length + Number(!closedChoice) >= 6
           const selectedOption = options.find(option => option.label === draft.selected[0])
-          const otherLabel = request.providerId === 'pi' && request.source === 'pi_extension_ui:select' ? '输入自定义回答' : '其他'
+          const otherLabel = usesPiRpcTransport(request.providerId) && request.source === 'pi_extension_ui:select' ? '输入自定义回答' : '其他'
           const selectedPreviews = options.filter(
             (option) => draft.selected.includes(option.label) && option.preview
           )

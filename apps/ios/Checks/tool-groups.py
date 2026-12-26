@@ -13,6 +13,8 @@ args = parser.parse_args()
 source = args.source.read_text()
 models = source[source.index('struct ConversationEntry:'):source.index('struct ConversationChunk:')]
 copy = (root / 'apps/ios/ScryRemote/ConversationCopy.swift').read_text()
+connection = (root / 'apps/ios/ScryRemote/ConnectionCopy.swift').read_text()
+provider_label = connection[connection.index('  private static let providerNames'):connection.index('  static let moreRows')]
 checks = r'''
 struct Line { let kind: String; let text: String }
 func entries(_ kinds: [String]) -> [ConversationEntry] {
@@ -46,7 +48,7 @@ print("\(count) tool-group checks passed")
 with tempfile.TemporaryDirectory(prefix='scry-tool-groups-') as temporary:
     directory = Path(temporary)
     main = directory / 'main.swift'
-    main.write_text('import Foundation\n' + models + copy + checks)
+    main.write_text('import Foundation\nenum ConnectionCopy {\n' + provider_label + '}\n' + models + copy + checks)
     binary = directory / 'checks'
     subprocess.run(['xcrun', 'swiftc', str(main), '-o', str(binary)], check=True)
     subprocess.run(['codesign', '--force', '--sign', os.environ.get('SCRY_IOS_CHECK_SIGN_IDENTITY', '-'), str(binary)], check=True)

@@ -255,7 +255,7 @@ export function useRemoteChatExecution(foundation: FoundationState, presentation
     ? remoteAgentId({ id: (JSON.parse(providerSelection) as [string, string])[0], agentProfileId: (JSON.parse(providerSelection) as [string, string])[1] || undefined })
     : null
   const agents = useMemo<DetectedAgent[]>(() => {
-    const listed = (catalog?.providers ?? []).map((item) => ({ id: remoteAgentId(item), name: item.label, bin: item.id, path: `${host} · ${item.id}` }))
+    const listed = (catalog?.providers ?? []).map((item) => ({ id: remoteAgentId(item), name: item.label, bin: item.id, path: `${host} · ${item.id}`, ...(item.agentProfileId ? { agentProfileId: item.agentProfileId } : {}) }))
     if (missingAgentId) listed.push({ id: missingAgentId, name: '原 Provider / profile 已不可用', bin: '', path: host })
     return listed
   }, [catalog, host, missingAgentId])

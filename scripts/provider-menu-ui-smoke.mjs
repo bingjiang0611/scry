@@ -35,9 +35,16 @@ async function exerciseProviderMenus() {
   const menu = must(pickerMenu(), 'picker menu')
   const rows = await go('rows', () => menu.querySelectorAll('[role="option"]'))
   const checked = [...rows].filter((row) => row.getAttribute('aria-selected') === 'true')
-  if (rows.length !== 7) throw new Error('expected 7 provider rows, got ' + rows.length)
-  if (checked.length !== 1 || checked[0].dataset.agentId !== 'pi:rotom') {
-    throw new Error('single checked row expected on pi:rotom, got ' + checked.map((row) => row.dataset.agentId))
+  if (rows.length !== 8) throw new Error('expected 8 provider rows, got ' + rows.length)
+  if (checked.length !== 1 || checked[0].dataset.agentId !== 'rotom:default') {
+    throw new Error('single checked row expected on rotom:default, got ' + checked.map((row) => row.dataset.agentId))
+  }
+  if (!trigger.textContent.includes('Rotom')) throw new Error('picker trigger does not show the selected Rotom Provider')
+  const rotomRow = must(menu.querySelector('[data-agent-id="rotom:default"]'), 'Rotom row')
+  if (rotomRow.textContent.trim() !== 'Rotom') throw new Error('Rotom row label ' + rotomRow.textContent.trim())
+  const legacyPiRotom = must(menu.querySelector('[data-agent-id="pi:rotom"]'), 'historical pi:rotom row')
+  if (legacyPiRotom.querySelector('.provider-glyph')?.dataset.provider !== 'pi') {
+    throw new Error('historical pi:rotom binding was treated as the Rotom Provider')
   }
   if (picker.textContent.includes('当前')) throw new Error('trailing 当前 chip still rendered')
   const antigravity = must(menu.querySelector('[data-agent-id="antigravity"]'), 'Antigravity row')
@@ -61,7 +68,7 @@ async function exerciseProviderMenus() {
       pathLength: [...(svg?.querySelectorAll('path') ?? [])].reduce((total, node) => total + (node.getAttribute('d')?.length ?? 0), 0)
     }
   })
-  const expected = ['claude', 'codex', 'qoder', 'opencode', 'antigravity', 'pi', 'pi']
+  const expected = ['claude', 'codex', 'qoder', 'opencode', 'antigravity', 'rotom', 'pi', 'pi']
   brands.forEach((brand, index) => {
     if (brand.provider !== expected[index]) throw new Error('row ' + index + ' glyph provider ' + brand.provider + ', expected ' + expected[index])
     // 真实品牌图形：有 viewBox 与真实路径，尺寸来自样式表而不是默认 300x150。
@@ -72,7 +79,9 @@ async function exerciseProviderMenus() {
   const claude = brands[0]
   if (claude.color !== 'rgb(217, 119, 87)') throw new Error('claude brand color ' + claude.color)
   for (const brand of brands.slice(1)) {
-    const expectedColor = brand.provider === 'antigravity' ? 'rgb(156, 156, 150)' : 'rgb(244, 246, 250)'
+    const expectedColor = brand.provider === 'antigravity'
+      ? 'rgb(156, 156, 150)'
+      : brand.provider === 'rotom' ? 'rgb(229, 128, 102)' : 'rgb(244, 246, 250)'
     if (brand.color !== expectedColor) throw new Error(brand.provider + ' brand color ' + brand.color)
   }
 
@@ -122,7 +131,7 @@ async function exerciseProviderMenus() {
 
   stage = 'filter'
   const field = must(filter.querySelector('select'), 'provider filter')
-  if (field.options.length !== 4) throw new Error('expected All and three Providers')
+  if (field.options.length !== 5) throw new Error('expected All and four Providers')
   if (field.selectedOptions[0].textContent !== 'Claude Code') throw new Error('incorrect initial Provider value')
   field.focus()
   field.value = 'codex'
@@ -130,6 +139,11 @@ async function exerciseProviderMenus() {
   await frame()
   if (field.selectedOptions[0].textContent !== 'Codex') throw new Error('filter did not display Codex')
   if (document.activeElement !== field) throw new Error('changing the filter lost field focus')
+  field.value = 'rotom'
+  field.dispatchEvent(new Event('change', { bubbles: true }))
+  await frame()
+  if (field.selectedOptions[0].textContent !== 'Rotom') throw new Error('filter did not display Rotom')
+  if (document.activeElement !== field) throw new Error('changing the filter to Rotom lost field focus')
 
   return {
     metrics,

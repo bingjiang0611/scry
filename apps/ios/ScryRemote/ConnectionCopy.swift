@@ -315,6 +315,7 @@ enum ConnectionCopy {
   static let modelUnavailable = "所选模型不属于当前 Provider"
   static let effortUnavailable = "所选推理强度不属于当前模型"
   static let permissionUnavailable = "所选权限不属于当前 Provider"
+  static let permissionRequired = "发送前请选择运行权限"
   static let authorizedProjects = "已授权项目"
   static let chooseThisFolder = "选择此文件夹"
   static let subfolders = "子文件夹"
@@ -430,7 +431,7 @@ enum ConnectionCopy {
   private static let providerNames: [String: String] = [
     "anthropic": "Anthropic", "openai": "OpenAI", "openrouter": "OpenRouter", "gemini": "Gemini",
     "claude-code": "Claude Code", "claude": "Claude", "codex": "Codex", "qoder": "Qoder",
-    "opencode": "OpenCode", "local": "Local", "pi": "Pi", "antigravity": "Antigravity"
+    "opencode": "OpenCode", "local": "Local", "pi": "Pi", "rotom": "Rotom", "antigravity": "Antigravity"
   ]
 
   static func providerLabel(_ providerId: String) -> String {

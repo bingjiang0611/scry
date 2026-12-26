@@ -36,14 +36,14 @@ export function repairMissingUsageLedger(db: Database.Database): void {
     WHERE s.kind='harness' AND s.stage='result' AND s.run_id IS NOT NULL AND s.ts_start IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM usage_ledger u WHERE u.span_id=s.id AND u.usage_kind='result')
       AND NOT EXISTS (SELECT 1 FROM usage_ledger u WHERE u.span_id=s.id AND u.model IS m.model
-        AND u.usage_kind='model' AND (r.provider_id NOT IN ('pi','opencode') OR COALESCE(m.upstream_provider,'')=''
+        AND u.usage_kind='model' AND (r.provider_id NOT IN ('pi','rotom','opencode') OR COALESCE(m.upstream_provider,'')=''
           OR json_extract(u.metadata_json,'$.upstreamProvider')=m.upstream_provider))
     ORDER BY s.ts_start, s.id, m.model, m.upstream_provider`).all() as RetainedUsage[]
   const insert = db.prepare(`INSERT OR IGNORE INTO usage_ledger (${USAGE_LEDGER_COLS.join(',')})
     VALUES (${USAGE_LEDGER_COLS.map(() => '?').join(',')})`)
   for (const row of retained) {
-    const provider = row.providerId === 'pi' || row.providerId === 'opencode'
-      ? billingProviderForUpstream(row.upstreamProvider || undefined) ?? (row.providerId === 'pi' ? 'unknown' : 'opencode')
+    const provider = row.providerId === 'pi' || row.providerId === 'rotom' || row.providerId === 'opencode'
+      ? billingProviderForUpstream(row.upstreamProvider || undefined) ?? (row.providerId === 'opencode' ? 'opencode' : 'unknown')
       : row.providerId === 'claude' ? 'anthropic' : row.providerId
     const cost = provider === 'qoder' ||
       ((row.runtimeProvider === 'pi_rpc' || row.runtimeProvider === 'antigravity_acp') && row.cost === 0)
@@ -66,6 +66,7 @@ export function repairMissingUsageLedger(db: Database.Database): void {
       attributionMethod: 'direct', createdTs: row.ts,
       metadata: {
         reconstructedFrom: 'scry_result_and_model_usage',
+        providerId: row.providerId,
         runtimeProvider: row.runtimeProvider,
         upstreamProvider: row.upstreamProvider,
         ...(isAntigravityMissingCost ? { costStatus: 'unavailable' } : {}),

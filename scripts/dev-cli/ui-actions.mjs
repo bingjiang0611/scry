@@ -171,15 +171,16 @@ export function uiNewChat(options) {
   }))
 }
 
-/** @param {UiOptions & {provider: string, profile?: string, session?: UiSession}} options */
+/** @param {UiOptions & {provider?: string, profile?: string, session?: UiSession}} options */
 export function uiSelectProvider(options) {
-  const { provider, profile, timeoutMs } = options
+  const { profile, timeoutMs } = options
+  const provider = options.provider ?? (profile?.startsWith('rotom:') ? 'rotom' : 'pi')
   return inSession(options, session => step('select-provider', { provider, profile }, async () => {
     let agentId = provider
     let agentProfileId
-    if (provider === 'pi' || profile) {
+    if (provider === 'pi' || provider === 'rotom' || profile) {
       const agents = await session.rpc('detectFast')
-      const candidates = agents.filter(agent => (agent.id === provider || agent.id.startsWith(`${provider}:`)) &&
+      const candidates = agents.filter(agent => !agent.unavailableReason && (agent.id === provider || agent.id.startsWith(`${provider}:`)) &&
         (profile ? agent.agentProfileId === profile || agent.id === profile : agent.agentProfileId))
       const current = await session.evaluate(`${node(agentTrigger)}?.dataset.agentId`)
       const selected = candidates.find(agent => agent.id === current)
