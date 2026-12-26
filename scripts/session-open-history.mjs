@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { measureNativeSessionOpen } from './session-open-timing.mjs'
-import { nativeInitialPageTurns } from './performance-native.mjs'
+import { nativeDefaultOlderPageTurns, nativeInitialPageTurns, nativeOlderPageTurns } from './performance-native.mjs'
 
 // `loadTrace` names the per-open main-process trace. The history handler runs in the
 // daemon (S3), so the App main's trusted-IPC trace stands in for its own
@@ -11,6 +11,9 @@ export async function measureHistory({ evaluate, wait, click, cdp, beginCounters
   loadTrace = 'session_history.load', loadCounters = true }) {
   const pageTurns = Math.min(nativeInitialPageTurns, turnCount)
   const latestIndex = turnCount - 1
+  // The cached preview is editable but cannot send yet. A new click at that
+  // point can supersede the pending host read and undercount the work.
+  const readySelector = '.chat-transcript[aria-busy="false"][data-history-source="authoritative"]'
   const samples = []
   const firstOpens = []
   for (let index = 0; index < iterations + 2; index++) {
@@ -20,8 +23,8 @@ export async function measureHistory({ evaluate, wait, click, cdp, beginCounters
       window.__sessionNativeTiming = (${measureNativeSessionOpen.toString()})(
         Array.from(document.querySelectorAll('button.sb-sess')).find(element => element.textContent.includes(${JSON.stringify(sessionId)})),
         () => {
-          const scroller = document.querySelector('.chat-transcript[aria-busy="false"]')
-          const last = document.querySelector('[data-run-id="${sessionId}-turn-${latestIndex}"]')
+          const scroller = document.querySelector('${readySelector}')
+          const last = scroller?.querySelector('[data-run-id="${sessionId}-turn-${latestIndex}"]')
           const input = document.querySelector('textarea')
           if (!scroller || !last?.textContent.includes('END ${sessionId} ${latestIndex}') || !input || input.disabled || input.readOnly) return false
           const rect = last.getBoundingClientRect()
@@ -37,7 +40,7 @@ export async function measureHistory({ evaluate, wait, click, cdp, beginCounters
       const inspect = () => {
         const last = document.querySelector('[data-run-id="${sessionId}-turn-${latestIndex}"]');
         if (!last?.textContent.includes('END ${sessionId} ${latestIndex}')) return;
-        window.__sessionCacheObserved ||= document.querySelector('.chat-transcript')?.getAttribute('aria-busy') === 'true';
+        window.__sessionCacheObserved ||= last.closest('.chat-transcript')?.dataset.historySource === 'preview';
         requestAnimationFrame(() => {
           if (window.__sessionFirstContent != null || !last.isConnected) return;
           const rect = last.getBoundingClientRect();
@@ -51,8 +54,7 @@ export async function measureHistory({ evaluate, wait, click, cdp, beginCounters
       window.__sessionOpenObserver.observe(document.querySelector('.chat-transcript'), { childList: true, characterData: true, subtree: true });
     })()`)
     await click(`Array.from(document.querySelectorAll('button.sb-sess')).find(element => element.textContent.includes(${JSON.stringify(sessionId)}))`)
-    await wait(`document.querySelector('.chat-transcript[aria-busy="false"]') &&
-      document.querySelector('[data-run-id="${sessionId}-turn-${latestIndex}"]')?.textContent.includes('END ${sessionId} ${latestIndex}') &&
+    await wait(`document.querySelector('${readySelector} [data-run-id="${sessionId}-turn-${latestIndex}"]')?.textContent.includes('END ${sessionId} ${latestIndex}') &&
       document.querySelector('textarea') && !document.querySelector('textarea').disabled && !document.querySelector('textarea').readOnly`)
     const sample = await evaluate(`(() => {
       const scroller = document.querySelector('.chat-transcript')
@@ -109,11 +111,9 @@ export async function measureHistory({ evaluate, wait, click, cdp, beginCounters
   const autoloadsOlderTurns = await evaluate(
     `document.querySelector('.chat-transcript')?.getAttribute('data-history-autoload') === 'scroll'`
   )
-  // One request does not always return one 40-turn page: the baseline prepends it, while a build
-  // that merges rapid scrolls can prepend several pages (here the whole remaining history) in one
-  // prepend. Advance by the turns the DOM actually gained instead of assuming 40, and wait for the
-  // in-flight indicator to clear so a merged batch is never read while it is still being committed.
-  const baselineOlderPageTurns = 40
+  // The first scroll requests an explicit limit. The older button used the host default.
+  // Subsequent rapid scrolls may combine pages, so advance by the committed DOM growth.
+  const firstLimit = autoloadsOlderTurns ? nativeOlderPageTurns : nativeDefaultOlderPageTurns
   let loaded = pageTurns
   let firstGrowth = null
   while (loaded < turnCount) {
@@ -129,9 +129,7 @@ export async function measureHistory({ evaluate, wait, click, cdp, beginCounters
     loaded = await evaluate(`document.querySelectorAll('.transcript-turn').length`)
     firstGrowth ??= loaded - before
   }
-  // The first older request is never merged (nothing has settled yet), so every build must still
-  // return one baseline page, or the remaining history when it is shorter than a page.
-  if (turnCount > pageTurns) assert.equal(firstGrowth, Math.min(baselineOlderPageTurns, turnCount - pageTurns), 'first older load must return one baseline page or the remaining history')
+  if (turnCount > pageTurns) assert.equal(firstGrowth, Math.min(firstLimit, turnCount - pageTurns), 'first older load must return exactly one requested page or the remaining history')
   // Batch sizes differ by build, so compare the end state: every turn mounted once, in order.
   assert.deepEqual(
     await evaluate(`Array.from(document.querySelectorAll('.transcript-turn')).map(element => element.dataset.runId)`),
@@ -153,13 +151,25 @@ export async function measureHistory({ evaluate, wait, click, cdp, beginCounters
   assert.equal(history.totalTurns, turnCount)
   assert.equal(history.turns.length, pageTurns)
   assert.equal(history.hasOlder, turnCount > pageTurns)
+  assert.equal(history.offset, turnCount - pageTurns)
+  if (history.hasOlder) {
+    // Exercise the default through the real handler, outside the measured opens.
+    const older = await evaluate(`window.scry.loadSessionOlder(${JSON.stringify(context)}, { before: ${history.offset} })`)
+    const count = Math.min(nativeDefaultOlderPageTurns, history.offset)
+    assert.ok(older, 'default older read must return a page')
+    assert.equal(older.totalTurns, turnCount)
+    assert.equal(older.offset, history.offset - count)
+    assert.equal(older.hasOlder, older.offset > 0)
+    assert.deepEqual(older.turns.map(turn => turn.runId),
+      Array.from({ length: count }, (_, index) => `${currentSession}-turn-${older.offset + index}`),
+      'default older read must return the adjacent page exactly once in order')
+  }
   // Dispatch two native selections without waiting between them. A superseded read
   // must never replace the second selection or mix another session into its page.
   for (const sessionId of sessions) {
     await click(`Array.from(document.querySelectorAll('button.sb-sess')).find(element => element.textContent.includes(${JSON.stringify(sessionId)}))`)
   }
-  await wait(`document.querySelector('.chat-transcript[aria-busy="false"]') &&
-    document.querySelector('[data-run-id="${currentSession}-turn-${latestIndex}"]')?.textContent.includes('END ${currentSession} ${latestIndex}')`)
+  await wait(`document.querySelector('${readySelector} [data-run-id="${currentSession}-turn-${latestIndex}"]')?.textContent.includes('END ${currentSession} ${latestIndex}')`)
   const displayedIds = await evaluate(`Array.from(document.querySelectorAll('.transcript-turn')).map(element => element.dataset.runId)`)
   assert.ok(displayedIds.every(id => id.startsWith(currentSession + '-turn-')), 'stale selection must not replace current history')
   assert.equal(await evaluate(`document.querySelector('textarea').value`), 'draft stays editable')
