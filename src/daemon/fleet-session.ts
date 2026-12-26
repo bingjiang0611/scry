@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { isAbsolute, relative } from 'node:path'
 import type { AgentSteerResult } from '../shared/runtime'
+import { permissionEffectWithinCaller, supportedPermissionModes } from '../shared/permission-policy'
+import { isProviderId, type ProviderId } from '../shared/provider'
 import { isAgentPermissionMode, isPermissionModeWithin, type AgentPermissionMode } from '../shared/runtime-types'
 import type { AgentCallerIdentity, SessionMessageErrorCode, SessionMessageResult } from '../shared/session-messaging'
 import {
@@ -19,6 +21,7 @@ import {
 } from '../shared/fleet'
 import { parseFleetRequest } from '../shared/fleet'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
+import type { DaemonOrchestrationAuthority } from './orchestration-authority'
 import type { OrchestrationCommand } from '../host-runtime/orchestration/orchestrator-commands'
 import { buildSubmitCommandForAuthority } from '../host-runtime/orchestration/authority-dispatch'
 import { stopRunWithSink } from '../host-runtime/orchestration/authority-commands'
@@ -72,8 +75,7 @@ export interface FleetSessionLiveRun {
   steerSupported(): boolean
 }
 
-export interface FleetSessionDeps {
-  sink: EventSink
+export interface FleetSessionDeps extends Pick<DaemonOrchestrationAuthority, 'sink' | 'prepareTrustGate'> {
   machineId: string
   commit: FleetSessionCommitPort
   /** Authorizes and canonicalizes an exact workspace for the call's scope. */
@@ -99,6 +101,7 @@ export interface FleetSessionCaller {
   scope: 'local' | 'remote'
   origin: FleetOrigin
   permissionMode: AgentPermissionMode
+  callerProvider?: ProviderId
   /** Exact workspace this call is bound to; absent means the request must name an authorized one. */
   workspaceCwd?: string
   /** Original local agent run identity used by the existing session-messaging gates. */
@@ -150,6 +153,19 @@ export interface FleetSessionRunState {
   cwd: string | null
   permissionMode: AgentPermissionMode | null
   settledAt: number | null
+  admittedAt?: number | null
+  failureReason?: string
+}
+
+// The event detail and unrecognized reasons can include local paths and configuration values.
+const PUBLIC_EXECUTION_FAILURES = new Set([
+  'trust_gate_rejected', 'cwd_changed', 'workspace_not_authorized', 'grant_revoked', 'intent_body_unavailable',
+  'caller_run_gone', 'caller_run_stopping', 'agent_credential_revoked', 'permission_ceiling_exceeded',
+  'delegation_disabled', 'provider_exit', 'provider_failed'
+])
+
+export function fleetExecutionFailureReason(reason: unknown): string {
+  return typeof reason === 'string' && PUBLIC_EXECUTION_FAILURES.has(reason) ? reason : 'execution_failed'
 }
 
 export interface FleetSession {
@@ -273,6 +289,7 @@ function assertClientRequestId(value: unknown): string {
 }
 
 const FLEET_SESSION_KEY_PREFIX = 'fleet-session-'
+const FLEET_FIRST_RUN_PREFIX = 'fleet-session:run:'
 
 function createIdentity(clientRequestId: string, caller: FleetSessionCaller, machineId: string): CreateIdentity {
   const requestKey = sha256Hex(canonicalJson({
@@ -283,13 +300,33 @@ function createIdentity(clientRequestId: string, caller: FleetSessionCaller, mac
     scheduleRunId: caller.scheduleRunId ?? null,
     clientRequestId
   }))
+  return fleetIdentityFromKey(requestKey)
+}
+
+function fleetIdentityFromKey(requestKey: string): CreateIdentity {
   return {
     requestKey,
     sessionKey: `${FLEET_SESSION_KEY_PREFIX}${requestKey.slice(0, 32)}`,
     runId: uuidFromSeed(`fleet-session-run\u0000${requestKey}`),
     createCommandId: `fleet-session:create:${requestKey}`,
-    runCommandId: `fleet-session:run:${requestKey}`
+    runCommandId: `${FLEET_FIRST_RUN_PREFIX}${requestKey}`
   }
+}
+
+export function fleetFirstRunPermission(sink: EventSink, run: NonNullable<ReturnType<EventSink['getRun']>>): AgentPermissionMode | undefined {
+  if (!run.intentCommandId?.startsWith(FLEET_FIRST_RUN_PREFIX)) return undefined
+  const key = run.intentCommandId.slice(FLEET_FIRST_RUN_PREFIX.length)
+  if (!/^[0-9a-f]{64}$/.test(key)) throw new Error('invalid_fleet_run')
+  const expected = fleetIdentityFromKey(key)
+  if (run.sessionKey !== expected.sessionKey || run.runId !== expected.runId || !isAgentPermissionMode(run.permissionMode)) {
+    throw new Error('invalid_fleet_run')
+  }
+  const owner = sink.handle.db.prepare(
+    'SELECT creator_actor, creator_scope, creator_permission_mode FROM fleet_session_owner WHERE session_key = ?'
+  ).get(run.sessionKey) as Pick<OwnerSchemaRow, 'creator_actor' | 'creator_scope' | 'creator_permission_mode'> | undefined
+  if (!owner || owner.creator_actor !== run.ownerActor || owner.creator_scope !== run.scope ||
+      owner.creator_permission_mode !== run.permissionMode) throw new Error('invalid_fleet_owner')
+  return run.permissionMode
 }
 
 export function createFleetSession(deps: FleetSessionDeps): FleetSession {
@@ -298,6 +335,9 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
   nonEmptyString(deps.machineId, 'machineId', 128)
   if (typeof deps.authorizeWorkspace !== 'function') {
     throw new FleetSessionError('invalid_request', 'authorizeWorkspace is required')
+  }
+  if (typeof deps.prepareTrustGate !== 'function') {
+    throw new FleetSessionError('invalid_request', 'prepareTrustGate is required')
   }
   const now = deps.now ?? (() => Date.now())
   const projectKey = (cwd: string | null): string => (deps.workspaceKeyFor ?? workspaceKeyForCwd)(cwd)
@@ -470,6 +510,29 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
     }
   }
 
+  // A replay must never capture a fresh repository configuration for an already accepted run.
+  function submitWithTrust(
+    command: Extract<OrchestrationCommand, { type: 'run.submit' }>,
+    onAccepted?: () => void
+  ): ReturnType<EventSink['execute']> {
+    let rollback: (() => void) | undefined
+    try {
+      return deps.sink.runInBatchTransaction(() => {
+        const result = deps.sink.execute(command, { requireExternalBodyDurable: true })
+        if (result.kind === 'accepted') {
+          const { runId, provider, cwd } = command.payload
+          const release = deps.prepareTrustGate(runId, provider, cwd)
+          if (release) rollback = release
+          onAccepted?.()
+        }
+        return result
+      })
+    } catch (error) {
+      if (!deps.sink.isWriteIndeterminate()) rollback?.()
+      throw error
+    }
+  }
+
   async function createSession(
     request: Extract<FleetRequest, { op: 'session.create' }>,
     caller: FleetSessionCaller
@@ -479,10 +542,14 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
     const cwd = await resolveCreateWorkspace(request.workspace, caller, bound)
     const ids = createIdentity(request.clientRequestId, caller, deps.machineId)
     authorizeCallerActor(caller.actor)
+    const provider = request.model.provider
+    if (!supportedPermissionModes(provider).includes(caller.permissionMode)) {
+      throw new FleetSessionError('permission_wider_than_caller', '所选 Provider 不支持当前权限，请更换 Provider 或核对宿主权限')
+    }
     const at = now()
     const createPayload = {
       sessionKey: ids.sessionKey,
-      provider: request.model.provider,
+      provider,
       profile: null,
       cwd,
       ...(request.title !== undefined ? { title: request.title } : {})
@@ -504,7 +571,7 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
     }
     recordOwner(ids.sessionKey, caller, at)
     const detail = JSON.stringify({
-      providerId: request.model.provider,
+      providerId: provider,
       cwd,
       prompt: request.prompt,
       modelId: request.model.model,
@@ -546,7 +613,7 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
       if (caller.origin.kind === 'agent') built.cmd.payload.origin = 'agent'
       else if (caller.origin.kind === 'schedule') built.cmd.payload.origin = 'system'
       built.cmd.payload.permissionMode = caller.permissionMode
-      submitted = deps.sink.execute(built.cmd, { requireExternalBodyDurable: true })
+      submitted = submitWithTrust(built.cmd)
     } finally {
       unpinBody?.()
     }
@@ -580,15 +647,27 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
     return { status: 'accepted', clientRequestId: id, sessionKey, runId, ...(session ? { session } : {}) }
   }
 
+  const terminalEvidence = ownerDb.prepare(`
+    SELECT (SELECT at FROM orch_event WHERE run_id = ? AND type = 'run.admitted' ORDER BY seq LIMIT 1) AS admittedAt,
+           (SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$.reason') END
+              FROM orch_event WHERE run_id = ? AND type = 'run.failed' ORDER BY seq DESC LIMIT 1) AS reason
+  `)
+
   function runState(runId: string): FleetSessionRunState | undefined {
     const row = deps.sink.getRun(runId)
     if (!row) return undefined
+    const terminal = isTerminalRunLifecycle(row.lifecycle)
+    const evidence = terminal
+      ? terminalEvidence.get(runId, runId) as { admittedAt: number | null; reason: unknown }
+      : undefined
     return {
       runId: row.runId,
       sessionKey: row.sessionKey,
       lifecycle: row.lifecycle,
       stopState: row.stopState,
-      active: !isTerminalRunLifecycle(row.lifecycle),
+      active: !terminal,
+      ...(evidence ? { admittedAt: evidence.admittedAt } : {}),
+      ...(row.lifecycle === 'failed' ? { failureReason: fleetExecutionFailureReason(evidence?.reason) } : {}),
       provider: row.provider,
       profile: row.profile,
       cwd: row.cwd,
@@ -978,12 +1057,20 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
     }
     const lastRun = target.lastRunId ? deps.sink.getRun(target.lastRunId) : undefined
     const liveRun = target.activeRunId ? deps.sink.getRun(target.activeRunId) : undefined
-    const recorded = lastRun && isAgentPermissionMode(lastRun.permissionMode) ? lastRun.permissionMode : ceiling
+    if (!caller.callerProvider || !isProviderId(target.provider) ||
+        (target.lastRunId && (!lastRun || lastRun.sessionKey !== target.sessionKey || !isAgentPermissionMode(lastRun.permissionMode))) ||
+        (target.activeRunId && (!liveRun || liveRun.sessionKey !== target.sessionKey))) {
+      return remoteMessageReject('cross_provider_permission_unsupported', '无法核对续发所需的 Provider 或权限')
+    }
+    const recorded = lastRun?.permissionMode ?? ceiling
     const tier = isPermissionModeWithin(ceiling, recorded) ? recorded : ceiling
-    if (!isPermissionModeWithin(caller.permissionMode, tier)) {
+    if (!isPermissionModeWithin(caller.permissionMode, tier) ||
+        !permissionEffectWithinCaller(caller.callerProvider, caller.permissionMode, target.provider, tier)) {
       return remoteMessageReject('permission_wider_than_caller', '目标会话权限档位高于当前调用方')
     }
-    if (liveRun && isAgentPermissionMode(liveRun.permissionMode) && !isPermissionModeWithin(caller.permissionMode, liveRun.permissionMode)) {
+    if (liveRun && (!isAgentPermissionMode(liveRun.permissionMode) ||
+        !isPermissionModeWithin(caller.permissionMode, liveRun.permissionMode) ||
+        !permissionEffectWithinCaller(caller.callerProvider, caller.permissionMode, liveRun.provider, liveRun.permissionMode))) {
       return remoteMessageReject('permission_wider_than_caller', '目标运行权限档位高于当前调用方')
     }
     const hop = nextHop(agent.hop)
@@ -1029,7 +1116,7 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
       provider: target.provider
     })?.nativeSessionId
     const detail = JSON.stringify({
-      providerId: target.provider ?? 'unknown',
+      providerId: target.provider,
       cwd: targetCwd,
       prompt: request.message,
       agentProfileId: target.profile ?? undefined,
@@ -1072,20 +1159,13 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
       authorizeCallerActor(caller.actor)
       let decision: ReturnType<EventSink['execute']>
       try {
-        decision = deps.sink.runInBatchTransaction(() => {
-          const executed = deps.sink.execute(
-            { ...built.cmd, payloadSha256: sha256Hex(canonicalJson(built.cmd.payload)) } as OrchestrationCommand,
-            { requireExternalBodyDurable: true }
+        decision = submitWithTrust({ ...built.cmd, payloadSha256: sha256Hex(canonicalJson(built.cmd.payload)) }, () => {
+          const upsert = ownerDb.prepare(
+            `INSERT INTO orch_p_session_message_counter (kind, scope_key, window_start, count)
+             VALUES (?, ?, ?, 1)
+             ON CONFLICT(kind, scope_key, window_start) DO UPDATE SET count = count + 1`
           )
-          if (executed.kind === 'accepted') {
-            const upsert = ownerDb.prepare(
-              `INSERT INTO orch_p_session_message_counter (kind, scope_key, window_start, count)
-               VALUES (?, ?, ?, 1)
-               ON CONFLICT(kind, scope_key, window_start) DO UPDATE SET count = count + 1`
-            )
-            for (const counter of counters) upsert.run(counter.kind, counter.scopeKey, counter.windowStart)
-          }
-          return executed
+          for (const counter of counters) upsert.run(counter.kind, counter.scopeKey, counter.windowStart)
         })
       } catch (error) {
         if (error instanceof FleetSessionError) throw error

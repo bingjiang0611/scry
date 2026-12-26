@@ -19,7 +19,7 @@ import type { FleetLocalMachineProbes } from './fleet-machine'
 import { normalizeFleetRepository } from './fleet-machine'
 import type { FleetScheduleRecord, FleetStore } from './fleet-store'
 import type { FleetSession } from './fleet-session'
-import { FleetSessionError } from './fleet-session'
+import { FleetSessionError, fleetExecutionFailureReason } from './fleet-session'
 import { FleetRouterError, isFleetOutcomeUnknown, type FleetPeerCallRequest, type FleetPeerIdentity } from './fleet-router'
 import type {
   FleetSchedulerLaunchRequest,
@@ -471,7 +471,8 @@ function statusForLifecycle(lifecycle: string): FleetSchedulerRecheckResult['sta
   if (lifecycle === 'failed') return 'failed'
   if (lifecycle === 'cancelled' || lifecycle === 'interrupted') return 'stopped'
   if (lifecycle === 'settled' || lifecycle === 'rolled_back') return 'succeeded'
-  return 'running'
+  if (lifecycle === 'recorded' || lifecycle === 'queued' || lifecycle === 'admitted' || lifecycle === 'dispatched') return 'running'
+  return 'unknown'
 }
 
 // Launch, recheck, and stop control for cross-machine schedule execution. The caller identity is
@@ -662,12 +663,7 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
         throw new FleetRouterError('idempotency_conflict', 'run id was already used with a different launch binding')
       }
       if (existing.status === 'started' && existing.sessionKey && existing.executionRunId) {
-        return {
-          status: 'started',
-          sessionKey: existing.sessionKey,
-          executionRunId: existing.executionRunId,
-          startedAt: existing.startedAt
-        }
+        return observeExecution(existing.executionRunId, existing.sessionKey, existing.startedAt)
       }
       if (existing.status === 'unknown') {
         return { status: 'unknown', reason: 'launch_outcome_unknown', sessionKey: existing.sessionKey, executionRunId: existing.executionRunId }
@@ -700,13 +696,9 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
     }
     if (!insertReceipt(db, receipt)) {
       const raced = readReceipt(db, binding.runId)
-      if (raced && raced.issuerPeerId === issuerPeerId && raced.fingerprint === fingerprint && raced.status === 'started') {
-        return {
-          status: 'started',
-          sessionKey: raced.sessionKey,
-          executionRunId: raced.executionRunId,
-          startedAt: raced.startedAt
-        }
+      if (raced && raced.issuerPeerId === issuerPeerId && raced.fingerprint === fingerprint &&
+          raced.status === 'started' && raced.executionRunId && raced.sessionKey) {
+        return observeExecution(raced.executionRunId, raced.sessionKey, raced.startedAt)
       }
       throw new FleetRouterError('idempotency_conflict', 'run id is already launching')
     }
@@ -728,20 +720,20 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
     }
     try {
       const created = await session.request(createRequest, caller)
-      const startedAt = clock()
+      // The provider may already have settled or failed synchronously during the initial pump.
+      const accepted = session.createReceipt(createRequest.clientRequestId, caller)
+      if (accepted.status !== 'accepted' || accepted.sessionKey !== created.session.sessionKey || !accepted.runId) {
+        throw new FleetSessionError('execution_not_recorded', 'Missing accepted first-run receipt')
+      }
+      const acceptedAt = clock()
       updateReceipt(db, binding.runId, {
         status: 'started',
         sessionKey: created.session.sessionKey,
-        executionRunId: created.session.activeRunId,
-        startedAt,
-        updatedAt: startedAt
+        executionRunId: accepted.runId,
+        startedAt: acceptedAt,
+        updatedAt: acceptedAt
       })
-      return {
-        status: 'started',
-        sessionKey: created.session.sessionKey,
-        executionRunId: created.session.activeRunId,
-        startedAt
-      }
+      return observeExecution(accepted.runId, created.session.sessionKey, acceptedAt)
     } catch (error) {
       if (error instanceof FleetSessionError) {
         const definite = [
@@ -845,24 +837,7 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
         unknownOnFailure: true,
         idempotencyKey: `launch:${request.runId}`
       })
-      if (!isRecord(raw)) return { status: 'unknown', reason: 'launch_reply_malformed' }
-      if (raw.status === 'started' && typeof raw.sessionKey === 'string' && typeof raw.executionRunId === 'string') {
-        return {
-          status: 'started',
-          sessionKey: raw.sessionKey,
-          executionRunId: raw.executionRunId,
-          ...(typeof raw.startedAt === 'number' ? { startedAt: raw.startedAt } : {})
-        }
-      }
-      if (raw.status === 'unknown') {
-        return {
-          status: 'unknown',
-          reason: typeof raw.reason === 'string' ? raw.reason : 'launch_unknown',
-          ...(typeof raw.sessionKey === 'string' ? { sessionKey: raw.sessionKey } : {}),
-          ...(typeof raw.executionRunId === 'string' ? { executionRunId: raw.executionRunId } : {})
-        }
-      }
-      return { status: 'unknown', reason: 'launch_reply_unrecognized' }
+      return parseExecutionResult(raw, 'launch')
     } catch (error) {
       if (isFleetOutcomeUnknown(error)) return { status: 'unknown', reason: 'launch_outcome_unknown' }
       if (error instanceof FleetRouterError) return { status: 'not_started', reason: error.code }
@@ -880,27 +855,40 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
     receipts: () => listReceipts(db)
   }
 
-  async function recheckReceipt(receipt: FleetRuntimeLaunchReceipt): Promise<FleetSchedulerRecheckResult> {
+  // A receipt proves acceptance and preserves the first execution id. Only the ledger
+  // can say whether that execution already ended or was refused before admission.
+  function observeExecution(
+    executionRunId: string, sessionKey: string | null, acceptedAt?: number | null
+  ): FleetSchedulerLaunchResult {
+    const binding = { executionRunId, sessionKey }
+    let state
+    try { state = session.runState(executionRunId) } catch {
+      return { ...binding, status: 'unknown', reason: 'execution_state_unavailable' }
+    }
+    if (!state) return { ...binding, status: 'unknown', reason: 'execution_not_found' }
+    if (state.runId !== executionRunId || (sessionKey && state.sessionKey && sessionKey !== state.sessionKey)) {
+      return { ...binding, status: 'unknown', reason: 'binding_conflict' }
+    }
+    const status = statusForLifecycle(state.lifecycle)
+    const identity = { executionRunId, sessionKey: state.sessionKey ?? sessionKey }
+    if (status === 'unknown') return { ...identity, status, reason: 'execution_unknown' }
+    if (status === 'running') {
+      return acceptedAt === undefined ? { ...identity, status } : { ...identity, status: 'started', startedAt: acceptedAt }
+    }
+    return {
+      ...identity,
+      status,
+      startedAt: state.admittedAt ?? null,
+      ...(status === 'failed' ? { reason: fleetExecutionFailureReason(state.failureReason) } : {}),
+      ...(state.settledAt !== null ? { endedAt: state.settledAt } : {})
+    }
+  }
+
+  function recheckReceipt(receipt: FleetRuntimeLaunchReceipt): FleetSchedulerRecheckResult {
     if (!receipt.executionRunId) {
       return { status: 'not_started', reason: 'execution_not_recorded', sessionKey: receipt.sessionKey }
     }
-    const state = session.runState(receipt.executionRunId)
-    if (!state) {
-      return { status: 'unknown', reason: 'execution_not_found', sessionKey: receipt.sessionKey, executionRunId: receipt.executionRunId }
-    }
-    if (!TERMINAL_LIFECYCLES.has(state.lifecycle)) {
-      return {
-        status: 'running',
-        sessionKey: state.sessionKey ?? receipt.sessionKey,
-        executionRunId: state.runId
-      }
-    }
-    return {
-      status: statusForLifecycle(state.lifecycle),
-      sessionKey: state.sessionKey ?? receipt.sessionKey,
-      executionRunId: state.runId,
-      ...(state.settledAt !== null ? { endedAt: state.settledAt } : {})
-    }
+    return observeExecution(receipt.executionRunId, receipt.sessionKey)
   }
 
   async function recheckRun(run: ScheduleRun): Promise<FleetSchedulerRecheckResult> {
@@ -916,26 +904,16 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
       if (run.sessionKey) payload.sessionKey = run.sessionKey
       try {
         const raw = await deps.callPeer(machineId, { op: 'runtime.launch.recheck', payload })
-        return parseRecheckResult(raw)
+        return parseExecutionResult(raw, 'recheck', run)
       } catch (error) {
         const code = error instanceof FleetRouterError ? error.code : 'recheck_failed'
         return { status: 'unknown', reason: `recheck_remote:${code}` }
       }
     }
     const receipt = readReceipt(db, run.id)
-    if (receipt) return await recheckReceipt(receipt)
+    if (receipt) return recheckReceipt(receipt)
     if (!run.runId) return { status: 'not_started', reason: 'execution_not_recorded' }
-    const state = session.runState(run.runId)
-    if (!state) return { status: 'not_started', reason: 'execution_not_found' }
-    if (!TERMINAL_LIFECYCLES.has(state.lifecycle)) {
-      return { status: 'running', sessionKey: state.sessionKey ?? run.sessionKey, executionRunId: state.runId }
-    }
-    return {
-      status: statusForLifecycle(state.lifecycle),
-      sessionKey: state.sessionKey ?? run.sessionKey,
-      executionRunId: state.runId,
-      ...(state.settledAt !== null ? { endedAt: state.settledAt } : {})
-    }
+    return observeExecution(run.runId, run.sessionKey)
   }
 
   function stopOutcomeAfterRequest(
@@ -1082,7 +1060,7 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
       if (parsed.sessionKey !== undefined && receipt.sessionKey !== null && receipt.sessionKey !== parsed.sessionKey) {
         throw new FleetRouterError('binding_conflict', 'recheck sessionKey does not match the launch receipt')
       }
-      return await recheckReceipt(receipt)
+      return recheckReceipt(receipt)
     }
     if (op === 'runtime.launch.stop') {
       const parsed = parseStopPayload(payload)
@@ -1099,22 +1077,36 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
   }
 }
 
-function parseRecheckResult(raw: unknown): FleetSchedulerRecheckResult {
-  if (!isRecord(raw)) return { status: 'unknown', reason: 'recheck_reply_malformed' }
+function parseExecutionResult(
+  raw: unknown, operation: 'launch' | 'recheck', expected?: ScheduleRun
+): FleetSchedulerLaunchResult {
+  if (!isRecord(raw)) return { status: 'unknown', reason: `${operation}_reply_malformed` }
   const status = raw.status
-  if (
-    status !== 'started' && status !== 'running' && status !== 'succeeded' && status !== 'failed' &&
-    status !== 'stopped' && status !== 'not_started' && status !== 'unknown'
-  ) {
-    return { status: 'unknown', reason: 'recheck_reply_unrecognized' }
+  const sessionKey = safeText(raw.sessionKey, 512)
+  const executionRunId = safeText(raw.executionRunId, 512)
+  if ((expected?.sessionKey && sessionKey && expected.sessionKey !== sessionKey) ||
+      (expected?.runId && executionRunId && expected.runId !== executionRunId)) {
+    return { status: 'unknown', reason: 'binding_conflict' }
   }
+  if (status === 'unknown' || (operation === 'recheck' && status === 'not_started')) {
+    return {
+      status,
+      reason: status === 'not_started' ? 'execution_not_recorded' : `${operation}_unknown`,
+      ...(sessionKey ? { sessionKey } : {}),
+      ...(executionRunId ? { executionRunId } : {})
+    }
+  }
+  if (status !== 'started' && status !== 'running' && status !== 'succeeded' && status !== 'failed' && status !== 'stopped') {
+    return { status: 'unknown', reason: `${operation}_reply_unrecognized` }
+  }
+  if (!sessionKey || !executionRunId) return { status: 'unknown', reason: `${operation}_reply_malformed` }
   return {
     status,
-    ...(typeof raw.sessionKey === 'string' ? { sessionKey: raw.sessionKey } : {}),
-    ...(typeof raw.executionRunId === 'string' ? { executionRunId: raw.executionRunId } : {}),
-    ...(typeof raw.startedAt === 'number' ? { startedAt: raw.startedAt } : {}),
+    sessionKey,
+    executionRunId,
+    ...(typeof raw.startedAt === 'number' || raw.startedAt === null ? { startedAt: raw.startedAt } : {}),
     ...(typeof raw.endedAt === 'number' ? { endedAt: raw.endedAt } : {}),
-    ...(typeof raw.reason === 'string' ? { reason: raw.reason } : {})
+    ...(status === 'failed' ? { reason: fleetExecutionFailureReason(raw.reason) } : {})
   }
 }
 

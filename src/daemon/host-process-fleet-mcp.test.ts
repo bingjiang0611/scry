@@ -183,6 +183,29 @@ describe('scheduled agent uses the daemon built-in MCP endpoint for fleet tools'
       expect(listed.isError, JSON.stringify(listed.value)).toBe(false)
       expect((listed.value.schedules as Array<{ id: string }> | undefined)?.some((item) => item.id === schedule.id)).toBe(true)
 
+      // Codex default constrains the OS sandbox. A fallback that loses it must not run unattended.
+      expect(projected).toMatchObject({ provider: 'codex', permissionMode: 'default' })
+      const draft = agentScheduleDraft({
+        localId, workspace: daemon.workspace, name: 'Permission check', prompt: marker, at: Date.now() + 3_600_000
+      })
+      const wider = { provider: 'claude' as const, model: 'smoke-model' }
+      const clientRequestId = `${marker}-guarded`
+      const refused = parseToolResult(await toolCall(endpoint, 'scry_schedule_create', {
+        clientRequestId, draft: { ...draft, models: { ...draft.models, fallbacks: [wider] } }
+      }))
+      expect(refused).toMatchObject({ isError: true, value: { code: 'permission_wider_than_caller' } })
+      const direct = parseToolResult(await toolCall(endpoint, 'scry_session_create', {
+        clientRequestId, machineId: localId, model: wider,
+        workspace: { kind: 'path', path: daemon.workspace }, prompt: marker
+      }))
+      expect(direct).toMatchObject({ isError: true, value: { code: 'permission_wider_than_caller' } })
+      const allowed = parseToolResult(await toolCall(endpoint, 'scry_schedule_create', { clientRequestId, draft }))
+      expect(allowed).toMatchObject({ isError: false, value: { schedule: { models: draft.models } } })
+      const storedPlan = await daemon.localOp('fleetDesktop', 'request', [{
+        op: 'schedule.get', scheduleId: (allowed.value.schedule as Schedule).id
+      }])
+      expect(storedPlan.result.schedule.models).toEqual(draft.models)
+
       const notified = parseToolResult(await toolCall(endpoint, 'scry_schedule_notify', { summary: 'scheduled check passed' }))
       expect(notified.isError, JSON.stringify(notified.value)).toBe(false)
       expect(notified.value).toEqual({ status: 'notified', notificationId: expect.stringMatching(/^ntf_/) })

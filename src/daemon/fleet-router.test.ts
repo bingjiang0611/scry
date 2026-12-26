@@ -947,15 +947,17 @@ describe('fleet router remote session forwarding', () => {
     const lookup = async (key: string) => ({ machineId: 'mac2', cwd: key === 'mine' ? '/repo/mine' : '/repo/other' })
     const mac1 = makeRouter('mac1', net, { resolveSessionMachine: async () => 'mac2', lookupSession: lookup })
     const mac2 = makeRouter('mac2', net, { lookupSession: lookup })
-    const port = mac1.router.portFor(sourceOf(mcp()))
+    const proof = { callerProvider: 'claude', permissionMode: 'default' } as const
+    const port = mac1.router.portFor(sourceOf({ ...mcp(), ...proof }))
     await expect(port.request({ op: 'session.send', sessionKey: 'mine', message: 'hi', clientRequestId: 'm1' })).resolves.toMatchObject({ handled: 'executor', source: 'peer' })
     expect(mac2.calls[0].context.proxy).toMatchObject({ surface: 'mcp', workspace: WORKSPACE, hop: 1 })
     expect(mac2.calls[0].context.authority.agent).toMatchObject({ sessionKey: 'sess-1', runId: 'run-1', hop: 1 })
+    expect(mac2.calls[0].context.authority).toMatchObject(proof)
     await expectFleetError(port.request({ op: 'session.send', sessionKey: 'other-workspace', message: 'hi', clientRequestId: 'm2' }), 'workspace_not_allowed')
     expect(mac2.calls).toHaveLength(1)
 
     const maxed = mcp('mac1', undefined, { ...CALLER, hop: 3 })
-    const maxedPort = mac1.router.portFor(sourceOf(maxed))
+    const maxedPort = mac1.router.portFor(sourceOf({ ...maxed, ...proof }))
     await expectFleetError(maxedPort.request({ op: 'session.send', sessionKey: 'mine', message: 'hi', clientRequestId: 'm3' }), 'hop_limit_exceeded')
     expect(mac1.transport.calls).toHaveLength(1)
   })
@@ -1133,6 +1135,56 @@ function replyError(reply: unknown, code: string): void {
 }
 
 describe('fleet router inbound fleetPeer RPC', () => {
+  it('refuses old MCP follow-ups without provider or mode while keeping remote reads available', async () => {
+    const net = network()
+    const source = makeRouter('mac1', net)
+    const target = makeRouter('mac2', net, {
+      lookupSession: async () => ({ machineId: 'mac2', cwd: WORKSPACE.cwd })
+    })
+    const send = { op: 'session.send', machineId: 'mac2', sessionKey: 'owned', message: 'follow', clientRequestId: 'c1' }
+    await expectFleetError(source.router.callPeer('mac2', { op: send.op, payload: send, authority: mcp() }),
+      'cross_provider_permission_unsupported')
+    expect(source.transport.calls).toHaveLength(0)
+    for (const proof of [{ permissionMode: 'default' }, { callerProvider: 'claude' }, {}]) {
+      replyError(await target.transport.deliver('mac1', envelope('old', send.op, send, mcpProxy(proof))),
+        'cross_provider_permission_unsupported')
+    }
+    expect(target.calls).toHaveLength(0)
+    const read = { op: 'session.read', machineId: 'mac2', sessionKey: 'owned' }
+    await expect(target.transport.deliver('mac1', envelope('read', read.op, read, mcpProxy())))
+      .resolves.toMatchObject({ ok: true })
+  })
+
+  it('checks MCP permission effects before forwarding and at the paired session creator', async () => {
+    const net = network()
+    const source = makeRouter('mac1', net)
+    const target = makeRouter('mac2', net)
+    const authority = { ...mcp(), callerProvider: 'opencode' as const, permissionMode: 'default' as const }
+    const port = source.router.portFor(sourceOf(authority))
+    const wider = {
+      op: 'session.create' as const, clientRequestId: 's1', machineId: 'mac2',
+      workspace: { kind: 'path' as const, path: WORKSPACE.cwd },
+      model: { provider: 'codex' as const, model: 'm' }, prompt: 'task'
+    }
+    await expectFleetError(port.request(wider), 'permission_wider_than_caller')
+    await expectFleetError(port.request({ ...wider, callerProvider: 'codex' } as never), 'invalid_request')
+    expect(source.transport.calls).toHaveLength(0)
+
+    const compatible = { ...wider, model: { provider: 'qoder' as const, model: 'm' } }
+    for (const proof of [{ permissionMode: 'default' }, { callerProvider: 'opencode' }, {}]) {
+      replyError(await target.transport.deliver('mac1', envelope('old', compatible.op, compatible, mcpProxy(proof))),
+        'cross_provider_permission_unsupported')
+    }
+    const trusted = mcpProxy({ callerProvider: 'opencode', permissionMode: 'default' })
+    replyError(await target.transport.deliver('mac1', envelope('wide', wider.op, wider, trusted)),
+      'permission_wider_than_caller')
+    expect(target.calls).toHaveLength(0)
+
+    await expect(port.request(compatible)).resolves.toMatchObject({ handled: 'executor', source: 'peer' })
+    expect(target.calls).toHaveLength(1)
+    expect(target.calls[0].context.authority).toMatchObject({ callerProvider: 'opencode', permissionMode: 'default' })
+  })
+
   it('routes machine/sync/claim RPC strictly by prefix to their modules', async () => {
     const net = network()
     const h = makeRouter('mac1', net)

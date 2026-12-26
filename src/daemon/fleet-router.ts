@@ -24,6 +24,7 @@ import {
   fleetNotificationVisible,
   fleetRemoteSessionRowVisible,
   fleetScheduleRowVisible,
+  fleetSessionPermissionDenial,
   fleetSessionRowVisible,
   validateFleetRemoteSessionListPage,
   forwardedCallerFromAuthority,
@@ -385,14 +386,18 @@ function remotePeer(deps: FleetRouterDeps, peerId: string): FleetTransportPeer {
   return peer
 }
 
-function proxyClaimFor(authority: FleetCallerAuthority): FleetForwardedCaller {
+function proxyClaimFor(authority: FleetCallerAuthority, op: FleetRequest['op']): FleetForwardedCaller {
   if (authority.agent) {
     const maxHop = authority.maxHop ?? SESSION_MESSAGING_LIMITS.maxHop
     if (authority.agent.hop + 1 > maxHop) {
       throw new FleetRouterError('hop_limit_exceeded', 'forwarding this caller would exceed the hop limit')
     }
   }
-  return forwardedCallerFromAuthority(authority)
+  const claim = forwardedCallerFromAuthority(authority)
+  if (authority.surface === 'mcp' && (op === 'session.create' || op === 'session.send')) {
+    claim.callerProvider = authority.callerProvider
+  }
+  return claim
 }
 
 async function resolveLookups(
@@ -870,7 +875,7 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
       id: randomUUID(),
       op: request.op,
       payload: request,
-      proxy: proxyClaimFor(authority)
+      proxy: proxyClaimFor(authority, request.op)
     }
     const inflightKey = mutation.idempotencyKey === undefined
       ? undefined
@@ -980,7 +985,9 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
         throw new FleetRouterError('invalid_request', (error as Error).message)
       }
       if (parsed.op !== request.op) throw new FleetRouterError('invalid_request', 'op does not match the proxied request')
-      proxy = proxyClaimFor(request.authority)
+      const denial = fleetSessionPermissionDenial(request.authority, parsed)
+      if (denial) throw new FleetRouterError(denial.code, denial.message)
+      proxy = proxyClaimFor(request.authority, parsed.op)
     } else {
       throw new FleetRouterError('unknown_op', `unknown fleet op: ${request.op}`)
     }

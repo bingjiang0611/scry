@@ -85,7 +85,7 @@ describe('fleet policy authorities', () => {
 
 describe('fleet policy request authorization', () => {
   it('lets MCP callers manage every business op inside their workspace', () => {
-    const authority = mcp()
+    const authority = { ...mcp(), callerProvider: 'pi' as const, permissionMode: 'full_access' as const }
     const results = [
       authorize(authority, { op: 'machine.list' }),
       authorize(authority, { op: 'machine.select', placement: { mode: 'prefer', machineIds: ['mac2'] }, workspace: { kind: 'machine_paths', paths: { mac2: '/repo/mine' } } }),
@@ -95,6 +95,20 @@ describe('fleet policy request authorization', () => {
       authorize(authority, { op: 'notification.list' })
     ]
     for (const result of results) expect(result.ok).toBe(true)
+  })
+
+  it('requires known provider effects for MCP creation even under the same permission label', () => {
+    const create = {
+      op: 'session.create' as const, clientRequestId: 'create', machineId: 'mac1',
+      workspace: { kind: 'path' as const, path: WORKSPACE.cwd },
+      model: { provider: 'claude' as const, model: 'm' }, prompt: 'hello'
+    }
+    expect(authorize(mcp(), create)).toMatchObject({ ok: false, code: 'cross_provider_permission_unsupported' })
+    expect(authorize({ ...mcp(), callerProvider: 'codex', permissionMode: 'default' }, create))
+      .toMatchObject({ ok: false, code: 'permission_wider_than_caller' })
+    expect(authorize({ ...mcp(), callerProvider: 'qoder', permissionMode: 'auto_review' }, create))
+      .toMatchObject({ ok: false, code: 'permission_wider_than_caller' })
+    expect(authorize({ ...mcp(), callerProvider: 'opencode', permissionMode: 'default' }, create).ok).toBe(true)
   })
 
   it('rejects cross-workspace targets, including repository and path mappings', () => {
@@ -118,7 +132,7 @@ describe('fleet policy request authorization', () => {
   })
 
   it('scopes MCP session lists to the caller workspace and refuses remote listing', () => {
-    const authority = mcp()
+    const authority = { ...mcp(), callerProvider: 'claude' as const, permissionMode: 'default' as const }
     const scoped = authorize(authority, { op: 'session.list', limit: 5 })
     expect(scoped).toMatchObject({ ok: true, request: { op: 'session.list', scope: 'workspace', cwd: '/repo/mine', limit: 5 } })
     expect(authorize(authority, { op: 'session.list', cwd: '/repo/mine/sub' }).ok).toBe(true)
@@ -255,7 +269,9 @@ describe('fleet policy forwarded caller ceiling', () => {
     expect(createForwardedAuthority({ ...claim, agent: { ...claim.agent, hop: 3 } }, { machineId: 'mac2' })).toMatchObject({ ok: false, code: 'hop_limit_exceeded' })
     expect(createForwardedAuthority({ ...claim, agent: { ...claim.agent, hop: 2 } }, { machineId: 'mac2' })).toMatchObject({ ok: true })
     expect(createForwardedAuthority({ ...claim, permissionMode: 'root' }, { machineId: 'mac2' })).toMatchObject({ ok: false, code: 'invalid_authority' })
+    expect(createForwardedAuthority({ ...claim, callerProvider: 'unknown' }, { machineId: 'mac2' })).toMatchObject({ ok: false, code: 'invalid_authority' })
     const desktop = forwardedCallerFromAuthority(createDesktopAuthority({ machineId: 'mac1' }))
+    expect(createForwardedAuthority({ ...desktop, callerProvider: 'codex' }, { machineId: 'mac2' })).toMatchObject({ ok: false, code: 'invalid_authority' })
     expect(createForwardedAuthority({ ...desktop, workspace: WORKSPACE }, { machineId: 'mac2' })).toMatchObject({ ok: false, code: 'invalid_authority' })
     expect(createForwardedAuthority(desktop, { machineId: 'mac2' }).ok).toBe(true)
   })

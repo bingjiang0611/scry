@@ -168,6 +168,7 @@ function makeInstance(
   voterIds: readonly string[] | (() => readonly string[]) = [A, B, C],
   options?: {
     resolveRepository?: (repository: string) => Promise<string>
+    onPump?: (sink: EventSink) => void
     onError?: (error: unknown, context: string) => void
     sync?: { intervalMs?: number }
     /** Shared checkout path, for machines that mount the same canonical workspace directory. */
@@ -226,6 +227,7 @@ function makeInstance(
     localProbes: { observe: async () => observationFor(workspace) },
     execution: {
       sink,
+      prepareTrustGate: () => undefined,
       commit,
       authorizeWorkspace: (cwd) => {
         const canonical = realpathSync(cwd)
@@ -234,7 +236,7 @@ function makeInstance(
       },
       workspaceKeyFor: (cwd) => (cwd ? `dir:${realpathSync(cwd)}` : ''),
       ...(options?.resolveRepository ? { resolveRepository: options.resolveRepository } : {}),
-      pump: () => undefined,
+      pump: () => options?.onPump?.(sink),
       requestRunStop: () => true
     },
     callers,
@@ -1001,6 +1003,79 @@ describe('fleet runtime composition', () => {
     const stopped = await inboundB(A, rpcEnvelope('r12', 'runtime.launch.stop', { version: 1, runId, scheduleId, reason: 'user stop' }))
     expect(stopped).toMatchObject({ ok: true, result: { status: 'accepted' } })
   })
+
+  it.each(['reply', 'lost reply', 'private reason', 'missing execution id'])(
+    'reconciles an immediate remote rejection without another launch (%s)', async (scenario) => {
+      const clock: Clock = { now: 1_710_000_000_000 }
+      const network = makeNetwork([A, B])
+      const a = makeInstance(network, A, clock, [A, B])
+      const secret = '/private/fixture/secret-config'
+      const reason = scenario === 'private reason' ? secret : 'trust_gate_rejected'
+      let executionRunId: string | undefined
+      const b = makeInstance(network, B, clock, [A, B], {
+        onPump(sink) {
+          const event = sink.listEvents().find((item) => item.type === 'run.intent_recorded')
+          if (!event?.runId) throw new Error('missing execution')
+          executionRunId = event.runId
+          recordTerminalWithSink(sink, () => clock.now, {
+            runId: event.runId, step: 'failed', reason, detail: secret, delivery: 'not_sent'
+          })
+        }
+      })
+      const port = a.runtime.desktopPort
+      const { schedule } = await port.request({
+        op: 'schedule.create', clientRequestId: 'early-failure',
+        draft: {
+          name: 'early rejection', prompt: 'check workspace',
+          trigger: { kind: 'once', at: clock.now + 60_000 },
+          workspace: { kind: 'machine_paths', paths: { [A]: a.workspace, [B]: b.workspace } },
+          placement: { mode: 'prefer', machineIds: [B] },
+          models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+          notification: { policy: 'failure', channels: ['desktop'] }, overlap: 'skip', dependsOn: []
+        }
+      })
+      await a.runtime.sync()
+      const inbound = network.inbound(B)
+      let original: unknown
+      network.endpoints.get(B)!.handler = async (peer, message) => {
+        const reply = await inbound(peer, message)
+        if ((message as { op?: string }).op === 'runtime.launch.start') {
+          original = message
+          if (scenario === 'missing execution id') {
+            const frame = reply as { result: Record<string, unknown> }
+            return { ...frame, result: { ...frame.result, executionRunId: undefined } }
+          }
+        }
+        return reply
+      }
+      if (scenario === 'lost reply') network.dropNextReply('runtime.launch.start')
+      const request = { op: 'schedule.run', scheduleId: schedule.id, clientRequestId: 'run-once' } as const
+      const { run } = await port.request(request)
+      expect(executionRunId).toEqual(expect.any(String))
+      expect(b.sink.getRun(executionRunId!)?.lifecycle).toBe('failed')
+      const expected = {
+        id: run.id, runId: executionRunId, machineId: B, status: 'failed', startedAt: null,
+        endedAt: clock.now, error: scenario === 'private reason' ? 'execution_failed' : reason
+      }
+      if (scenario === 'lost reply' || scenario === 'missing execution id') {
+        expect(run.status).toBe('unknown')
+        clock.now += 6_000
+        await a.runtime.tick()
+      } else {
+        expect(run).toMatchObject(expected)
+      }
+      const page = await port.request({ op: 'schedule.history', scheduleId: schedule.id })
+      expect(page.runs).toMatchObject([expected])
+      expect((await port.request(request)).run).toEqual(page.runs[0])
+      const retry = await inbound(A, original)
+      expect(retry).toMatchObject({ ok: true, result: {
+        status: 'failed', executionRunId, sessionKey: page.runs[0].sessionKey, reason: expected.error, startedAt: null
+      } })
+      expect(JSON.stringify({ retry, page, notifications: a.notifications })).not.toContain(secret)
+      expect(a.sink.listEvents().filter((item) => item.type === 'run.intent_recorded')).toHaveLength(0)
+      expect(b.sink.listEvents().filter((item) => item.type === 'run.intent_recorded')).toHaveLength(1)
+    }
+  )
 
   it('keeps a schedule run active after an accepted stop until recheck observes the terminal execution', async () => {
     const clock: Clock = { now: 1_710_000_000_000 }

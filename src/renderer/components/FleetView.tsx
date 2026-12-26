@@ -275,7 +275,11 @@ export function FleetScheduleNotice({
     const manual = manualRun?.result
     if (!manual) return null
     const run = manual.ok ? manual.value : null
-    if (!run || run.status === 'unknown') {
+    const rejected = !manual.ok && manual.code === 'model_permission_unsupported'
+    if (rejected) {
+      tone = 'bad'
+      text = copy.errors.modelPermission
+    } else if (!run || run.status === 'unknown') {
       tone = 'warn'
       text = copy.card.runUnconfirmed(name)
     } else {
@@ -283,7 +287,7 @@ export function FleetScheduleNotice({
       text = copy.card.runResult(name, copy.history.statuses[run.status])
     }
     const reason = manual.ok ? manual.value.error : manual.error
-    if (reason) text += ` ${copy.history.error(reason)}`
+    if (reason && !rejected) text += ` ${copy.history.error(reason)}`
   } else {
     ({ tone, text } = notice)
   }

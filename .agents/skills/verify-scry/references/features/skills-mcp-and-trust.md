@@ -18,6 +18,7 @@
 - 真实 App/IPC：`npm run build && node scripts/electron-security-smoke.mjs --dev-unified-conversation-only`，并用临时 cwd 放项目 Skill/MCP 配置，核对清单来自 Provider 真实发现。
 - 核对副作用：项目 MCP 修改后 Provider 会话配置确实变化；MCP 测试/认证后的状态持久化，重启仍正确；失败不写成成功。
 - 信任指纹变化、canonical cwd 变化或 executable 被替换时必须重新校验并禁止复用旧授权；校验失败才拒绝执行，校验通过可按政策自动放行并标 `source: auto`，不能显示成用户批准。
+- 跑 `src/daemon/orchestration-trust-gate.test.ts`。核对受理之后工具入口或父目录的符号链接改变、PATH 前序目录新增同名工具、原来缺失的命令出现时，旧请求拒绝派发。配置与目标都不变时仍可复用已核验的结果。
 - 分别看支持、unsupported、读取失败、来源为空、live 未捕获或只有配置的 MCP。
 
 ## Gotchas

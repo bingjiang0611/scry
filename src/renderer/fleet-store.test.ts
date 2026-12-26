@@ -236,6 +236,19 @@ describe('fleet store availability and loading', () => {
 })
 
 describe('fleet schedule actions', () => {
+  it('explains why a scheduled model needs a different permission without retrying', async () => {
+    request.mockRejectedValue(new Error("Error invoking remote method 'fleet:request': Error: model_permission_unsupported"))
+    await expect(createFleetSchedule(draftFixture())).resolves.toMatchObject({
+      ok: false, error: expect.stringContaining('请更换首选模型或备用模型')
+    })
+    setFleetLocale('en')
+    await expect(createFleetSchedule(draftFixture())).resolves.toMatchObject({
+      ok: false, error: expect.stringContaining('preferred or fallback model')
+    })
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(fleetSnapshot().busy.create).toBeFalsy()
+  })
+
   it('lists, filters and pages schedules with cursor de-duplication', async () => {
     const active = scheduleFixture({ id: 'sch_a', name: 'A' })
     const paused = scheduleFixture({ id: 'sch_p', name: 'P', state: 'paused' })

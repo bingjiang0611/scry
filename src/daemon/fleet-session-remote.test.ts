@@ -7,6 +7,7 @@ import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonica
 import { LOCAL_USER_ACTOR } from '../host-runtime/orchestration/types'
 import type { AgentCallerIdentity } from '../shared/session-messaging'
 import type { FleetSessionSummary } from '../shared/fleet'
+import { isProviderId } from '../shared/provider'
 import type { SessionLedger } from '../main/remote/session-ledger'
 import { RemoteDispatcher } from '../main/remote/remote-dispatcher'
 import { createMcpAuthority } from './fleet-policy'
@@ -69,6 +70,10 @@ function seedRun(instance: Instance, sessionKey: string, runId: string, permissi
     type: 'session.create', commandId: `seed:${sessionKey}`, actor: LOCAL_USER_ACTOR, scope: 'local', at: 1_700_000_000_000,
     payload: create, payloadSha256: sha256Hex(canonicalJson(create))
   } as never).kind).toBe('accepted')
+  submitRun(instance, sessionKey, runId, permissionMode)
+}
+
+function submitRun(instance: Instance, sessionKey: string, runId: string, permissionMode: string): void {
   const submit = {
     runId, sessionKey, provider: 'claude', profile: null, cwd: instance.workspace,
     promptPreview: 'caller run', userTextPreview: 'caller run', claimMode: 'immediate', permissionMode
@@ -119,6 +124,7 @@ function makeInstance(network: TestNetwork, id: string, peerAuthorized: string):
     }) },
     execution: {
       sink, commit,
+      prepareTrustGate: () => undefined,
       authorizeWorkspace: (cwd) => {
         const canonical = realpathSync(cwd)
         if (canonical !== workspace && canonical !== other) throw new Error('workspace not authorized')
@@ -136,8 +142,11 @@ function makeInstance(network: TestNetwork, id: string, peerAuthorized: string):
       mcp: ({ caller }) => {
         const entry = active.get(`${caller.sessionKey}:${caller.runId}`)
         if (!entry) return null
+        const provider = sink.getRun(caller.runId)?.provider
+        if (!isProviderId(provider)) return null
         return createMcpAuthority({
           caller,
+          callerProvider: provider,
           workspace: { key: workspaceKeyForCwd(entry.workspaceCwd), cwd: entry.workspaceCwd, repository: REPO },
           machineId: id,
           permissionMode: entry.permissionMode
@@ -152,6 +161,47 @@ function makeInstance(network: TestNetwork, id: string, peerAuthorized: string):
 }
 
 describe('fleet session cross-machine ownership through the real runtime', () => {
+  it.each(['auto_accept_edits', 'default'] as const)('rechecks remote follow-up permissions for Qoder %s', async (initial) => {
+    const network = new TestNetwork()
+    network.add(A); network.add(B)
+    const a = makeInstance(network, A, `peer:${B}`)
+    const b = makeInstance(network, B, `peer:${A}`)
+    const creator = {
+      sessionKey: 'source', providerSessionKey: 'native-source', runId: 'first', hop: 0, grantId: 'grant'
+    }
+    seedRun(a, creator.sessionKey, creator.runId, initial)
+    a.active.set('source:first', { workspaceCwd: a.workspace, permissionMode: initial })
+    const { session } = await a.runtime.mcpPort({ caller: creator }).request({
+      op: 'session.create', machineId: B, clientRequestId: 'create-owned',
+      workspace: { kind: 'git_repo', repository: REPO },
+      model: { provider: 'qoder', model: 'qoder-test' }, prompt: 'First task'
+    })
+    const sessionKey = session.sessionKey
+    expect(b.sink.getRun(session.activeRunId!)).toMatchObject({ provider: 'qoder', permissionMode: initial })
+    recordTerminalWithSink(a.sink, () => 1_700_000_000_002, { runId: 'first', step: 'cancelled', reason: 'finished' })
+    a.active.delete('source:first')
+    submitRun(a, creator.sessionKey, 'next', 'auto_review')
+    a.active.set('source:next', { workspaceCwd: a.workspace, permissionMode: 'auto_review' })
+    const current = a.runtime.mcpPort({ caller: { ...creator, runId: 'next' } })
+    const result = await current.request({
+      op: 'session.send', machineId: B, sessionKey, message: 'Second task', clientRequestId: 'follow-owned'
+    })
+    const runs = b.sink.listSessionRunsAfter(sessionKey, 0)
+    if (initial === 'auto_accept_edits') {
+      expect(result).toMatchObject({ status: 'rejected', code: 'permission_wider_than_caller' })
+      expect(runs.map((run) => run.runId)).toEqual([session.activeRunId])
+    } else {
+      expect(result).toMatchObject({ status: 'accepted', delivery: 'queued' })
+      expect(runs).toHaveLength(2)
+      expect(runs.find((run) => run.parentRunId === 'next')).toMatchObject({ provider: 'qoder', permissionMode: 'default' })
+    }
+    await expect(current.request({ op: 'session.read', machineId: B, sessionKey }))
+      .resolves.toMatchObject({ session: { sessionKey, machineId: B } })
+    await expect(current.request({ op: 'session.interrupt', machineId: B, sessionKey, runId: session.activeRunId! }))
+      .resolves.toMatchObject({ status: 'accepted' })
+    expect(b.sink.getRun(session.activeRunId!)?.stopState).toBe('requested')
+  })
+
   it('lets an active MCP caller create on another machine, then read/wait/send/interrupt its own session without a local caller', async () => {
     const network = new TestNetwork()
     network.add(A); network.add(B)

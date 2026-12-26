@@ -1,12 +1,13 @@
 import 'reflect-metadata'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FleetRequest, FleetSessionReadPage, FleetScheduleRunPage, Schedule, ScheduleDraft, ScheduleRun } from '../shared/fleet'
 import { cleanupTempDirs, tempDir } from './host-process.fixtures'
 import { startTestDaemon, type TestDaemon } from './host-process.harness'
 
 afterEach(cleanupTempDirs)
+afterEach(() => vi.unstubAllEnvs())
 
 function localDraft(localId: string, workspace: string, name: string) {
   return {
@@ -97,6 +98,73 @@ describe('production daemon host fleet scheduled execution', () => {
     }
     throw new Error('local machine did not become available')
   }
+
+  it('keeps the local fleet permission when remote runs are configured for full access', async () => {
+    const root = tempDir()
+    const inputsFile = join(root, 'smoke-inputs.jsonl')
+    vi.stubEnv('SCRY_REMOTE_PERMISSION_MODE', 'full_access')
+    vi.stubEnv('SCRY_ELECTRON_SMOKE_INPUTS', inputsFile)
+    const daemon = await startTestDaemon({ root })
+    try {
+      const localId = daemon.host.fleet!.localId
+      await waitForAvailableMachine(daemon, localId)
+      const created = await daemon.localOp('fleetDesktop', 'request', [{
+        op: 'schedule.create', clientRequestId: 'desktop-create',
+        draft: onceDraft(localId, daemon.workspace, 'local mode', 'native composer complete local-mode', Date.now() + 120_000)
+      }])
+      expect(created.error).toBeUndefined()
+      const scheduleId = (created.result as { schedule: Schedule }).schedule.id
+      const reply = await daemon.localOp('fleetDesktop', 'request', [{
+        op: 'schedule.run', clientRequestId: 'desktop-run', scheduleId
+      }])
+      expect(reply.error).toBeUndefined()
+      const run = (reply.result as { run: ScheduleRun }).run
+      const sink = daemon.host.orchestrationAuthority!.sink
+      expect(sink.getRun(run.runId!)?.permissionMode).toBe('default')
+      await vi.waitFor(() => expect(sink.getRun(run.runId!)?.lifecycle).toBe('settled'), { timeout: 15_000 })
+      expect(jsonLines(inputsFile)).toMatchObject([{ providerId: 'codex', permissionMode: 'default' }])
+    } finally {
+      await daemon.dispose()
+    }
+  }, 30_000)
+
+  it('retains the execution identity when dispatch immediately fails repository trust', async () => {
+    const daemon = await startTestDaemon()
+    try {
+      const localId = daemon.host.fleet!.localId
+      await waitForAvailableMachine(daemon, localId)
+      mkdirSync(join(daemon.workspace, '.codex'), { recursive: true })
+      writeFileSync(join(daemon.workspace, '.codex', 'config.toml'),
+        '[mcp_servers.fleet_test]\ncommand = "/bin/echo"\n[mcp_servers.fleet_test.env]\nNODE_OPTIONS = "--require=/nonexistent/fleet-test.js"\n')
+      const result = await daemon.localOp('fleetDesktop', 'request', [{
+        op: 'schedule.create', clientRequestId: 'trust-create',
+        draft: onceDraft(localId, daemon.workspace, 'trust gate', 'check trust', Date.now() + 120_000)
+      }])
+      expect(result.error).toBeUndefined()
+      const scheduleId = (result.result as { schedule: Schedule }).schedule.id
+      const reply = await daemon.localOp('fleetDesktop', 'request', [{
+        op: 'schedule.run', clientRequestId: 'trust-run', scheduleId
+      }])
+      expect(reply.error).toBeUndefined()
+      const run = (reply.result as { run: ScheduleRun }).run
+      expect(run.runId).toEqual(expect.any(String))
+      const sink = daemon.host.orchestrationAuthority!.sink
+      expect(sink.getRun(run.runId!)?.lifecycle).toBe('failed')
+      const events = sink.listEvents().filter((event) => event.runId === run.runId)
+      expect(events.find((event) => event.type === 'run.failed')?.payload).toMatchObject({ reason: 'trust_gate_rejected' })
+      expect(events.some((event) => event.type === 'run.admitted')).toBe(false)
+      expect(run).toMatchObject({ status: 'failed', error: 'trust_gate_rejected', startedAt: null, endedAt: expect.any(Number) })
+      const history = await daemon.localOp('fleetDesktop', 'request', [{ op: 'schedule.history', scheduleId }])
+      expect((history.result as FleetScheduleRunPage).runs).toEqual([run])
+      const replay = await daemon.localOp('fleetDesktop', 'request', [{
+        op: 'schedule.run', clientRequestId: 'trust-run', scheduleId
+      }])
+      expect(replay.result).toEqual({ run })
+      expect(sink.listEvents().filter((event) => event.type === 'run.intent_recorded')).toHaveLength(1)
+    } finally {
+      await daemon.dispose()
+    }
+  }, 30_000)
 
   it('runs a due one-time schedule through the real host, provider, orchestrator and session read, and never fakes failure receipts', async () => {
     const root = tempDir()

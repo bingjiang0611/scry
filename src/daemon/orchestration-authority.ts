@@ -26,7 +26,9 @@ import {
   type AppHint,
   type AuthoritySubscribeRuntimeDeps
 } from './orchestration-authority-subscribe'
-import { AuthorityMcpTrustGate } from './orchestration-trust-gate'
+import { AuthorityMcpTrustGate, type AuthorityTrustBaselineLoad, type AuthorityTrustBaselineStore } from './orchestration-trust-gate'
+import { warmShellEnv } from '../main/claude-locate'
+import type { ProviderId } from '../shared/provider'
 import { createRunTranscriptWrites, observeNativeRunTranscript } from './orchestration-run-transcript'
 import { createAuthorityRunTerminalHandler, terminalRecordedSequence } from './orchestration-run-terminal'
 import { createQuotaFailureHook } from './usage-limit-capture'
@@ -61,6 +63,7 @@ export interface DaemonOrchestrationAuthority {
   createSubscribeHandler(deps: AuthoritySubscribeRuntimeDeps): (peer: string, request: SubscribeRequest, signal?: AbortSignal) => Promise<SubscribeResponse>
   recordSessionLineage(input: Parameters<NonNullable<OrchestrationAuthorityHooks['recordSessionLineage']>>[0]): { status: 'recorded' | 'unavailable'; reason?: string }
   recordSessionMetadata(input: Parameters<NonNullable<OrchestrationAuthorityHooks['recordSessionMetadata']>>[0]): { status: 'recorded' | 'unavailable'; reason?: string }
+  prepareTrustGate(runId: string, provider: string | null | undefined, cwd: string | null | undefined): void | (() => void)
   publishHint(event: AppHint): void
   observeNativeTranscript(homeDir: string, run: NativeTranscriptRun): ReturnType<typeof observeNativeRunTranscript> | undefined
   startImport(): void
@@ -95,6 +98,7 @@ export async function attachDaemonOrchestrationAuthority<
   options: AttachDaemonOrchestrationAuthorityOptions<State, Control>
 ): Promise<DaemonOrchestrationAuthority> {
 
+  await warmShellEnv()
   // Maintainer decision (2026-11-20): macOS defaults both fullfsync flags ON.
   const fullfsync = parseOrchestrationFullfsync(options.env) ?? true
   const checkpointFullfsync = true
@@ -184,7 +188,57 @@ function buildAuthorityRuntime<
   const ledgerToCanonical = new Map<string, string>()
   const pendingTranscripts = new Map<string, Promise<Evidence<string>>>()
   const transcriptWrites = createRunTranscriptWrites(sink, options.log)
-  const trustGate = new AuthorityMcpTrustGate()
+  const trustBaselinePrefix = 'mcp-trust-baseline:'
+  const isFleetRun = (runId: string): boolean => {
+    const command = sink.getRun(runId)?.intentCommandId
+    return Boolean(command?.startsWith('fleet-session:run:') || command?.startsWith('fleet-remote-message:'))
+  }
+  const trustBaselineStore: AuthorityTrustBaselineStore = {
+    load: (runId): AuthorityTrustBaselineLoad => {
+      let raw: string | undefined
+      try { raw = sink.getMeta(`${trustBaselinePrefix}${runId}`) } catch { return { state: 'corrupt' } }
+      if (raw === undefined) return { state: 'missing' }
+      try {
+        const parsed = JSON.parse(raw) as Record<string, unknown>
+        if (typeof parsed.providerId !== 'string' || typeof parsed.cwd !== 'string') return { state: 'corrupt' }
+        if (parsed.available === true) {
+          if (typeof parsed.fingerprint !== 'string') return { state: 'corrupt' }
+          return {
+            state: 'found',
+            record: {
+              available: true,
+              providerId: parsed.providerId as ProviderId,
+              cwd: parsed.cwd,
+              fingerprint: parsed.fingerprint
+            }
+          }
+        }
+        if (parsed.available === false) {
+          return {
+            state: 'found',
+            record: {
+              available: false,
+              providerId: parsed.providerId as ProviderId,
+              cwd: parsed.cwd
+            }
+          }
+        }
+        return { state: 'corrupt' }
+      } catch {
+        return { state: 'corrupt' }
+      }
+    },
+    save: (runId, record) => {
+      if (!isFleetRun(runId)) return false
+      db.prepare('INSERT OR IGNORE INTO orch_meta (key, value) VALUES (?, ?)')
+        .run(`${trustBaselinePrefix}${runId}`, JSON.stringify(record))
+      return true
+    },
+    delete: (runId) => {
+      db.prepare('DELETE FROM orch_meta WHERE key = ?').run(`${trustBaselinePrefix}${runId}`)
+    }
+  }
+  const trustGate = new AuthorityMcpTrustGate({ baselineStore: trustBaselineStore })
   const subscribeHub = createAuthoritySubscribeHub(
     sink,
     options.attentionSnapshot ? () => [{ kind: 'attention', snapshot: options.attentionSnapshot!() }] : undefined
@@ -321,7 +375,7 @@ function buildAuthorityRuntime<
         verifyTrustGate: () => {
           const targetCwd = routing.cwd || sink.getRun(canonicalRunId)?.cwd
           const targetProvider = routing.provider || sink.getRun(canonicalRunId)?.provider
-          const checked = trustGate.verify(canonicalRunId, targetProvider, targetCwd)
+          const checked = trustGate.verify(canonicalRunId, targetProvider, targetCwd, { requireBaseline: isFleetRun(canonicalRunId) })
           if (!checked.ok) {
             trustGateDetail = checked.detail
             return checked
@@ -423,6 +477,7 @@ function buildAuthorityRuntime<
 
   return {
     fullfsync, checkpointFullfsync, sink, engine, hooks, recovery, importComplete, subscribeHub,
+    prepareTrustGate: (runId, provider, cwd) => trustGate.prepareIfAbsent(runId, provider, cwd),
     recordSessionLineage: (input) => recordSessionLineage(sink, input, Date.now()),
     recordSessionMetadata: (input) => recordSessionMetadata(sink, input, Date.now()),
     ...createTransportHandlers({ sink, subscribeHub, resolveCanonical }),

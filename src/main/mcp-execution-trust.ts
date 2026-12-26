@@ -101,12 +101,19 @@ interface PreparedExecutionTarget {
   immediate?: ResolvedMcpConfig
 }
 
+export function resolveMcpCommandPath(command: string, cwd: string, path: string | undefined): string | undefined {
+  if (isAbsolute(command)) return command
+  if (command.includes('/') || command.includes('\\')) return resolve(cwd, command)
+  return resolveCommandOnPath(command, path ?? '')
+}
+
 function prepareExecutionTarget(
   target: ResolvedMcpConfig,
   cwd: string,
   inheritedEnv: NodeJS.ProcessEnv,
   errors: string[],
-  executable: boolean
+  executable: boolean,
+  onResolveCommand: BuildMcpExecutionSnapshotArgs['onResolveCommand']
 ): PreparedExecutionTarget {
   const config = { ...target.config }
   if (!executable) return { target, config, immediate: { ...target, config } }
@@ -134,11 +141,8 @@ function prepareExecutionTarget(
   }
   if (typeof config.command === 'string' && config.command.trim()) {
     const command = config.command.trim()
-    const absolute = isAbsolute(command)
-      ? command
-      : command.includes('/') || command.includes('\\')
-        ? resolve(cwd, command)
-        : resolveCommandOnPath(command, inheritedEnv.PATH ?? '')
+    const absolute = resolveMcpCommandPath(command, cwd, inheritedEnv.PATH)
+    onResolveCommand?.(command, absolute)
     // executable 缺失/不可执行是可用性问题而非安全边界，保持 config.command 原值并标记 unverified。
     if (!absolute) {
       return {
@@ -186,6 +190,8 @@ export interface BuildMcpExecutionSnapshotArgs {
   settingSources?: string
   env?: NodeJS.ProcessEnv
   selectedTargetId?: string
+  /** Record the lookup before verification replaces the command with its canonical target. */
+  onResolveCommand?: (command: string, path: string | undefined) => void
 }
 
 function prepareSnapshotContext(args: BuildMcpExecutionSnapshotArgs) {
@@ -208,7 +214,8 @@ function prepareSnapshotContext(args: BuildMcpExecutionSnapshotArgs) {
       cwd,
       executionEnv,
       errors,
-      target.enabled || target.targetId === args.selectedTargetId
+      target.enabled || target.targetId === args.selectedTargetId,
+      args.onResolveCommand
     )
   )
   return { providerId, cwd, executionEnv, errors, preparedTargets }

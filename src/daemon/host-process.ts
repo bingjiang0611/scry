@@ -444,7 +444,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       transport: enabled ? transport : gateFleetTransport(transport),
       ...(options.fleetMachineId ? { localId: options.fleetMachineId } : {}),
       localName: options.gatewayLabel ?? 'Scry daemon',
-      orchestration: { sink: authority.sink, subscribeHub: authority.subscribeHub },
+      orchestration: authority,
       runs: pipeline.runs,
       requestRunStop: (runId) => requestRunStop(runId),
       pump: () => remoteHostService?.controller.pump(),

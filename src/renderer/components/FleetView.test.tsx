@@ -507,6 +507,19 @@ describe('manual schedule feedback', () => {
     expect(unknown).not.toContain(copy.card.runResult('Nightly', copy.history.statuses.failed))
   })
 
+  it.each(['zh', 'en'] as const)('shows a definite model rejection without suggesting a history refresh (%s)', async (locale) => {
+    setFleetLocale(locale)
+    const copy = locale === 'zh' ? zh : en
+    request.mockRejectedValueOnce(new Error("Error invoking remote method 'fleet:request': Error: model_permission_unsupported"))
+    const result = await runFleetScheduleNow('sch_1')
+    expect(result.ok).toBe(false)
+    const html = renderManual(copy)
+    expect(html).toContain('role="alert"')
+    expect(html).toContain(copy.errors.modelPermission)
+    expect(html).not.toContain(copy.card.runUnconfirmed('Nightly'))
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
   it('resolves a lost reply only from a matching manual run and never sends another request', async () => {
     request.mockRejectedValueOnce(new Error('timeout'))
     const manual = await runFleetScheduleNow('sch_1')
