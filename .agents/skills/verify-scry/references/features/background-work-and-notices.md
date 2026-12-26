@@ -22,6 +22,8 @@
 
 ## 怎么验证
 
+- 核对紧凑卡片的浅色和深色模式。分别在默认与系统减少动态效果时检查，等卡片继承的颜色过渡结束，再读背景、前景、键盘焦点与窄窗溢出。
+
 - 单测：`npx vitest run src/renderer/components/BackgroundWorkPanel.rotom.test.tsx src/renderer/components/background-work.test.tsx src/renderer/background-notices.test.ts src/renderer/components/BackgroundNotices.test.tsx src/renderer/constants/ipc-error-copy.test.ts src/renderer/hooks/useBackgroundServiceNotice.test.ts src/main/background-task-control.test.ts src/daemon/agent-wake-background.test.ts src/main/providers/pi-background-wake.integration.test.ts src/main/providers/pi-run-diagnostics.integration.test.ts src/main/providers/pi-task-private-notify.test.ts src/main/providers/pi-task-state.test.ts src/main/providers/pi-session-observer.test.ts src/main/providers/pi-session-tracking.test.ts src/main/providers/pi-task-clock.test.ts`；跨仓协议设置 `ROTOM_PROTOCOL_FIXTURES` 后跑 `src/main/providers/pi-rotom-dual.integration.test.ts`，须确认实际执行而非 skip。
 - 渲染夹具：`npm run test:background-ui`（`scripts/background-work-ui-smoke.mjs`）。生产组件在沙箱 fixture 里跑，包含 Rotom Provider 归属与运行中子任务文案；没有真实 daemon/Provider。
 - iOS 离线检查：`python3 apps/ios/Checks/background-summary.py` 编译生产 `ConversationCopy.background(source:)` 并核对 Pi/Rotom/未知 id 归属；`python3 apps/ios/Checks/theme-motion.py` 核对 Rotom 主题色与 `r.circle` 图标；`python3 apps/ios/Checks/tool-groups.py` 注入 `ConnectionCopy` Provider 名称。三项需要 macOS/Swift 工具链，未跑时标未验证，不能当移动端真机验收。

@@ -165,6 +165,46 @@ private func checkManualOwnership(_ schedule: FleetSchedule, _ check: (String, B
 }
 
 @MainActor
+private func checkStopDuringPaging(_ schedule: FleetSchedule, _ check: (String, Bool) -> Void) async {
+  let store = FleetStore()
+  let client = ProviderTransport()
+  store.activate(scopeID: "stop-page", client: client)
+  client.enqueueSuccess(Data("""
+  {"runs":[{"id":"r1","scheduleId":"s1","status":"running","trigger":"manual","clientRequestId":"start-1",
+            "origin":{"kind":"user","surface":"iphone"}}],"total":2,"nextCursor":"older"}
+  """.utf8))
+  await store.loadHistory(scheduleId: schedule.id)
+  let gate = Gate()
+  client.enqueue {
+    await gate.enterAndWait()
+    return Data("""
+    {"runs":[{"id":"r1","scheduleId":"s1","status":"running","sessionKey":"result","trigger":"manual",
+              "clientRequestId":"start-1","origin":{"kind":"user","surface":"iphone"}},
+             {"id":"r0","scheduleId":"s1","status":"succeeded"}],"total":2}
+    """.utf8)
+  }
+  let page = Task { await store.loadMoreHistory(scheduleId: schedule.id) }
+  await gate.waitUntilEntered()
+  let request = client.lastRequest().flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
+  check("stop.pageInFlight", request?["op"] == "schedule.history" && request?["cursor"] == "older")
+  client.enqueueSuccess(runData(.running, stop: true, requestId: "start-1"))
+  let accepted = await store.stopRun(scheduleId: schedule.id, runId: "r1")
+  check("stop.acceptedBeforePage", accepted == .run(.running) &&
+        store.history[schedule.id]?.value?.runs.first?.stopPending == true)
+  gate.release()
+  await page.value
+  let runs = store.history[schedule.id]?.value?.runs ?? []
+  check("stop.pagePreservesProgress", runs.map(\.id) == ["r1", "r0"] && runs.first?.sessionKey == "result")
+  check("stop.pageKeepsPending", runs.first?.status == .running && runs.first?.stopPending == true)
+  check("stop.pageKeepsNotice", store.notice == runs.first.map { .run($0, .stop) } && runs.first?.stopReason == "user")
+  client.enqueueSuccess(runData(.stopped, stop: true, history: true, requestId: "start-1"))
+  await store.loadHistory(scheduleId: schedule.id, keepVisible: true)
+  let ended = store.history[schedule.id]?.value?.runs.first
+  check("stop.pageThenConfirmed", ended?.status == .stopped && ended?.stopPending == false &&
+        ended?.confirmedStopReason == "user" && store.notice == ended.map { .run($0, .stop) })
+}
+
+@MainActor
 private func checkRunOrdering(_ schedule: FleetSchedule, _ check: (String, Bool) -> Void) async {
   for action in [FleetRunAction.start, .stop] {
     let terminal: FleetRunStatus = action == .start ? .failed : .stopped
@@ -292,6 +332,7 @@ private func checkRunReplies(_ check: (String, Bool) -> Void) async {
    "models":{"preferred":{"provider":"claude","model":"sonnet"}}}}
   """.utf8)) else { return check("run.decodedSchedule", false) }
   await checkManualOwnership(schedule, check)
+  await checkStopDuringPaging(schedule, check)
   await checkRunOrdering(schedule, check)
   client.enqueueSuccess(runData(.running, history: true))
   await store.loadHistory(scheduleId: schedule.id)

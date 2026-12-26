@@ -20,6 +20,8 @@
 
 ## 怎么验证
 
+- iOS 翻页时发出停止请求。旧页晚于停止回执返回时，运行行和通知仍应显示已请求停止，旧页补充的会话链接仍可用。只有主机确认终态后才清除等待标记。`fleet-provider-refresh.py` 包含这个顺序。
+
 - 单测（Node 24）：`npx vitest run src/shared/fleet.test.ts src/shared/fleet-clock.test.ts src/daemon/fleet-store.test.ts src/daemon/fleet-service-atomic.test.ts src/daemon/fleet-service-scheduler.test.ts src/daemon/fleet-runtime.test.ts src/daemon/fleet-router.test.ts src/daemon/fleet-transport.test.ts src/daemon/host-process-fleet.test.ts src/daemon/host-process-fleet-real.test.ts src/daemon/host-process-fleet-mcp.test.ts src/daemon/mcp/fleet-injection.test.ts src/daemon/mcp/groups/fleet.test.ts --maxWorkers=1`。默认 Node 22 可能报 `better-sqlite3` ABI 137/127。
 - 桌面 Fleet UI smoke（Node 22）用 `node scripts/fleet-schedule-smoke.mjs --manual`。隔离 Electron 实例创建未来计划、暂停、编辑、恢复、重启回读、删除，核对 `fleet.sqlite` 没有执行。第二个计划手动运行先遇到工作区错误，编辑后再运行，刷新历史并核对仅一次 smoke Provider 调用及助手正文。
 - 真实 host 单元测试（Node 24）：`src/daemon/host-process-fleet-real.test.ts` 经 `createDaemonHostProcess`、真实 SQLite/orchestrator/outbox 与 smoke Provider，在隔离实例里先验证 `machine.list`、`schedule.create` 落库和重启 daemon 后 `schedule.list` 仍可读；再验证到时触发的 `once` 计划 dispatch 到 Provider、Provider 失败记为失败、重启后不重复投递，并核对 `session.read` 读回用户提示与精确助手正文（不含工具结果/凭据）、重启后仍可读。对未归档正文的旧会话，`session.read` 只返回预览，不重复拼接 prompt。
