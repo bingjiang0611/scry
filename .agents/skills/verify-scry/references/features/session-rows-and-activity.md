@@ -19,6 +19,9 @@
 
 ## 怎么验证
 
+- `node scripts/session-capability-ui-smoke.mjs --overlays-only` 在切页动画中打开会话菜单。核对首次定位和随后三帧的位置、尺寸与下方 8 像素间距，同时检查窗口边缘避让、遮罩及键盘焦点。
+- 运行 `src/renderer/components/SessionRename.test.tsx` 和 `src/renderer/hooks/overlay-room.test.ts`。会话行横跨整个窗口时，卡片按自身尺寸选择上方或下方。键盘再次聚焦后，即使滚动事件紧接着到达，卡片也应留在原位。
+
 - 单测：`npx vitest run src/renderer/collaboration-model.test.ts src/renderer/components/SidebarProjects.collaboration.test.tsx src/renderer/components/SidebarLiveRow.test.tsx src/renderer/sidebar-activity.test.ts src/renderer/sidebar-activity-side-chat.test.ts src/renderer/sidebar-run-state.test.ts src/renderer/components/SidebarDrafts.test.tsx src/renderer/session-archive-effects.test.ts`
 - 渲染夹具：`node scripts/session-capability-ui-smoke.mjs --sidebar-activity-only` 覆盖统一 52px、Provider/branch 顺序、分组标题光球、行无 gutter 图标、未读完成先进待查看、折叠组、FLIP、reduced-motion/forced-colors、搜索与清理；只证明组件状态与分组映射，不证明主进程落盘。
 - 动效单测：`npx vitest run src/renderer/motion.test.ts src/renderer/radius-system.test.ts src/renderer/design-system.test.ts src/renderer/components/SidebarLiveRow.test.tsx`。
