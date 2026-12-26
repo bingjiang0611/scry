@@ -30,6 +30,7 @@ export interface ConversationCatalog {
   conversations: ConversationSummary[]
   ownedNativeAliases: Set<string>
   ownedRunIds: Set<string>
+  ownedConversationIds: Set<string>
 }
 
 export class ConversationService {
@@ -115,6 +116,9 @@ export class ConversationService {
       const binding = conversation.bindings.find((candidate) => candidate.id === turn.bindingId)
       return binding ? [`${binding.providerId}\0${conversation.cwd}\0${turn.runId}`] : []
     })))
+    // A mirror row can be keyed by the conversation or run id before the provider
+    // binding exists: never show it as a legacy session row beside the conversation.
+    const ownedConversationIds = new Set(stored.map(conversation => conversation.id))
     const conversations = stored
       .filter(conversation => conversation.deletion?.status !== 'complete' || conversation.deletion.retainedCopies)
       .flatMap((conversation) => {
@@ -126,7 +130,7 @@ export class ConversationService {
         const adopted = summary.sideChat && adoptingConversationOf(summary.sideChat.source, stored)
         return [adopted && summary.sideChat ? { ...summary, sideChat: { ...summary.sideChat, parentConversationId: adopted.id } } : summary]
       })
-    return { conversations, ownedNativeAliases, ownedRunIds }
+    return { conversations, ownedNativeAliases, ownedRunIds, ownedConversationIds }
   }
 
   async read(id: string, beforeOrdinal?: number): Promise<ConversationPage> {

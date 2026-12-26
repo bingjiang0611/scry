@@ -160,6 +160,7 @@ export function useAppInteraction(context: AppInteractionContext) {
     editingQueuedRunId, setEditingQueuedRunId, hostQueueDepth, refreshHostQueue: () => setHostQueueRefresh((n) => n + 1)
   })
   const { pickSlash, addPastedImages, addClipboardImage, send, openTurnInChat } = composer
+  const pickConversationRef = useRef<((conversation: ConversationSummary) => boolean) | null>(null)
   // 选一个工作目录 = 只重新绑定，停在新会话空态。
   const {
     pickRecent, unbindProject, newConversation, newConversationInProject,
@@ -171,7 +172,7 @@ export function useAppInteraction(context: AppInteractionContext) {
     setSessionEvidenceGap, setMissingWorkspaceSessionId, setComposerError,
     confirmWorkspaceTransition, cwdRef, activeSessionIdRef, sessionLoading, sessionSnapshots,
     setSessionCacheVisible, requestChatBottom, selectedProviderSessionId,
-    setArchiveUndo, archiveUndo, refreshProviderCatalogs, setSessionSaves
+    setArchiveUndo, archiveUndo, refreshProviderCatalogs, setSessionSaves, pickConversationRef
   })
   const forkTurnStable = useEventCallback(forkConversationTurn)
   const appView = useAppView({
@@ -190,6 +191,7 @@ export function useAppInteraction(context: AppInteractionContext) {
   const { openSkills, openMcp, changeView, pickConversation,
     selectChatAgent, openRemoteLocation, startNewConversation, renderLocationPicker, openMetaPrompts, openTurnDiffReview,
     pinnedSummary, activeEvidenceGap } = appView
+  pickConversationRef.current = pickConversation
   restoreStoredSelectionRef.current = isCurrent => restoreLastSelection(pickConversation, isCurrent)
   const queueActions = useAppQueueActions({
     session, integrations, cwd, selectedProviderSessionId,
