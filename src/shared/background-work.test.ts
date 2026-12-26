@@ -25,6 +25,17 @@ describe('background work attribution', () => {
       .toEqual([['run-a', ['a']], ['run-b', ['b']]])
   })
 
+  it('does not describe a filtered list as a complete snapshot of the session', () => {
+    const full = work({ complete: true })
+    const filtered = backgroundWorkForRun(full, 'run-b')
+    expect(filtered.complete).toBe(false)
+    expect(backgroundWorkForRun(filtered, 'run-b').complete).toBe(false)
+    expect(backgroundWorkForRun(full, 'unrelated')).toMatchObject({ complete: false, tasks: [] })
+    expect(backgroundWorkForRun(work({ complete: true, tasks: [] }), 'unrelated')).toMatchObject({ complete: true, tasks: [] })
+    expect(full.tasks).toHaveLength(2)
+    expect(full.complete).toBe(true)
+  })
+
   it('keeps an unattributed Pi task off every run card instead of broadcasting it', () => {
     const unattributed = work({ tasks: [task({ taskId: 'legacy' })] })
     expect(backgroundWorkForRun(unattributed, 'run-a').tasks).toEqual([])

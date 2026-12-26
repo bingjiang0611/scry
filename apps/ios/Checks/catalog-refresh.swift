@@ -3,6 +3,40 @@ import RemoteTransport
 
 @main
 struct CatalogRefreshChecks {
+  static func analyticsChecks() throws -> [(String, Bool)] {
+    func labels(_ provider: String, _ agent: String?, _ gateway: String?) throws -> (String, String?) {
+      var input = ["provider": provider, "model": "shared"]
+      input["agent"] = agent
+      input["gateway"] = gateway
+      var data: [String: Any] = input
+      data["turns"] = 1
+      data["tokenKnownRows"] = 1
+      let row = try JSONDecoder().decode(G0Transport.ToolPanelPayload.ModelRow.self,
+        from: JSONSerialization.data(withJSONObject: data))
+      return ConnectionCopy.analyticsModelLabels(row)
+    }
+    func costNote(_ rows: Int, estimated: Int, inferred: Int) throws -> String? {
+      var data = ["turns": 2, "tokenKnownRows": 3, "costKnownRows": rows, "exactCostRows": 0,
+                  "estimatedCostRows": estimated, "inferredCostRows": inferred]
+      if rows > 0 { data["costUsd"] = 0 }
+      let totals = try JSONDecoder().decode(G0Transport.ToolPanelPayload.Totals.self,
+        from: JSONSerialization.data(withJSONObject: data))
+      return ConnectionCopy.analyticsCostNote(totals)
+    }
+    return try [
+      ("analytics.noCostEvidence", costNote(0, estimated: 0, inferred: 0) == nil),
+      ("analytics.zeroCost", costNote(1, estimated: 0, inferred: 0) == "1 条成本记录"),
+      ("analytics.mixedCosts", costNote(4, estimated: 2, inferred: 1) == "4 条成本记录 · 2 条估算 · 1 条推断"),
+      ("analytics.tokenRowsAreNotTurns", ConnectionCopy.analyticsTokenCoverage(3) == "3 条记录提供了输入或输出 Token"),
+      ("analytics.sameAgentAndProvider", labels("codex", "codex", nil) == ("shared", "Codex")),
+      ("analytics.sameGatewayAndProvider", labels("openai", "pi", "openai") == ("shared", "Pi · OpenAI")),
+      ("analytics.separateGateway", labels("openai", "rotom", "azure") == ("shared", "Rotom · azure · OpenAI")),
+      ("analytics.nativeQoder", labels("qoder", "qoder", "qoder") == ("Qoder", nil)),
+      ("analytics.qoderViaRotom", labels("qoder", "rotom", "qoder") == ("Qoder", "Rotom")),
+      ("analytics.legacyProvider", labels("local", nil, nil) == ("shared", "Local"))
+    ]
+  }
+
   @MainActor static func recentHistoryChecks() async throws -> [(String, Bool)] {
     var checks: [(String, Bool)] = []
     let plain = G0Transport.RunHistoryTurnsPage(turns: [], offset: 0, totalTurns: 0, hasOlder: false,
@@ -115,6 +149,7 @@ struct CatalogRefreshChecks {
         + RemoteRunStore.selfTestInteractionState()
         + RemoteRunStore.selfTestModelSelection()
         + recentHistoryChecks()
+        + analyticsChecks()
         + snapshotChecks + tlsChecks + targetErrorChecks
       for (name, passed) in checks {
         print("\(passed ? "PASS" : "FAIL") catalog.\(name)")

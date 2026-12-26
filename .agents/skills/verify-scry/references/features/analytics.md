@@ -28,6 +28,8 @@
 - 原生和记录到的 credit 可能重复计；同 span 回放也不能翻倍。
 - 同一 Qoder 网关可能有多行。逐行核对 Agent、网关与每日金额，合计所有行再对总额。共用会话 ID 的外部轮次没有受管归档时不计入。
 - 手机模型明细用 Qoder 的 Provider 行，逐行保留 Agent、网关、轮次及估算标记，避免再计入同一笔模型用量。跑 `src/shared/tool-panel.test.ts` 核对非零、零和未知费用，未知行只在 Provider 列表保留。
+- 用 `python3 -B apps/ios/Checks/catalog-refresh.py --require-isolation` 核对模型图和明细共用的来源文案。即使网关与 Provider 同名，标题只写模型时也应显示网关。Qoder 已在标题显示，同名来源只显示一次。
+- 核对混合计费时的估算和推断条数，以及费用图与明细中的估算符号。有输入或输出 Token 的记录数只显示一次，不能用它推断缓存或推理字段的覆盖率。
 - 结果缺失的轮次不能被漏掉；`unavailable` 不能画成 0 或已收敛。
 - 数字对不上时先查去重、时间范围和来源，不要改断言或扩大过滤来凑结果；核对 byProvider/dailyByProvider 与 totals 守恒，Rotom 和 Pi 共用 `pi_rpc`/`openai` 时也要分开。
 - 只读旧 fixture 截图不够；刷新后用同一临时 SQLite 读回汇总再对一遍。

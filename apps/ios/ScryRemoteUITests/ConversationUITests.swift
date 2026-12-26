@@ -194,14 +194,16 @@ final class ConversationUITests: XCTestCase {
     let input = app.descendants(matching: .any)["message-input"]
     XCTAssertFalse(app.buttons["发送"].isEnabled)
     input.tap()
-    input.typeText("Review the current changes\nKeep evidence visible")
+    let draft = "Review the current changes\nKeep evidence visible"
+    input.typeText(draft)
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["发送"].isEnabled)
     XCTAssertTrue(app.buttons["发送"].isHittable)
     XCTAssertLessThan(app.buttons["发送"].frame.maxY, app.keyboards.firstMatch.frame.minY)
     capture("composer-keyboard")
     app.buttons["收起键盘"].tap()
-    XCTAssertFalse(app.keyboards.firstMatch.exists)
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 1), "键盘没有收起")
+    XCTAssertEqual(input.value as? String, draft)
     let model = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "模型 ")).firstMatch
     XCTAssertGreaterThanOrEqual(model.frame.height, 44)
     model.tap()
@@ -213,7 +215,8 @@ final class ConversationUITests: XCTestCase {
     choice.tap()
     XCTAssertTrue(picker.label.contains("示例模型 A"))
     app.otherElements["PopoverDismissRegion"].tap()
-    XCTAssertTrue((input.value as? String)?.contains("Keep evidence visible") == true)
+    XCTAssertEqual(input.value as? String, draft)
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
     capture("composer-model-selected")
   }
 
@@ -307,12 +310,18 @@ final class ConversationUITests: XCTestCase {
                    "最早一轮的用户输入"]
     var seen = Set<String>()
     var promptLabel: String?
-    let scroll = app.scrollViews.firstMatch
+    let scroll = app.scrollViews["conversation-scroll"]
+    let longPrompt = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "用户输入末尾")).firstMatch
     for _ in 0..<24 {
-      for marker in markers where app.staticTexts[marker].isHittable { seen.insert(marker) }
-      let longPrompt = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "用户输入末尾")).firstMatch
-      if longPrompt.isHittable { promptLabel = longPrompt.label }
-      if seen.count == markers.count { break }
+      let viewport = scroll.frame.intersection(app.frame)
+      func visible(_ element: XCUIElement) -> Bool {
+        element.exists && !element.frame.intersection(viewport).isEmpty && element.isHittable
+      }
+      for marker in markers where !seen.contains(marker) && visible(app.staticTexts[marker]) {
+        seen.insert(marker)
+      }
+      if promptLabel == nil && visible(longPrompt) { promptLabel = longPrompt.label }
+      if seen.count == markers.count && promptLabel != nil { break }
       scroll.swipeDown()
     }
     XCTAssertEqual(seen, Set(markers), "所有轮次和长回复应直接出现在连续滚动中")

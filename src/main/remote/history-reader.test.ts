@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { ActiveRun, TraceEvent } from '../../shared/trace'
+import { backgroundWorkForRun } from '../../shared/background-work'
+import { persistPiTaskStatus } from '../pi-task-status-store'
 import { archivedTranscriptPath, upsertTraceArchiveTurn } from '../transcript-archive'
 import { readRemoteHistoryTurnsPage, readRemoteHistoryVersion } from './history-reader'
 
@@ -45,6 +47,48 @@ function live(): ActiveRun {
 const inactive = () => undefined
 
 describe('production remote history reader', () => {
+  it.each(['pi', 'rotom'] as const)('does not restore old %s tasks after an explicit empty update', async (providerId) => {
+    const args = { ...context(providerId), historyScope: 'session' as const }
+    const status = (runId: string, name?: string): TraceEvent => ({
+      id: `status-${name ?? 'clear'}`, runId, ts: '2026-10-01T00:00:01.000Z',
+      kind: 'harness', stage: 'runtime:background_work',
+      backgroundWork: {
+        providerId, phase: name ? 'working' : 'inactive', quiet: false, lastEventAt: 1,
+        coverage: 'partial', complete: true, taskStop: 'available',
+        tasks: name ? [{ taskId: name, originRunId: runId, toolUseId: name, tool: 'Agent',
+          description: name, observedAt: 1, state: 'running' }] : []
+      }
+    })
+    expect(upsertTraceArchiveTurn({
+      ...args, runtimeProvider: 'pi_rpc',
+      turn: { runId: 'run-0', ts: Date.parse(events(0)[0].ts), userText: 'previous',
+        items: [...events(0), status('run-0', 'old')], done: true }
+    })).toBe(true)
+    const run = { ...live(), cwd: args.cwd, providerId }
+    const read = (active: ActiveRun) => readRemoteHistoryTurnsPage(args, { limit: 3 }, () => active)
+    expect((await read(run)).background).toMatchObject({ source: providerId, tasks: [{ name: 'old' }] })
+    const prior = status('run-0', 'old').backgroundWork!
+    await persistPiTaskStatus(args, prior, run.runId)
+    const scoped = backgroundWorkForRun(prior, run.runId)
+    expect(scoped.tasks).toEqual([])
+    run.items.push({ ...status(run.runId), id: 'rebound', backgroundWork: scoped })
+    expect((await read(run)).background).toMatchObject({ source: providerId, state: 'waiting', tasks: [{ name: 'old' }] })
+    expect(upsertTraceArchiveTurn({
+      ...args, runtimeProvider: 'pi_rpc',
+      turn: { runId: run.runId, ts: Date.parse(run.items[0].ts), userText: run.userText, items: run.items, done: true }
+    })).toBe(true)
+    const reopened = await readRemoteHistoryTurnsPage(args, { limit: 3 }, inactive)
+    expect(reopened.background?.tasks[0].name).toBe('old')
+    const next = { ...run, runId: 'next', items: [status('next', 'current')] }
+    expect((await read(next)).background?.tasks[0].name).toBe('current')
+    next.items.push(status(next.runId))
+    const cleared = await read(next)
+    expect(cleared.turns.map(turn => turn.runId)).toEqual(['run-0', run.runId, next.runId])
+    expect(cleared).not.toHaveProperty('background')
+    next.items.push(status(next.runId, 'new'))
+    expect((await read(next)).background?.tasks[0].name).toBe('new')
+  })
+
   it('reads real archived model/thinking events as complete recent and older windows, without preview clipping', async () => {
     const args = context()
     archive(args, 5)

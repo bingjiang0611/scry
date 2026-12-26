@@ -100,10 +100,12 @@ function kindOf(value: unknown): PiTaskKind | undefined {
   return value === 'workflow' || value === 'step' || value === 'subagent' ? value : undefined
 }
 
-/** Only an explicitly scoped, complete Bridge read can prove a missing Rotom attempt. */
-function completeRotomRead(data: Record<string, unknown>, instanceId: string, runId?: string): boolean {
+/** Only an explicitly scoped, complete Bridge read can prove an absence. */
+function completeBridgeRead(
+  data: Record<string, unknown>, instanceId: string, runId?: string
+): data is Record<string, unknown> & { tasks: unknown[] } {
   const scope = record(data.scope)
-  return data.instanceId === instanceId && data.complete === true && data.truncated !== true &&
+  return data.instanceId === instanceId && Array.isArray(data.tasks) && data.complete === true && data.truncated !== true &&
     typeof data.revision === 'number' && Number.isSafeInteger(data.revision) && data.revision >= 0 &&
     (runId === undefined
       ? scope.kind === 'session' && scope.id === undefined && scope.runId === undefined
@@ -269,6 +271,7 @@ export class PiSessionObserver {
   #widgets = new TextWidgetBoard()
   #statusRevision = 0
   #lastSnapshotRequest = 0
+  #confirmedEmptyAt: number | undefined
   #disposed = false
   #now: () => number
   #unlinkedNotificationSink: PiUnlinkedNotificationSink | undefined
@@ -310,6 +313,7 @@ export class PiSessionObserver {
   }
 
   bind(bindings: PiSessionBindings): void {
+    this.#confirmedEmptyAt = undefined
     if (this.#bindings && this.#bindings.sessionId !== bindings.sessionId) {
       this.invalidateStopControls()
       if (this.#rotomAttempts) this.#rotomAttempts = new WeakMap()
@@ -330,6 +334,7 @@ export class PiSessionObserver {
 
   /** Attach the bridge channel once per process. A later reload replaces it by instance id. */
   attachBridge(channel: PiBridgeChannel): void {
+    this.#confirmedEmptyAt = undefined
     this.#bridge = channel
     channel.handoff({
       onInstance: (instanceId, capabilities) => {
@@ -340,6 +345,7 @@ export class PiSessionObserver {
           this.invalidateStopControls()
         }
         if (instanceId !== this.#bridgeInstance) {
+          this.#confirmedEmptyAt = undefined
           this.#bridgeInstance = instanceId
           if (this.#rotomAttempts) this.#rotomAttempts = new WeakMap()
         }
@@ -362,6 +368,7 @@ export class PiSessionObserver {
         if (this.#disposed) return
         if (frame.type === 'gone') {
           this.invalidateStopControls()
+          this.#confirmedEmptyAt = undefined
           this.#bridgeInstance = undefined
           this.#capabilities = NO_PI_BRIDGE_CAPABILITIES
           this.publish()
@@ -444,7 +451,7 @@ export class PiSessionObserver {
     if (!parsed) return
     const applied = this.tasks.applySnapshot(parsed, requestedAt, {
       source: 'bridge',
-      complete: data.complete === true,
+      complete: Array.isArray(data.tasks) && data.complete === true && data.truncated !== true,
       bridgeRevision: typeof data.revision === 'number' ? data.revision : undefined,
       runId: this.#bindings?.runId,
       omissionCutoffAt: requestedAt,
@@ -461,7 +468,7 @@ export class PiSessionObserver {
     const terminalRuns = new Set<string>()
     const reportedAttempts = new Set<string>()
     const rotom = this.#rotomAttempts && scope.kind === 'session' && sessionId && this.#bridgeInstance === instanceId &&
-      parsed.runs.length === tasks.length && completeRotomRead(data, instanceId) ? this.#rotomAttempts : undefined
+      parsed.runs.length === tasks.length && completeBridgeRead(data, instanceId) ? this.#rotomAttempts : undefined
     const capabilities: Array<{ runId: string; attemptId: string; canInspect: boolean; canStop: boolean }> = []
     for (const entry of applied.accepted) {
       const meta = entry.sourceNode ? parsedMeta.get(entry.sourceNode) : undefined
@@ -592,6 +599,10 @@ export class PiSessionObserver {
       const full = this.applyBridgeData(data, sessionId, requestedAt, { kind: 'session' })
       // A rejected full read proves nothing about which runs are missing; do not fan out recovery.
       if (!full) return
+      if (sameGeneration()) {
+        const empty = sessionId && instanceId && completeBridgeRead(data, instanceId) && data.tasks.length === 0
+        this.#confirmedEmptyAt = empty ? this.#confirmedEmptyAt ?? requestedAt : undefined
+      }
       // Retries can leave several attempts under one runId; the single-task query is per run.
       const missing = new Set(tracked.map(task => task.runId).filter(runId => !full.present.has(runId)))
       for (const task of full.omittedAttempts) missing.add(task.runId)
@@ -606,8 +617,7 @@ export class PiSessionObserver {
         const row = record(single.data)
         if (row.sessionId !== sessionId) continue
         if (sibling) {
-          if (!sameGeneration() || !instanceId || !completeRotomRead(row, instanceId, runId) ||
-              !Array.isArray(row.tasks) || row.tasks.length !== 1) continue
+          if (!sameGeneration() || !instanceId || !completeBridgeRead(row, instanceId, runId) || row.tasks.length !== 1) continue
           const proof = record(row.tasks[0])
           const expected = full.omittedAttempts.find(task => task.runId === runId && task.attemptId === proof.attemptId)
           if (!expected || proof.runId !== runId || proof.kind !== expected.kind || proof.parentId !== undefined ||
@@ -1181,6 +1191,11 @@ export class PiSessionObserver {
 
   private projectedWork(at: number): BackgroundWork {
     const base = this.tasks.backgroundWork(at, this.#settled ? 'waiting' : 'working')
+    // The observer starts with an empty local list, before the owner has answered.
+    if (base.tasks.length === 0) {
+      base.complete = this.#confirmedEmptyAt !== undefined
+      base.lastEventAt = this.#confirmedEmptyAt ?? 0
+    }
     const statuses = [...this.#statuses.entries()]
       .sort((left, right) => left[1].revision - right[1].revision)
       .map(([key, value]) => ({ key, text: value.text }))

@@ -59,14 +59,18 @@ export function backgroundSummary(work: BackgroundWork): RemoteBackgroundSummary
   }
 }
 
-export function latestBackground(turns: readonly { items: readonly TraceEvent[] }[]): RemoteBackgroundSummary | undefined {
+export function latestBackground(
+  turns: readonly { items: readonly TraceEvent[] }[],
+  whenMissing?: () => RemoteBackgroundSummary | undefined
+): RemoteBackgroundSummary | undefined {
   for (let index = turns.length - 1; index >= 0; index--) {
-    let work: BackgroundWork | undefined
-    for (const item of turns[index].items)
-      if (item.backgroundWork?.providerId === 'pi' || item.backgroundWork?.providerId === 'rotom') work = item.backgroundWork
+    const work = turns[index].items.findLast(({ backgroundWork: candidate }) =>
+      (candidate?.providerId === 'pi' || candidate?.providerId === 'rotom') &&
+      (candidate.tasks.length > 0 || (candidate.complete === true && candidate.lastEventAt > 0))
+    )?.backgroundWork
     if (work) return backgroundSummary(work)
   }
-  return undefined
+  return whenMissing?.()
 }
 
 function hash(value: unknown): string {
@@ -146,7 +150,10 @@ async function readSessionTurns(args: HistoryContext, active: boolean): Promise<
     }, archived ? async () => mergeSessionTurns([], archived, { userDataDir: args.userDataDir }, { hydrateAttachments: false }) : undefined)
     if (native.turns) {
       if (taskStatus) applyPiTaskStatusToTurns(native.turns, taskStatus)
-      return { turns: native.turns.map(pageTurn), source: args.providerId === 'rotom' ? 'rotom_native' : 'pi_native', background: latestBackground(native.turns) ?? latestBackground(archived?.turns ?? []) }
+      return {
+        turns: native.turns.map(pageTurn), source: args.providerId === 'rotom' ? 'rotom_native' : 'pi_native',
+        background: latestBackground(native.turns, () => latestBackground(archived?.turns ?? []))
+      }
     }
     nativeWarning = Boolean(native.error)
   }
@@ -240,7 +247,7 @@ export async function readRemoteHistoryTurnsPage(
       turns.push(pageTurn(run))
     }
     source = activeTail && end > session.turns.length ? 'active_memory' : session.source
-    background = (run ? latestBackground([run]) : undefined) ?? session.background
+    background = run ? latestBackground([run], () => session.background) : session.background
   } else if (args.providerId === 'claude' && !Object.hasOwn(args, 'agentProfileId')) {
     const path = resolveTranscriptPath(args)
     const transcript = path

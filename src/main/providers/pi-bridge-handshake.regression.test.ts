@@ -1203,6 +1203,41 @@ describe('Pi bridge delivery framing and wake regression', () => {
     }
   })
 
+  it.each(['pi', 'rotom'] as const)('only clears %s history after a complete session read', async (providerId) => {
+    let now = 100
+    const observer = new PiSessionObserver({ providerId, now: () => now })
+    const reports: ReturnType<typeof observer.backgroundWork>[] = []
+    const bind = (runId: string) => observer.bind({
+      sessionId: SNAPSHOT.sessionId, runId, onTasks: work => reports.push(work)
+    })
+    const empty = { sessionId: SNAPSHOT.sessionId, revision: 1, complete: true, tasks: [] }
+    let current: Record<string, unknown> = { ...empty, tasks: undefined }
+    const bridge = await startHostBridge(() => current, channel => {
+      observer.attachBridge(channel)
+      bind('first')
+    })
+    try {
+      expect.soft(reports[0]).toMatchObject({ tasks: [], complete: false, lastEventAt: 0 })
+      for (const response of [current, { ...empty, tasks: {} }, { ...empty, revision: undefined }, { ...empty, complete: false },
+        { ...empty, truncated: true }, { ...empty, scope: { kind: 'task', id: 'other' } }]) {
+        current = response
+        expect.soft(await observer.refreshBackgroundWork()).toMatchObject({ tasks: [], complete: false })
+      }
+      current = { ...empty, revision: 2 }
+      now = 200
+      const confirmed = await observer.refreshBackgroundWork()
+      expect(confirmed).toMatchObject({ tasks: [], complete: true, lastEventAt: 200 })
+      now = 300
+      expect(await observer.refreshBackgroundWork()).toEqual(confirmed)
+      bind('next')
+      expect(reports.at(-1)).toMatchObject({ tasks: [], complete: false, lastEventAt: 0 })
+      expect(await observer.refreshBackgroundWork()).toMatchObject({ complete: true, lastEventAt: 300 })
+    } finally {
+      observer.dispose()
+      await bridge.dispose()
+    }
+  })
+
   it('omits malformed snapshot identities and invalid whole batches without claiming completeness', async () => {
     const sessionId = SNAPSHOT.sessionId
     const task = { runId: 'worker', attemptId: 'a b', state: 'running', canStop: false }

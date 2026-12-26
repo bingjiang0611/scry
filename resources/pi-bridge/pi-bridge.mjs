@@ -554,7 +554,10 @@ export default function (pi) {
     }
     const rawTasks = Array.isArray(data.tasks) ? data.tasks : []
     const tasks = []
-    let truncated = false
+    const foreignScope = !scopeId && data.scope !== undefined &&
+      (data.scope?.kind !== 'session' || data.scope.id !== undefined || data.scope.runId !== undefined)
+    let truncated = !Array.isArray(data.tasks) || data.truncated === true || foreignScope ||
+      !Number.isSafeInteger(data.revision) || data.revision < 0
     if (scopeId) {
       // A single-task query describes runs and child identities matched by that id. Scan the raw
       // snapshot before applying per-snapshot caps, and retain only the matching subtree (plus its

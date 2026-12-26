@@ -89,6 +89,7 @@ export function backgroundWorkForRun(work: BackgroundWork, runId: string): Backg
   const live = tasks.some(isActiveBackgroundTask)
   return {
     ...work,
+    ...(tasks.length !== work.tasks.length ? { complete: false } : {}),
     phase: live ? (work.phase === 'inactive' ? 'working' : work.phase) : 'inactive',
     tasks,
     taskStop: tasks.some((task) => task.canStop) ? 'available' : 'unavailable'

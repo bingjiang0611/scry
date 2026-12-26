@@ -69,4 +69,17 @@ describe('Pi remote background projection', () => {
     expect(latestBackground([{ items: [event(work())] }, { items: [event(rotom)] }])).toMatchObject({ source: 'rotom' })
     expect(latestBackground([{ items: [event(rotom)] }, { items: [event(work())] }])).toMatchObject({ source: 'pi' })
   })
+
+  it('inherits archived work only when the newer source has no background event', () => {
+    const archived = () => backgroundSummary(work({ providerId: 'rotom' }))
+    const clear = event(work({ providerId: 'rotom', phase: 'inactive', complete: true, tasks: [] }))
+    const partial = event(work({ providerId: 'rotom', phase: 'inactive', complete: false, tasks: [] }))
+    expect(latestBackground([{ items: [] }], archived)).toEqual(archived())
+    expect(latestBackground([{ items: [partial] }], archived)).toEqual(archived())
+    const initial = event(work({ providerId: 'rotom', lastEventAt: 0, complete: true, tasks: [] }))
+    expect(latestBackground([{ items: [initial] }], archived)).toEqual(archived())
+    expect(latestBackground([{ items: [event(work({ tasks: [] }))] }], archived)).toEqual(archived())
+    expect(latestBackground([{ items: [clear, partial] }], archived)).toBeUndefined()
+    expect(latestBackground([{ items: [clear] }, { items: [] }], archived)).toBeUndefined()
+  })
 })
