@@ -34,7 +34,7 @@ export class DesktopRemoteClientSession extends DesktopRemoteClientTrace {
     if (request.op === 'subscribe' && active.subscribe !== 1) fail('subscribe_unsupported')
     authorizePeer?.()
     const authorize = () => this.authorizeMobileTarget(state, target, authorizePeer)
-    return ['stop', 'answerQuestion', 'projectAction', 'sessionAction'].includes(String(request.op))
+    return ['stop', 'answerQuestion', 'projectAction', 'sessionAction', 'sessionDelete'].includes(String(request.op))
       ? this.write(item.id, request, authorize)
       : this.requestForConnection(item.id, request, authorize, request.op === 'subscribe' ? signal : undefined)
   }
@@ -105,8 +105,12 @@ export class DesktopRemoteClientSession extends DesktopRemoteClientTrace {
     let response: Record<string, unknown>
     try { response = await this.requestForConnection(item.id, { op: 'intentStatusAtLog', intentId: intent.intentId,
       ...(input.knownLogId === undefined ? {} : { knownLogId: input.knownLogId }) }, authorize) }
-    catch (error) { if (isExplicitUnknownIntent(error) || error instanceof Error && error.message === 'desktop_remote_orchestration_log_changed') throw error
-      fail('target_delivery_unknown') }
+    catch (error) {
+      if (error instanceof Error && error.message === 'desktop_remote_orchestration_log_changed') throw error
+      // Only a missing gateway receipt can release the phone's original retry key.
+      if (isExplicitUnknownIntent(error) && intent.status === 'unknown') fail('unknown_receipts_pending')
+      fail('target_delivery_unknown')
+    }
     if (record(response) && record(response.intent) && uuid(response.intent.runId)) {
       intent.runId = response.intent.runId; intent.status = 'recorded'; await this.save(state)
     }

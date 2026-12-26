@@ -4,6 +4,7 @@ import RemoteTransport
 struct NewSessionComposer: View {
   /// Non-nil asks for the keyboard (`MessageComposer.focusTicket`).
   var focusTicket: Int?
+  let drawerOpen: Bool
 
   @EnvironmentObject private var model: AppModel
   @Environment(RemoteRunStore.self) private var run
@@ -24,7 +25,8 @@ struct NewSessionComposer: View {
     run.hasConnection && (targets.newTaskScope.isLocal || run.executionTargetAvailable)
   }
   private var canSend: Bool {
-    paired && !run.isBusy && run.chosen != nil && run.chosenProvider != nil && run.controlsReady &&
+    paired && !run.isBusy && !composer.wrappedValue.isReadingPhotos &&
+      run.chosen != nil && run.chosenProvider != nil && run.controlsReady &&
       !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
@@ -39,16 +41,22 @@ struct NewSessionComposer: View {
           .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.bottom, 6)
       }
       if run.chosenProvider != nil, let notice = run.providerControlsNotice {
-        HStack(spacing: 4) {
+        HStack(spacing: 8) {
           Text(notice).font(.system(size: 13)).foregroundStyle(Palette.dim)
+            .fixedSize(horizontal: false, vertical: true)
+          Spacer(minLength: 0)
           if !run.providerControlsLoading {
+            if run.permissionSelectionIssue != nil,
+               let permissions = run.chosenProvider?.permissions, !permissions.isEmpty {
+              PermissionRecoveryControl(options: permissions) { run.choosePermission($0) }
+            }
             Button(run.controlsReady ? ConnectionCopy.refreshProviderControls : ConnectionCopy.retry) { run.retryProviderControls() }
               .font(.system(size: 13)).frame(minHeight: 44)
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.bottom, 6)
       }
-      MessageComposer(text: composer.text, attachments: composer.attachments,
+      MessageComposer(draft: composer,
                       placeholder: paired ? ConnectionCopy.composerPlaceholder : ConnectionCopy.composerUnavailable,
                       disabled: !paired, sendDisabled: !canSend,
                       projectLabel: run.chosen?.label ?? ConnectionCopy.composerNeedsProject,
@@ -60,6 +68,7 @@ struct NewSessionComposer: View {
                       effortOptions: run.effortOptions, selectedEffort: run.chosenEffort,
                       onEffort: { run.chooseEffort($0) },
                       permissionOptions: run.chosenProvider?.permissions ?? [], selectedPermission: run.permissionMode,
+                      permissionIssue: run.permissionSelectionIssue,
                       onPermission: { run.choosePermission($0) },
                       slashCommands: run.slashCommands, slashCommandsLoading: run.slashCommandsLoading,
                       slashCommandsReason: run.slashCommandsReason,
@@ -70,6 +79,10 @@ struct NewSessionComposer: View {
                         }
                       },
                       focusTicket: focusTicket, transitionSource: true) { send() }
+        // Retire the previously focused editor when its surface goes behind
+        // the drawer. The model owns the draft, including pending photo reads.
+        .accessibilityHidden(drawerOpen)
+        .id(drawerOpen)
     }
     .padding(.horizontal, 12).padding(.bottom, 6)
     // A discovered target can become ready without changing its identity.
@@ -90,9 +103,10 @@ struct NewSessionComposer: View {
   }
 
   private func send() {
-    guard let providerId = run.chosenProvider?.id else { return }
-    let payload = composer.wrappedValue.attachments.map(\.wireValue)
-    if run.submit(prompt: draft, providerId: providerId, attachments: payload) {
+    let message = composer.wrappedValue
+    guard !message.isReadingPhotos, let providerId = run.chosenProvider?.id else { return }
+    let payload = message.attachments.map(\.wireValue)
+    if run.submit(prompt: message.text, providerId: providerId, attachments: payload) {
       if let identity = run.activeSessionIdentity { transition?.state.begin(.submission(identity), reduceMotion: reduceMotion) }
       composer.wrappedValue = .init()
       targets.focusNewTask()

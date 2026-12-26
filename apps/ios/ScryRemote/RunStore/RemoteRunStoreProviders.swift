@@ -26,7 +26,13 @@ extension RemoteRunStore {
     applyPreferredProvider(preferredId, agentProfileId: preferredAgentProfileId)
     _ = restoreActiveContext()
     if !force, hasCachedValue, isFresh(providersLoadedAt, within: Self.metadataFreshness) { return }
-    guard providersTask == nil else { return }
+    // Preloads share a read. An explicit refresh must be able to replace a
+    // timed-out transport even when its eventual reply ignores cancellation.
+    guard force || providersTask == nil else { return }
+    providersRequestID += 1
+    let requestID = providersRequestID
+    providersTask?.cancel()
+    providersTask = nil
     // Retain usable choices during refresh, but do not reuse a previously empty
     // result as proof that the current read is empty or even succeeded.
     let retainChoices: Bool
@@ -40,10 +46,16 @@ extension RemoteRunStore {
     let requestConnectionRevision = connectionSuccessRevision
     providersTask = Task { [weak self] in
       do {
-        let discovery = try await client.providersWithCapability()
+        let discovery: (providers: [G0Transport.RunProviderRef], capability: Int?)
+        #if DEBUG
+        if let read = self?.providersFixture { discovery = try await read() }
+        else { discovery = try await client.providersWithCapability() }
+        #else
+        discovery = try await client.providersWithCapability()
+        #endif
         let list = discovery.providers
         await MainActor.run {
-          guard let self, self.dataGeneration == requestDataGeneration else { return }
+          guard let self, self.dataGeneration == requestDataGeneration, self.providersRequestID == requestID else { return }
           self.providersTask = nil
           self.recordSuccess()
           self.providerDiscoverySupported = discovery.capability == 2
@@ -76,7 +88,7 @@ extension RemoteRunStore {
         }
       } catch {
         await MainActor.run {
-          guard let self, self.dataGeneration == requestDataGeneration else { return }
+          guard let self, self.dataGeneration == requestDataGeneration, self.providersRequestID == requestID else { return }
           self.providersTask = nil
           self.recordFailure(error, since: requestConnectionRevision)
           if !retainChoices { self.providers = .failed(Self.describe(error)) }
@@ -125,7 +137,7 @@ extension RemoteRunStore {
       return
     }
     guard chosenProvider.map({ !Self.sameProviderContext($0, preferred) }) ?? true else { return }
-    chooseProvider(preferred)
+    applyProviderSelection(preferred)
   }
 
   // Rehydrate a recovered run's original routing without selecting a nearby
@@ -206,6 +218,7 @@ extension RemoteRunStore {
         modelSelectionSession = activeSessionIdentity
         rememberModelSelection()
         contextNeedsRestore = false
+        if !hasRecoverableRun { activeRouting = nil }
         return true
       }
       return false
@@ -216,10 +229,26 @@ extension RemoteRunStore {
     return false
   }
 
-  func loadActiveContext() {
-    guard contextNeedsRestore, let routing = activeRouting else { return }
-    loadProjects()
-    loadProviders(preferredId: routing.providerId, preferredAgentProfileId: routing.agentProfileId)
-    restoreActiveContext()
+  func loadActiveContext(force: Bool = false) {
+    guard let page = activeSessionIdentity else { return }
+    let changed = !selectionMatches(page)
+    if changed, activeRouting != nil {
+      // Both metadata lists may be fresh, so no later refresh is guaranteed
+      // to release a foreign in-flight read. Rebind from the saved route.
+      invalidateProviderReads()
+      chosen = nil
+      contextNeedsRestore = true
+    }
+    if contextNeedsRestore, let routing = activeRouting {
+      loadProjects(force: force)
+      loadProviders(preferredId: routing.providerId, preferredAgentProfileId: routing.agentProfileId, force: force)
+      restoreActiveContext()
+    } else if force || changed {
+      loadSessionProviderControls(providerId: page.providerId, agentProfileId: page.agentProfileId,
+                                  cwd: page.cwd, force: force)
+      if commands == .idle {
+        loadCommands(providerId: page.providerId, cwd: page.cwd, agentProfileId: page.agentProfileId)
+      }
+    }
   }
 }

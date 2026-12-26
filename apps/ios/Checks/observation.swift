@@ -149,6 +149,3 @@ struct ObservationChecks {
     }
   }
 }
-
-// The native runner does not compile the unrelated UIKit attachment views.
-struct DraftAttachment: Equatable {}

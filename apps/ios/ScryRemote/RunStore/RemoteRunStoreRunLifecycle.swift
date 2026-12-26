@@ -2,6 +2,13 @@ import Foundation
 import RemoteTransport
 
 extension RemoteRunStore {
+  // A page keeps its display identity while a running Provider may hand back
+  // a newer resume ID. Use the exact same destination for editing and sending.
+  func composerIdentity(for page: SessionIdentity?) -> SessionIdentity? {
+    guard let page, page == activeSessionIdentity, let resume = liveExternalSessionId else { return page }
+    return page.bound(to: resume)
+  }
+
   @discardableResult
   func resetRun() -> Bool {
     guard !hasUnresolvedRun else {
@@ -73,17 +80,20 @@ extension RemoteRunStore {
     archivedActiveTurn = true
   }
 
-  // Send a follow-up that CONTINUES an opened session (same Provider + cwd +
-  // session id) so the conversation keeps its context. Unlike submit(), the
-  // target is explicit (from the opened session), not the new-session pickers.
-  // Chained follow-ups resume the LATEST reported session id when available.
+  // One explicit destination supplies the full route. A different, explicitly
+  // opened session can start its own turn but cannot queue behind the old one.
   @discardableResult
-  func submitFollowUp(prompt: String, providerId: String, agentProfileId: String? = nil, cwd: String, resume: String, attachments: [RemoteRunClient.Attachment] = []) -> Bool {
+  func submitFollowUp(prompt: String, to target: SessionIdentity, attachments: [RemoteRunClient.Attachment] = []) -> Bool {
     guard !historyOnly else { return false }
     let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return false }
-    guard !resume.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+    guard let resume = target.externalSessionId, !resume.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       submitError = "缺少原会话标识，已阻止切换会话继续"
+      return false
+    }
+    let focused = composerIdentity(for: activeSessionIdentity) == target
+    guard selectionMatches(target), controlsReady, focused || !hasUnresolvedRun else {
+      submitError = ConnectionCopy.sessionContextMismatch
       return false
     }
     #if DEBUG
@@ -94,25 +104,10 @@ extension RemoteRunStore {
       return false
     }
     guard makeClient() != nil else { submitError = "尚未配对"; return false }
-    // The routing resume id may advance after each Provider turn, but the UI
-    // identity must remain the originally opened conversation. Otherwise every
-    // new native id moves completed turns to a key the current transcript view
-    // does not query, making the previous exchange disappear again.
-    let identity = Self.followUpIdentity(current: activeSessionIdentity, providerId: providerId,
-                                         cwd: cwd, originalResume: resume, scope: targetScope,
-                                         agentProfileId: agentProfileId)
-    let resumeId = activeSessionIdentity == identity ? liveExternalSessionId ?? resume : resume
-    let matchingProvider = chosenProvider?.id == providerId && chosenProvider?.agentProfileId == agentProfileId ? chosenProvider : nil
-    guard let matchingProvider, controlsMatch(providerId: providerId, agentProfileId: agentProfileId, cwd: cwd) else {
-      submitError = agentProfileId == nil ? "当前 Provider 控件不可用" : "原 Agent Profile 当前不可用，已阻止切换身份继续会话"
-      return false
-    }
-    if let active = activeSessionIdentity, (active.providerId != providerId || active.cwd != cwd) {
-      submitError = "当前会话身份不匹配，已阻止切换会话继续"
-      return false
-    }
+    // Keep completed turns on their original display page across ID rotation.
+    let identity = focused ? activeSessionIdentity ?? target : target
     // One turn per conversation: a follow-up must not race its own earlier message.
-    guard backgroundSend(for: identity) == nil else {
+    guard backgroundSend(for: identity) == nil, backgroundSend(for: target) == nil else {
       submitError = "已有一条消息在等 Mac 排队，等它发出后再发"
       return false
     }
@@ -129,16 +124,13 @@ extension RemoteRunStore {
       submitError = "当前任务仍在发送或运行中，请先返回该任务"
       return false
     }
-    let routing = RemoteRunClient.Routing(cwd: cwd, providerId: providerId,
-                                          agentProfileId: matchingProvider.agentProfileId, prompt: trimmed,
+    let routing = RemoteRunClient.Routing(cwd: target.cwd, providerId: target.providerId,
+                                          agentProfileId: target.agentProfileId, prompt: trimmed,
                                           modelId: modelId, modelProviderId: modelProviderId,
                                           effort: effort, permissionMode: permission,
-                                          resume: resumeId, queueBehindRunId: queueBehind,
+                                          resume: resume, queueBehindRunId: queueBehind,
                                           attachments: attachments)
     if queueBehind != nil { return sendQueued(routing: routing, identity: identity) }
-    guard resetRun() else { return false }
-    liveExternalSessionId = resumeId
-    return sendFocused(PendingSubmission(intentId: UUID().uuidString.lowercased(), routing: routing, identity: identity),
-                       attachments: attachments)
+    return sendFocused(PendingSubmission(intentId: UUID().uuidString.lowercased(), routing: routing, identity: identity))
   }
 }

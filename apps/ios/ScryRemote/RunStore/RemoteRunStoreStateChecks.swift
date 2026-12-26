@@ -59,7 +59,9 @@ extension RemoteRunStore {
     let provider = G0Transport.RunProviderRef(id: "pi", label: "Pi", available: true,
       agentProfileId: "profile-a", models: models, efforts: efforts)
     store.providers = .loaded([provider])
+    store.chosen = .init(path: "/repo", label: "repo")
     store.chooseProvider(provider)
+    store.applyProviderControls(provider, cwd: "/repo")
     store.chooseModel(models[0].selectionId)
     store.chooseEffort("high")
     let a = SessionIdentity.opened(providerId: "pi", agentProfileId: "profile-a", cwd: "/repo", externalSessionId: "a")
@@ -89,7 +91,10 @@ extension RemoteRunStore {
     store.chooseModel(nil)
     open(a); open(b)
     checks.append(("model.explicitAutoIsRemembered", store.chosenModelId == nil && store.controlsReady))
-    store.resetNewTaskContext(); store.chooseProvider(provider)
+    store.resetNewTaskContext()
+    store.chosen = .init(path: "/repo", label: "repo")
+    store.chooseProvider(provider)
+    store.applyProviderControls(provider, cwd: "/repo")
     checks.append(("model.newTaskPreferenceIsSeparate", store.chosenModelId == models[0].selectionId && store.chosenEffort == "high"))
     open(b)
     checks.append(("model.returnFromNewTaskRestoresSameSession", store.chosenModelId == nil && store.chosenEffort == nil))
@@ -155,6 +160,9 @@ extension RemoteRunStore {
     // deletion. Exercise the real admission and projection methods in memory.
     let store = RemoteRunStore(stateDirectory: nil)
     store.mockMode = true
+    store.chosen = .init(path: "/fixture", label: "fixture")
+    store.providerControlsLoaded = true
+    store.providerControlsCwd = "/fixture"
     var checks: [(String, Bool)] = []
     let identity = SessionIdentity.new(providerId: "codex", cwd: "/fixture")
     let routing = RemoteRunClient.Routing(cwd: "/fixture", providerId: "codex", agentProfileId: nil, prompt: "same prompt")
@@ -259,6 +267,411 @@ extension RemoteRunStore {
                      TurnOutcomeNote(lifecycle: lifecycle, hasOutput: false)?.text.contains("未读取到输出") == true))
     }
     checks.append(("outcome.truncationVisible", TurnOutcomeNote(lifecycle: .settled, hasOutput: true, truncated: true)?.text.contains("截断") == true))
+    return checks
+  }
+
+  // Isolated disk fixture for explicit recovery of an unconfirmed send: restart
+  // keeps uncertainty paused, a nil ledger receipt is honest, retry reuses the
+  // intentId and discard returns the prompt without leaving the session busy.
+  static func selfTestUncertainSendRecovery(directory: URL) async throws -> [(String, Bool)] {
+    let suite = "ScryUncertainRecovery.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let connections = RemoteConnectionStore(defaults: defaults)
+    let connection = RemoteConnection(relayHost: "fixture.invalid", relayPort: 443, relayTLS: "system",
+      hostId: "host-uncertain", anchorPEM: "anchor", deviceId: "grant")
+    connections.save(connection)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let identity = SessionIdentity.opened(providerId: "pi", cwd: "/repo", externalSessionId: "session")
+    let routing = RemoteRunClient.Routing(cwd: "/repo", providerId: "pi", agentProfileId: nil, prompt: "keep original prompt")
+    let pending = PendingSubmission(intentId: "uncertain-intent", routing: routing, identity: identity,
+                                    uncertainty: "delivery_attempted", attempted: true)
+    func markReconciledUnrecorded(_ store: RemoteRunStore, intentId: String) async {
+      store.intentStatusFixture = { _ in nil }
+      store.reconcileUncertain(intentId: intentId)
+      await store.deliveryTasks[intentId]?.value
+    }
+    let store = RemoteRunStore(connections: connections, stateDirectory: directory)
+    store.outbox = [pending]
+    guard store.persistOutbox([pending]),
+          store.saveRecoveryCheckpoint(intentId: pending.intentId, routing: routing, identity: identity, runId: nil) else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    // a) Restart after an attempted send keeps uncertainty paused; nothing auto-submits.
+    let restarted = RemoteRunStore(connections: connections, stateDirectory: directory)
+    var checks = [
+      ("uncertain.restartKeepsUncertaintyPaused",
+       restarted.outbox.first?.intentId == pending.intentId &&
+       restarted.outbox.first?.uncertainty == "delivery_attempted" &&
+       restarted.pendingSubmission?.intentId == pending.intentId &&
+       restarted.hasUncertainSubmission && restarted.hasUnresolvedRun &&
+       restarted.deliveryTasks.isEmpty)
+    ]
+    // b) A nil ledger status is not proof of non-execution: uncertainty stays and
+    // the notice names both explicit choices.
+    restarted.intentStatusFixture = { _ in nil }
+    restarted.reconcileUncertain(intentId: pending.intentId)
+    await restarted.deliveryTasks[pending.intentId]?.value
+    checks.append(("uncertain.reconcileNilKeepsUncertainty",
+      restarted.outbox.first?.uncertainty == "delivery_attempted" &&
+      restarted.hasUncertainSubmission && restarted.pendingSubmission?.intentId == pending.intentId &&
+      restarted.canDiscardUncertainSend(intentId: pending.intentId) &&
+      restarted.submitError?.contains("重新发送") == true &&
+      restarted.submitError?.contains("草稿") == true &&
+      !(restarted.submitError ?? "").contains("未执行")))
+    // c) Explicit retry keeps the same intentId, clears the pause and starts delivery.
+    restarted.retryUncertainSend(intentId: pending.intentId)
+    let retried = restarted.outbox.first(where: { $0.intentId == pending.intentId })
+    checks.append(("uncertain.retryReusesIntentAndResumes",
+      retried?.intentId == pending.intentId && retried?.uncertainty == nil && retried?.failure == nil &&
+      retried?.attempted == true && restarted.pendingSubmission?.intentId == pending.intentId &&
+      restarted.pendingSubmission?.uncertainty == nil && restarted.submitError == nil &&
+      !restarted.reconciledUnrecordedIntents.contains(pending.intentId) &&
+      !restarted.canDiscardUncertainSend(intentId: pending.intentId) &&
+      !restarted.observationInterrupted && restarted.deliveryTasks[pending.intentId] != nil))
+    restarted.deliveryTasks[pending.intentId]?.cancel()
+    restarted.deliveryTasks[pending.intentId] = nil
+    // d) Explicit discard releases the focused pause, clears its recovery
+    // checkpoint, and returns the original prompt for the draft.
+    let discardDirectory = directory.appendingPathComponent("discard")
+    try FileManager.default.createDirectory(at: discardDirectory, withIntermediateDirectories: true)
+    let discardStore = RemoteRunStore(connections: connections, stateDirectory: discardDirectory)
+    discardStore.outbox = [pending]
+    guard discardStore.persistOutbox([pending]),
+          discardStore.saveRecoveryCheckpoint(intentId: pending.intentId, routing: routing, identity: identity, runId: nil) else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    discardStore.pendingSubmission = pending
+    discardStore.activeSessionIdentity = identity
+    discardStore.activeRouting = routing
+    discardStore.prompt = routing.prompt
+    discardStore.lifecycle = .submitting
+    discardStore.observationInterrupted = true
+    discardStore.submitError = Self.uncertainRecoveryNotice
+    let savedBeforeReconcile = (try? Data(contentsOf: discardStore.outboxURL!))
+      .flatMap { try? JSONDecoder().decode(OutboxFile.self, from: $0) }
+    let unverifiedPrompt = discardStore.discardUncertainSend(intentId: pending.intentId)
+    checks.append(("uncertain.discardRequiresVerifiedUnrecorded",
+      !discardStore.canDiscardUncertainSend(intentId: pending.intentId) &&
+      unverifiedPrompt == nil &&
+      discardStore.outbox.map(\.intentId) == [pending.intentId] &&
+      discardStore.pendingSubmission?.intentId == pending.intentId &&
+      discardStore.lifecycle == .submitting &&
+      savedBeforeReconcile?.items.first?.uncertainty == "delivery_attempted" &&
+      discardStore.recoveryURL.map { FileManager.default.fileExists(atPath: $0.path) } == true))
+    await markReconciledUnrecorded(discardStore, intentId: pending.intentId)
+    let discardAllowed = discardStore.canDiscardUncertainSend(intentId: pending.intentId)
+    let recovered = discardStore.discardUncertainSend(intentId: pending.intentId)
+    checks.append(("uncertain.discardReleasesAndReturnsPrompt",
+      discardAllowed &&
+      recovered?.prompt == routing.prompt && recovered?.attachments == routing.attachments &&
+      !discardStore.reconciledUnrecordedIntents.contains(pending.intentId) &&
+      discardStore.outbox.isEmpty &&
+      discardStore.pendingSubmission == nil && !discardStore.hasUnresolvedRun &&
+      discardStore.submitError == nil && !discardStore.observationInterrupted &&
+      discardStore.recoveryURL.map { !FileManager.default.fileExists(atPath: $0.path) } == true))
+    checks.append(("uncertain.discardIsExplicitOnly",
+      discardStore.discardUncertainSend(intentId: pending.intentId) == nil))
+    // After verification, a background uncertain entry remains explicitly
+    // discardable and returns its complete attachments. Discarding it must not
+    // clear the focused conversation's own uncertainty recovery notice.
+    let attachment = RemoteRunClient.Attachment(kind: .text, name: "note.txt", mimeType: "text/plain",
+                                                dataBase64: "cmF3", size: 3)
+    let attachmentRouting = RemoteRunClient.Routing(cwd: "/repo", providerId: "pi", agentProfileId: nil,
+                                                    prompt: "keep prompt with attachment", attachments: [attachment])
+    let attachmentPending = PendingSubmission(intentId: "uncertain-with-attachment", routing: attachmentRouting,
+                                              identity: identity, uncertainty: "delivery_attempted", attempted: true)
+    let focusedPending = PendingSubmission(intentId: "focused-uncertain", routing: routing,
+                                           identity: identity, uncertainty: "delivery_attempted", attempted: true)
+    // Block only the outbox write. The focused checkpoint can still be read and removed.
+    let writeFailureDirectory = directory.appendingPathComponent("discard-outbox-failure")
+    let writeFailure = RemoteRunStore(connections: connections, stateDirectory: writeFailureDirectory)
+    writeFailure.outbox = [attachmentPending, focusedPending]
+    writeFailure.pendingSubmission = attachmentPending
+    guard writeFailure.persistOutbox(writeFailure.outbox),
+          writeFailure.saveRecoveryCheckpoint(intentId: attachmentPending.intentId, routing: attachmentRouting,
+                                              identity: identity, runId: nil),
+          let receiptURL = writeFailure.recoveryURL, let queueURL = writeFailure.outboxURL else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    await markReconciledUnrecorded(writeFailure, intentId: attachmentPending.intentId)
+    let checkpointBytes = try Data(contentsOf: receiptURL)
+    let savedQueue = queueURL.appendingPathExtension("held")
+    try FileManager.default.moveItem(at: queueURL, to: savedQueue)
+    try FileManager.default.createDirectory(at: queueURL, withIntermediateDirectories: false)
+    let failedDiscard = writeFailure.discardUncertainSend(intentId: attachmentPending.intentId)
+    try FileManager.default.removeItem(at: queueURL)
+    try FileManager.default.moveItem(at: savedQueue, to: queueURL)
+    let retained = (try? Data(contentsOf: receiptURL)) == checkpointBytes
+    let afterFailure = RemoteRunStore(connections: connections, stateDirectory: writeFailureDirectory)
+    checks.append(("uncertain.discardOutboxFailureKeepsFocusedCheckpoint",
+      failedDiscard == nil && retained && writeFailure.outbox == [attachmentPending, focusedPending] &&
+      writeFailure.pendingSubmission == attachmentPending && writeFailure.canDiscardUncertainSend(intentId: attachmentPending.intentId) &&
+      afterFailure.pendingSubmission == attachmentPending && afterFailure.outbox == [attachmentPending, focusedPending] &&
+      afterFailure.activeSessionIdentity == identity && afterFailure.activeRouting == attachmentRouting &&
+      afterFailure.hasUncertainSubmission && afterFailure.deliveryTasks.isEmpty))
+    await markReconciledUnrecorded(afterFailure, intentId: attachmentPending.intentId)
+    let retriedDiscard = afterFailure.discardUncertainSend(intentId: attachmentPending.intentId)
+    let afterRetry = RemoteRunStore(connections: connections, stateDirectory: writeFailureDirectory)
+    checks.append(("uncertain.discardRetryNeverRevivesReleasedMessage",
+      retriedDiscard?.prompt == attachmentRouting.prompt && retriedDiscard?.attachments == [attachment] &&
+      afterRetry.pendingSubmission == nil && afterRetry.outbox == [focusedPending] && afterRetry.deliveryTasks.isEmpty &&
+      !FileManager.default.fileExists(atPath: receiptURL.path)))
+    for protectedName in ["outbox", "checkpoint"] {
+      let root = directory.appendingPathComponent("discard-protected-" + protectedName)
+      let protected = RemoteRunStore(connections: connections, stateDirectory: root)
+      protected.pendingSubmission = attachmentPending
+      protected.outbox = [attachmentPending]
+      guard protected.persistOutbox(protected.outbox),
+            protected.saveRecoveryCheckpoint(intentId: attachmentPending.intentId, routing: attachmentRouting,
+                                             identity: identity, runId: nil),
+            let checkpointURL = protected.recoveryURL, let outboxURL = protected.outboxURL else {
+        throw CocoaError(.fileWriteUnknown)
+      }
+      await markReconciledUnrecorded(protected, intentId: attachmentPending.intentId)
+      let locked = protectedName == "outbox" ? outboxURL : checkpointURL
+      try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: locked.path)
+      let result = protected.discardUncertainSend(intentId: attachmentPending.intentId)
+      try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: locked.path)
+      let diskOutbox = try? JSONDecoder().decode(OutboxFile.self, from: Data(contentsOf: outboxURL))
+      let reopened = RemoteRunStore(connections: connections, stateDirectory: root)
+      checks.append(("uncertain.discardProtectedFileKeepsBothRecords." + protectedName,
+        result == nil && protected.outbox == [attachmentPending] && diskOutbox?.items == [attachmentPending] &&
+        reopened.pendingSubmission == attachmentPending && reopened.hasUncertainSubmission &&
+        reopened.deliveryTasks.isEmpty))
+    }
+    // Kill point after the outbox commit and before the checkpoint unlink.
+    let interruptedDirectory = directory.appendingPathComponent("discard-interrupted")
+    let interrupted = RemoteRunStore(connections: connections, stateDirectory: interruptedDirectory)
+    guard interrupted.persistOutbox([attachmentPending]),
+          interrupted.saveRecoveryCheckpoint(intentId: attachmentPending.intentId, routing: attachmentRouting,
+                                             identity: identity, runId: nil),
+          interrupted.persistOutbox([]) else { throw CocoaError(.fileWriteUnknown) }
+    let resumed = RemoteRunStore(connections: connections, stateDirectory: interruptedDirectory)
+    resumed.wakeDelivery()
+    checks.append(("uncertain.discardInterruptionRecoversPaused",
+      resumed.pendingSubmission?.intentId == attachmentPending.intentId && resumed.activeRouting == attachmentRouting &&
+      resumed.hasUncertainSubmission && resumed.outbox.count == 1 && resumed.deliveryTasks.isEmpty &&
+      !resumed.canDiscardUncertainSend(intentId: attachmentPending.intentId)))
+    let backgroundDirectory = directory.appendingPathComponent("background")
+    try FileManager.default.createDirectory(at: backgroundDirectory, withIntermediateDirectories: true)
+    let backgroundStore = RemoteRunStore(connections: connections, stateDirectory: backgroundDirectory)
+    backgroundStore.outbox = [focusedPending, attachmentPending]
+    guard backgroundStore.persistOutbox([focusedPending, attachmentPending]) else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    backgroundStore.pendingSubmission = focusedPending
+    backgroundStore.submitError = Self.uncertainRecoveryNotice
+    await markReconciledUnrecorded(backgroundStore, intentId: attachmentPending.intentId)
+    let backgroundAllowed = backgroundStore.canDiscardUncertainSend(intentId: attachmentPending.intentId)
+    let backgroundRecovered = backgroundStore.discardUncertainSend(intentId: attachmentPending.intentId)
+    checks.append(("uncertain.discardBackgroundReturnsPrompt",
+      backgroundAllowed &&
+      backgroundRecovered?.prompt == attachmentRouting.prompt &&
+      backgroundRecovered?.attachments == [attachment] &&
+      backgroundStore.outbox.map(\.intentId) == [focusedPending.intentId] &&
+      backgroundStore.pendingSubmission?.intentId == focusedPending.intentId &&
+      backgroundStore.submitError == Self.uncertainRecoveryNotice))
+    // Background verification (nil or failure) and discard must not overwrite
+    // or clear an unrelated error owned by the focused run.
+    let focusedErrorDirectory = directory.appendingPathComponent("background-preserves-focused-error")
+    try FileManager.default.createDirectory(at: focusedErrorDirectory, withIntermediateDirectories: true)
+    let focusedErrorStore = RemoteRunStore(connections: connections, stateDirectory: focusedErrorDirectory)
+    let focusedObservedPending = PendingSubmission(intentId: "focused-observed", routing: routing,
+                                                   identity: identity, uncertainty: "delivery_attempted", attempted: true)
+    let failingCheckPending = PendingSubmission(intentId: "background-failing-check", routing: attachmentRouting,
+                                                identity: identity, uncertainty: "delivery_attempted", attempted: true)
+    focusedErrorStore.outbox = [focusedObservedPending, attachmentPending, failingCheckPending]
+    guard focusedErrorStore.persistOutbox([focusedObservedPending, attachmentPending, failingCheckPending]) else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    let focusedObservationError = "观察失败：中继已关闭"
+    focusedErrorStore.pendingSubmission = focusedObservedPending
+    focusedErrorStore.submitError = focusedObservationError
+    await markReconciledUnrecorded(focusedErrorStore, intentId: attachmentPending.intentId)
+    let errorAfterNilReconcile = focusedErrorStore.submitError
+    focusedErrorStore.intentStatusFixture = { _ in throw CocoaError(.fileReadUnknown) }
+    focusedErrorStore.reconcileUncertain(intentId: failingCheckPending.intentId)
+    await focusedErrorStore.deliveryTasks[failingCheckPending.intentId]?.value
+    let errorAfterFailedReconcile = focusedErrorStore.submitError
+    let focusedBackgroundAllowed = focusedErrorStore.canDiscardUncertainSend(intentId: attachmentPending.intentId)
+    let focusedBackgroundDiscard = focusedErrorStore.discardUncertainSend(intentId: attachmentPending.intentId)
+    checks.append(("uncertain.backgroundReconcileAndDiscardPreserveFocusedError",
+      errorAfterNilReconcile == focusedObservationError &&
+      errorAfterFailedReconcile == focusedObservationError &&
+      focusedBackgroundAllowed &&
+      focusedBackgroundDiscard?.prompt == attachmentRouting.prompt &&
+      focusedBackgroundDiscard?.attachments == [attachment] &&
+      focusedErrorStore.outbox.map(\.intentId) == [focusedObservedPending.intentId, failingCheckPending.intentId] &&
+      focusedErrorStore.pendingSubmission?.intentId == focusedObservedPending.intentId &&
+      focusedErrorStore.submitError == focusedObservationError))
+    // deliveryFinished updates the outbox copy's uncertainty but leaves the
+    // pendingSubmission copy stale. Background discard must still preserve the
+    // focused notice by checking outbox-backed hasUncertainSubmission.
+    let deliveryRegressionDirectory = directory.appendingPathComponent("background-delivery-uncertainty")
+    try FileManager.default.createDirectory(at: deliveryRegressionDirectory, withIntermediateDirectories: true)
+    let deliveryRegressionStore = RemoteRunStore(connections: connections, stateDirectory: deliveryRegressionDirectory)
+    let staleFocusedPending = PendingSubmission(intentId: "focused-stale", routing: routing, identity: identity)
+    deliveryRegressionStore.outbox = [staleFocusedPending, attachmentPending]
+    guard deliveryRegressionStore.persistOutbox([staleFocusedPending, attachmentPending]) else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    deliveryRegressionStore.pendingSubmission = staleFocusedPending
+    deliveryRegressionStore.deliveryFinished(staleFocusedPending, result: .uncertain("delivery_attempted"),
+      client: RemoteRunClient(connection: connection))
+    let staleFocusedUncertainty = deliveryRegressionStore.pendingSubmission?.uncertainty == nil &&
+      deliveryRegressionStore.hasUncertainSubmission
+    await markReconciledUnrecorded(deliveryRegressionStore, intentId: attachmentPending.intentId)
+    let deliveryBackgroundAllowed = deliveryRegressionStore.canDiscardUncertainSend(intentId: attachmentPending.intentId)
+    let deliveryBackgroundRecovered = deliveryRegressionStore.discardUncertainSend(intentId: attachmentPending.intentId)
+    checks.append(("uncertain.discardBackgroundKeepsFocusedOutboxUncertaintyError",
+      staleFocusedUncertainty && deliveryBackgroundAllowed &&
+      deliveryBackgroundRecovered?.prompt == attachmentRouting.prompt &&
+      deliveryBackgroundRecovered?.attachments == [attachment] &&
+      deliveryRegressionStore.outbox.map(\.intentId) == [staleFocusedPending.intentId] &&
+      deliveryRegressionStore.outbox.first?.uncertainty == "delivery_attempted" &&
+      deliveryRegressionStore.pendingSubmission?.intentId == staleFocusedPending.intentId &&
+      deliveryRegressionStore.submitError == Self.uncertainRecoveryNotice))
+    // A corrupt checkpoint must not survive discard and revive the entry on relaunch.
+    let corruptDirectory = directory.appendingPathComponent("corrupt")
+    try FileManager.default.createDirectory(at: corruptDirectory, withIntermediateDirectories: true)
+    let corruptStore = RemoteRunStore(connections: connections, stateDirectory: corruptDirectory)
+    corruptStore.outbox = [pending]
+    guard corruptStore.persistOutbox([pending]), let corruptRecovery = corruptStore.recoveryURL else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    try Data("not a checkpoint".utf8).write(to: corruptRecovery)
+    corruptStore.pendingSubmission = pending
+    await markReconciledUnrecorded(corruptStore, intentId: pending.intentId)
+    let corruptPrompt = corruptStore.discardUncertainSend(intentId: pending.intentId)
+    checks.append(("uncertain.discardRemovesCorruptCheckpoint",
+      corruptPrompt?.prompt == routing.prompt && corruptPrompt?.attachments == routing.attachments &&
+      corruptStore.outbox.isEmpty &&
+      corruptStore.pendingSubmission == nil && !FileManager.default.fileExists(atPath: corruptRecovery.path)))
+    // If the checkpoint cannot be removed, discard keeps the outbox entry and
+    // surfaces the failure instead of losing consistency.
+    let blockedDirectory = directory.appendingPathComponent("blocked-checkpoint")
+    try FileManager.default.createDirectory(at: blockedDirectory, withIntermediateDirectories: true)
+    let blockedStore = RemoteRunStore(connections: connections, stateDirectory: blockedDirectory)
+    blockedStore.outbox = [pending]
+    guard blockedStore.persistOutbox([pending]), let blockedRecovery = blockedStore.recoveryURL else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    try Data("not a checkpoint".utf8).write(to: blockedRecovery)
+    blockedStore.pendingSubmission = pending
+    await markReconciledUnrecorded(blockedStore, intentId: pending.intentId)
+    let blockedAllowed = blockedStore.canDiscardUncertainSend(intentId: pending.intentId)
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: blockedDirectory.path)
+    let blockedPrompt = blockedStore.discardUncertainSend(intentId: pending.intentId)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: blockedDirectory.path)
+    checks.append(("uncertain.discardKeepsOutboxWhenCheckpointCannotBeRemoved",
+      blockedAllowed && blockedPrompt == nil && blockedStore.outbox.count == 1 &&
+      blockedStore.pendingSubmission?.intentId == pending.intentId &&
+      FileManager.default.fileExists(atPath: blockedRecovery.path) &&
+      (blockedStore.submitError ?? "").contains("无法清除恢复记录")))
+    // Background discards must not delete a corrupt or unreadable checkpoint
+    // that may belong to another focused run; fail closed and keep both entries.
+    let backgroundCorruptDirectory = directory.appendingPathComponent("background-corrupt-checkpoint")
+    try FileManager.default.createDirectory(at: backgroundCorruptDirectory, withIntermediateDirectories: true)
+    let backgroundCorruptStore = RemoteRunStore(connections: connections, stateDirectory: backgroundCorruptDirectory)
+    backgroundCorruptStore.outbox = [focusedPending, pending]
+    guard backgroundCorruptStore.persistOutbox([focusedPending, pending]),
+          let backgroundCorruptRecovery = backgroundCorruptStore.recoveryURL else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    let corruptBytes = Data("not a checkpoint".utf8)
+    try corruptBytes.write(to: backgroundCorruptRecovery)
+    backgroundCorruptStore.pendingSubmission = focusedPending
+    await markReconciledUnrecorded(backgroundCorruptStore, intentId: pending.intentId)
+    let backgroundCorruptAllowed = backgroundCorruptStore.canDiscardUncertainSend(intentId: pending.intentId)
+    let backgroundCorruptPrompt = backgroundCorruptStore.discardUncertainSend(intentId: pending.intentId)
+    checks.append(("uncertain.discardBackgroundKeepsCorruptCheckpoint",
+      backgroundCorruptAllowed && backgroundCorruptPrompt == nil &&
+      backgroundCorruptStore.outbox.map(\.intentId) == [focusedPending.intentId, pending.intentId] &&
+      backgroundCorruptStore.pendingSubmission?.intentId == focusedPending.intentId &&
+      FileManager.default.fileExists(atPath: backgroundCorruptRecovery.path) &&
+      (try? Data(contentsOf: backgroundCorruptRecovery)) == corruptBytes))
+    let backgroundUnreadableDirectory = directory.appendingPathComponent("background-unreadable-checkpoint")
+    try FileManager.default.createDirectory(at: backgroundUnreadableDirectory, withIntermediateDirectories: true)
+    let backgroundUnreadableStore = RemoteRunStore(connections: connections, stateDirectory: backgroundUnreadableDirectory)
+    backgroundUnreadableStore.outbox = [focusedPending, pending]
+    guard backgroundUnreadableStore.persistOutbox([focusedPending, pending]),
+          let backgroundUnreadableRecovery = backgroundUnreadableStore.recoveryURL else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    let unreadableBytes = Data("{\"version\":1}".utf8)
+    try unreadableBytes.write(to: backgroundUnreadableRecovery)
+    try FileManager.default.setAttributes([.posixPermissions: 0o000],
+                                          ofItemAtPath: backgroundUnreadableRecovery.path)
+    backgroundUnreadableStore.pendingSubmission = focusedPending
+    await markReconciledUnrecorded(backgroundUnreadableStore, intentId: pending.intentId)
+    let backgroundUnreadableAllowed = backgroundUnreadableStore.canDiscardUncertainSend(intentId: pending.intentId)
+    let backgroundUnreadablePrompt = backgroundUnreadableStore.discardUncertainSend(intentId: pending.intentId)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600],
+                                          ofItemAtPath: backgroundUnreadableRecovery.path)
+    checks.append(("uncertain.discardBackgroundKeepsUnreadableCheckpoint",
+      backgroundUnreadableAllowed && backgroundUnreadablePrompt == nil &&
+      backgroundUnreadableStore.outbox.map(\.intentId) == [focusedPending.intentId, pending.intentId] &&
+      backgroundUnreadableStore.pendingSubmission?.intentId == focusedPending.intentId &&
+      FileManager.default.fileExists(atPath: backgroundUnreadableRecovery.path) &&
+      (try? Data(contentsOf: backgroundUnreadableRecovery)) == unreadableBytes))
+    // A focused entry may clear corrupt JSON, but an unreadable checkpoint still
+    // fails closed and is preserved.
+    let focusedUnreadableDirectory = directory.appendingPathComponent("focused-unreadable-checkpoint")
+    try FileManager.default.createDirectory(at: focusedUnreadableDirectory, withIntermediateDirectories: true)
+    let focusedUnreadableStore = RemoteRunStore(connections: connections, stateDirectory: focusedUnreadableDirectory)
+    focusedUnreadableStore.outbox = [pending]
+    guard focusedUnreadableStore.persistOutbox([pending]),
+          let focusedUnreadableRecovery = focusedUnreadableStore.recoveryURL else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    try unreadableBytes.write(to: focusedUnreadableRecovery)
+    try FileManager.default.setAttributes([.posixPermissions: 0o000],
+                                          ofItemAtPath: focusedUnreadableRecovery.path)
+    focusedUnreadableStore.pendingSubmission = pending
+    await markReconciledUnrecorded(focusedUnreadableStore, intentId: pending.intentId)
+    let focusedUnreadableAllowed = focusedUnreadableStore.canDiscardUncertainSend(intentId: pending.intentId)
+    let focusedUnreadablePrompt = focusedUnreadableStore.discardUncertainSend(intentId: pending.intentId)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600],
+                                          ofItemAtPath: focusedUnreadableRecovery.path)
+    checks.append(("uncertain.discardFocusedKeepsUnreadableCheckpoint",
+      focusedUnreadableAllowed && focusedUnreadablePrompt == nil &&
+      focusedUnreadableStore.outbox.map(\.intentId) == [pending.intentId] &&
+      focusedUnreadableStore.pendingSubmission?.intentId == pending.intentId &&
+      FileManager.default.fileExists(atPath: focusedUnreadableRecovery.path) &&
+      (try? Data(contentsOf: focusedUnreadableRecovery)) == unreadableBytes))
+    // F2: retry with no usable client must keep the uncertainty pause intact
+    // instead of clearing it and getting stuck in .submitting.
+    let unavailableSuite = "ScryUncertainUnavailable.\(UUID().uuidString)"
+    let unavailableDefaults = UserDefaults(suiteName: unavailableSuite)!
+    defer { unavailableDefaults.removePersistentDomain(forName: unavailableSuite) }
+    let unavailableConnections = RemoteConnectionStore(defaults: unavailableDefaults)
+    unavailableConnections.save(connection)
+    let unavailableDirectory = directory.appendingPathComponent("unavailable")
+    try FileManager.default.createDirectory(at: unavailableDirectory, withIntermediateDirectories: true)
+    let unavailableStore = RemoteRunStore(connections: unavailableConnections, stateDirectory: unavailableDirectory)
+    unavailableStore.outbox = [pending]
+    guard unavailableStore.persistOutbox([pending]) else { throw CocoaError(.fileWriteUnknown) }
+    unavailableStore.pendingSubmission = pending
+    unavailableStore.activeSessionIdentity = identity
+    unavailableStore.activeRouting = routing
+    unavailableStore.prompt = routing.prompt
+    unavailableStore.lifecycle = .unknown
+    unavailableStore.observationInterrupted = true
+    unavailableConnections.clear()
+    unavailableStore.retryUncertainSend(intentId: pending.intentId)
+    let savedUncertain = (try? Data(contentsOf: unavailableStore.outboxURL!))
+      .flatMap { try? JSONDecoder().decode(OutboxFile.self, from: $0) }
+    checks.append(("uncertain.retryWithoutClientKeepsUncertainty",
+      unavailableStore.outbox.first?.uncertainty == "delivery_attempted" &&
+      unavailableStore.pendingSubmission?.intentId == pending.intentId &&
+      unavailableStore.pendingSubmission?.uncertainty == "delivery_attempted" &&
+      unavailableStore.lifecycle == .unknown && unavailableStore.hasUncertainSubmission &&
+      unavailableStore.hasUnresolvedRun && unavailableStore.deliveryTasks[pending.intentId] == nil &&
+      savedUncertain?.items.first?.uncertainty == "delivery_attempted" &&
+      (unavailableStore.submitError ?? "").contains("无法重新发送")))
+    checks += try await selfTestDraftRecovery(directory: directory.appendingPathComponent("drafts"),
+                                              connections: connections, identity: identity)
     return checks
   }
 }

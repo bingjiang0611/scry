@@ -15,9 +15,10 @@ extension RemoteRunStore {
   @discardableResult
   func refreshSessions() async -> Bool {
     #if DEBUG
-    if mockMode, ProcessInfo.processInfo.arguments.contains("-uiRefreshFeedback") {
+    if mockMode, catalogFixture == nil, ProcessInfo.processInfo.arguments.contains("-uiRefreshFeedback") {
+      let previous = catalogRefreshRevision
       applyCatalogRefreshFixture()
-      return true
+      return catalogRefreshRevision > previous && catalogRefreshFailure == nil
     }
     #endif
     let revision = catalogRefreshRevision

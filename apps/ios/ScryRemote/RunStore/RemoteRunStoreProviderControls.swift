@@ -17,6 +17,17 @@ extension RemoteRunStore {
     }
     return chosenProvider?.efforts ?? []
   }
+  // A permission the Provider does not offer (or a restored permission the host
+  // no longer reports). Never auto-replaced; the composer offers an explicit switch.
+  var permissionSelectionIssue: String? {
+    if providerControlsLoading { return nil }
+    if let error = restoredControlErrors[.permission] { return error }
+    guard let provider = chosenProvider else { return nil }
+    if let permissions = provider.permissions {
+      return permissions.contains(where: { $0.id == permissionMode }) ? nil : ConnectionCopy.permissionUnavailable
+    }
+    return permissionMode == "default" ? nil : ConnectionCopy.permissionUnavailable
+  }
   var chosenModel: G0Transport.RunModelOption? {
     guard let chosenModelId else { return nil }
     return modelOptions.first(where: { $0.selectionId == chosenModelId })
@@ -60,6 +71,18 @@ extension RemoteRunStore {
     set { storedRestoredControlErrors = newValue }
   }
   var restoredControlsError: String? { restoredControlErrors.values.first }
+
+  // Controls and slash commands belong to the same project, Provider and
+  // Profile. Advance both generations before old callbacks can publish.
+  func invalidateProviderReads() {
+    commandsRequestGeneration += 1
+    providerControlsRequestID += 1
+    providerControlsTask?.cancel(); providerControlsTask = nil
+    providerControlsLoaded = false; providerControlsCwd = nil
+    providerControlsLoading = false; providerControlsError = nil
+    commandsTask?.cancel(); commandsTask = nil; commands = .idle
+  }
+
   func resetNewTaskContext() {
     // Only composer choices change. Existing runs/outbox already carry frozen
     // routing and must keep observing their original target and Provider.
@@ -67,13 +90,18 @@ extension RemoteRunStore {
     chosen = nil; chosenProvider = nil; chosenModelId = nil; chosenEffort = nil
     permissionMode = "default"; latestProviderPreference = (nil, nil)
     restoredControlErrors = [:]; contextNeedsRestore = false
-    commandsRequestGeneration += 1
-    providerControlsRequestID += 1
-    providerControlsTask?.cancel(); providerControlsTask = nil; providerControlsLoaded = false
-    commandsTask?.cancel(); commandsTask = nil; commands = .idle
+    invalidateProviderReads()
+  }
+
+  private func replaceRestoredContext(with provider: G0Transport.RunProviderRef?) {
+    guard !hasRecoverableRun else { return }
+    contextNeedsRestore = false
+    activeRouting = nil
+    latestProviderPreference = (provider?.id, provider?.agentProfileId)
   }
 
   func chooseProject(_ ref: G0Transport.RunProjectRef) {
+    replaceRestoredContext(with: chosenProvider)
     chosen = ref
     if let provider = chosenProvider {
       loadProviderControls(providerId: provider.id, cwd: ref.path, agentProfileId: provider.agentProfileId)
@@ -81,14 +109,14 @@ extension RemoteRunStore {
     }
   }
   func chooseProvider(_ ref: G0Transport.RunProviderRef) {
+    replaceRestoredContext(with: ref)
+    applyProviderSelection(ref)
+  }
+
+  func applyProviderSelection(_ ref: G0Transport.RunProviderRef) {
     restoredControlErrors = [:]
-    providerControlsError = nil
-    providerControlsLoaded = false
-    providerControlsCwd = nil
+    invalidateProviderReads()
     providerControlsNeedDefaults = true
-    providerControlsLoading = false
-    providerControlsRequestID += 1
-    providerControlsTask?.cancel(); providerControlsTask = nil
     chosenProvider = ref
     chosenModelId = nil
     chosenEffort = nil
@@ -102,6 +130,18 @@ extension RemoteRunStore {
 
   func controlsMatch(providerId: String, agentProfileId: String?, cwd: String) -> Bool {
     controlsReady && chosenProvider?.id == providerId && chosenProvider?.agentProfileId == agentProfileId && providerControlsCwd == cwd
+  }
+
+  func selectionMatches(_ session: SessionIdentity) -> Bool {
+    session.scope == targetScope && chosen?.path == session.cwd &&
+      chosenProvider?.id == session.providerId && chosenProvider?.agentProfileId == session.agentProfileId
+  }
+
+  func composerBlockReason(for page: SessionIdentity?) -> String? {
+    guard page == activeSessionIdentity, page.map(selectionMatches) != false else {
+      return providers == .loading || providerControlsLoading ? ConnectionCopy.providerControlsLoading : ConnectionCopy.sessionContextMismatch
+    }
+    return controlsReady ? nil : providerControlsNotice ?? ConnectionCopy.providerControlsUnavailable
   }
 
   func retryProviderControls() {
@@ -138,6 +178,7 @@ extension RemoteRunStore {
   func loadSessionProviderControls(providerId: String, agentProfileId: String?, cwd: String, force: Bool = false) {
     // Session identity is presentation context, never a workspace grant. The
     // selected lookup and subsequent submit both revalidate it on the host.
+    if let current = chosen?.path, current != cwd { invalidateProviderReads() }
     chosen = .init(path: cwd, label: URL(fileURLWithPath: cwd).lastPathComponent)
     loadProviders(preferredId: providerId, preferredAgentProfileId: agentProfileId, force: force)
     if let provider = chosenProvider, provider.id == providerId, provider.agentProfileId == agentProfileId,
@@ -193,7 +234,13 @@ extension RemoteRunStore {
     }
     providerControlsTask = Task { [weak self] in
       do {
-        let controls = try await client.providerControls(providerId: providerId, cwd: cwd, agentProfileId: agentProfileId)
+        let controls: G0Transport.RunProviderRef
+        #if DEBUG
+        if let read = self?.providerControlsFixture { controls = try await read(providerId, cwd, agentProfileId) }
+        else { controls = try await client.providerControls(providerId: providerId, cwd: cwd, agentProfileId: agentProfileId) }
+        #else
+        controls = try await client.providerControls(providerId: providerId, cwd: cwd, agentProfileId: agentProfileId)
+        #endif
         await MainActor.run {
           guard let self, self.providerControlsRequestID == requestID,
                 self.chosen?.path == cwd, self.chosenProvider.map({ Self.sameProviderContext($0, controls) }) == true else { return }

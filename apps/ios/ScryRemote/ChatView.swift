@@ -20,10 +20,15 @@ struct ChatView: View {
   @State private var confirmStop = false
   private var projectCwd: String? { run.activeSessionIdentity?.cwd ?? run.chosen?.path }
   private var composer: Binding<AppModel.ComposerDraft> {
-    model.composerDraft(for: run.activeSessionIdentity.map(AppModel.DraftKey.conversation) ?? .newTask(model.targetCoordinator.selectedScope))
+    model.chatDraft(for: run.activeSessionIdentity, from: run)
   }
   private var draft: String { composer.wrappedValue.text }
-  private var attachments: [DraftAttachment] { composer.wrappedValue.attachments }
+  private var contextChanged: Bool { run.activeSessionIdentity.map(run.selectionMatches) == false }
+  private var contextIssue: String? { run.composerBlockReason(for: run.activeSessionIdentity) }
+  private var providerName: String? {
+    if contextChanged { return run.activeSessionIdentity.map { ConnectionCopy.providerLabel($0.providerId) } }
+    return run.chosenProvider?.label.components(separatedBy: " · ").first
+  }
 
   private var paired: Bool { run.hasConnection }
   private var completedTurns: [RemoteRunStore.CompletedLiveTurn] {
@@ -42,23 +47,24 @@ struct ChatView: View {
                          detail: ConversationCopy.startDetail, symbol: nil,
                          picture: AnyView(EmptyStatePreview(scene: .conversation)))
             } else {
-              ForEach(completedTurns.flatMap { row in
-                ConversationTurn.completed(row).withSplitPlans(splitPlans[row.id] ?? [:]).rows(id: row.id)
-              }) { $0 }
-              if run.prompt != nil {
-                ForEach(ConversationTurn.focused(run).withSplitPlans(splitPlans["focused"] ?? [:])
-                  .withLastLineIDs([0: run.output.last?.id ?? -1]).rows(id: "focused")) {
-                    $0.environment(\.submittedTurn, run.activeSessionIdentity)
-                  }
+              ForEach(displayTurns.flatMap { id, turn in
+                turn.withSplitPlans(splitPlans[id] ?? [:]).rows(id: id)
+              }) { row in
+                row.environment(\.submittedTurn, row.id.turn == "focused" ? run.activeSessionIdentity : nil)
               }
             }
       }
       .id(run.activeSessionIdentity)
       if let status { SessionStatusStrip(status: status) }
+      if let pending = run.pendingSubmission, run.hasUncertainSubmission {
+        UnknownSendRecoveryBar(store: run, intentId: pending.intentId)
+          .padding(.horizontal, 12).padding(.top, 6)
+      }
+      ConversationDraftChoices(page: run.activeSessionIdentity, store: run)
       footer
     }
     .background(Palette.main)
-    .environment(\.conversationProvider, run.chosenProvider?.label.components(separatedBy: " · ").first ?? run.activeSessionIdentity?.providerId ?? "")
+    .environment(\.conversationProvider, providerName ?? run.activeSessionIdentity?.providerId ?? "")
     .sheet(isPresented: $showFiles) {
       if let projectCwd { WorkspaceBrowserView(cwd: projectCwd).id(projectCwd) }
     }
@@ -69,11 +75,15 @@ struct ChatView: View {
     } message: {
       Text(ConversationCopy.stopDetail)
     }
-    .task(id: splitRevision) { await refreshSplitBlocks() }
+    .task(id: splitRevision) {
+      await ConversationTurn.refreshSplitBlocks(for: displayTurns) { splitPlans = $0 }
+    }
     .onAppear { controlsVisible = true; run.loadActiveContext() }
     .onDisappear { controlsVisible = false }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active, controlsVisible, !runBusy, !run.providerControlsLoading { run.retryProviderControls() }
+      if phase == .active, controlsVisible, !runBusy, !run.providerControlsLoading {
+        if contextChanged { run.loadActiveContext(force: true) } else { run.retryProviderControls() }
+      }
     }
 #if DEBUG
     .onAppear {
@@ -83,33 +93,11 @@ struct ChatView: View {
   }
 
   // Cheap identity for the background split task: turn/output counts, no text.
-  private var splitRevision: String { "\(completedTurns.count)-\(run.output.count)-\(run.output.last?.id ?? -1)-\(run.lifecycle)" }
+  private var splitRevision: String { "\(run.generation)-\(completedTurns.count)-\(run.output.count)-\(run.output.last?.id ?? -1)-\(run.lifecycle)" }
 
-  private func refreshSplitBlocks() async {
-    let turns: [(String, ConversationTurn)] =
-      completedTurns.map { ($0.id, ConversationTurn.completed($0)) }
+  private var displayTurns: [(String, ConversationTurn)] {
+    completedTurns.map { ("completed-\($0.id)", ConversationTurn.completed($0)) }
       + (run.prompt != nil ? [("focused", ConversationTurn.focused(run).withLastLineIDs([0: run.output.last?.id ?? -1]))] : [])
-    var plans: [String: [Int: ConversationSplitPlan]] = [:]
-    for (id, turn) in turns {
-      var hit: [Int: ConversationSplitPlan] = [:]
-      for candidate in turn.splitCandidates {
-        if let blocks = ConversationMarkdownSplitter.ready(turnID: id, candidate: candidate), blocks.count > 1 {
-          hit[candidate.index] = ConversationSplitPlan(token: candidate.token, blocks: blocks,
-            sourceLength: candidate.text.utf16.count, tailStart: blocks[blocks.count - 1].start,
-            crlfFree: !candidate.text.contains("\r\n"))
-        }
-      }
-      plans[id] = hit
-    }
-    splitPlans = plans
-    for (id, turn) in turns {
-      for candidate in turn.splitCandidates where plans[id]?[candidate.index]?.token != candidate.token {
-        guard let parsed = await ConversationMarkdownSplitter.parse(turnID: id, candidate: candidate) else { continue }
-        guard !Task.isCancelled else { return }
-        plans[id, default: [:]][candidate.index] = parsed
-        splitPlans = plans
-      }
-    }
   }
 
   private var header: some View {
@@ -140,7 +128,7 @@ struct ChatView: View {
 
   private var sessionContext: String {
     let value = ConversationCopy.context(project: projectCwd?.split(separator: "/").last.map(String.init),
-                                         provider: run.chosenProvider?.label.components(separatedBy: " · ").first)
+                                         provider: providerName)
     if !value.isEmpty { return value }
     return run.hasConnection ? ConversationCopy.pairedMac : ConversationCopy.disconnected
   }
@@ -151,6 +139,7 @@ struct ChatView: View {
                                                   onStop: { confirmStop = true }) {
       return focused
     }
+    if contextChanged { return nil }
     if !runBusy, run.chosen == nil || run.chosenProvider == nil {
       return .init(text: ConnectionCopy.chooseTaskContext)
     }
@@ -167,11 +156,12 @@ struct ChatView: View {
       if run.queuedSendNoticeIdentity == run.activeSessionIdentity, let queued = run.queuedSendNotice {
         Text(queued).font(.footnote).foregroundStyle(Palette.dim)
       }
-      MessageComposer(text: composer.text, attachments: composer.attachments,
+      MessageComposer(draft: composer,
                       placeholder: !paired ? ConversationCopy.connectedInput : runBusy ? ConversationCopy.busyInput : ConversationCopy.followUpInput,
                       disabled: !paired,
-                      sendDisabled: (runBusy && !run.canQueueBehindLiveRun) || run.chosen == nil || !run.controlsReady || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      sendBlockReason: (runBusy && !run.canQueueBehindLiveRun) || run.chosen == nil || run.controlsReady ? nil : (run.providerControlsNotice ?? ConnectionCopy.providerControlsUnavailable),
+                      sendDisabled: (runBusy && !run.canQueueBehindLiveRun) || contextIssue != nil || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      sendBlockReason: !paired || (runBusy && !run.canQueueBehindLiveRun) ? nil : contextIssue,
+                      onRestoreContext: contextChanged ? { run.loadActiveContext(force: true) } : nil,
                       contextLocked: true,
                       modelOptions: run.modelOptions, selectedModelId: run.chosenModelId,
                       modelSelectionIssue: run.modelSelectionIssue,
@@ -179,6 +169,7 @@ struct ChatView: View {
                       effortOptions: run.effortOptions, selectedEffort: run.chosenEffort,
                       onEffort: { run.chooseEffort($0) },
                       permissionOptions: run.chosenProvider?.permissions ?? [], selectedPermission: run.permissionMode,
+                      permissionIssue: run.permissionSelectionIssue,
                       onPermission: { run.choosePermission($0) },
                       slashCommands: run.slashCommands, slashCommandsLoading: run.slashCommandsLoading,
                       slashCommandsReason: run.slashCommandsReason,
@@ -188,20 +179,7 @@ struct ChatView: View {
                                            agentProfileId: run.chosenProvider?.agentProfileId, force: true)
                         }
                       }) {
-        guard let providerId = run.chosenProvider?.id, let project = run.chosen else { return }
-        let payload = attachments.map(\.wireValue)
-        let currentDraft = composer
-        let accepted: Bool
-        if let resume = run.liveExternalSessionId {
-          accepted = run.submitFollowUp(prompt: draft, providerId: providerId, agentProfileId: run.chosenProvider?.agentProfileId,
-                                       cwd: project.path, resume: resume, attachments: payload)
-        } else {
-          accepted = run.submit(prompt: draft, providerId: providerId, attachments: payload)
-        }
-        if accepted {
-          currentDraft.wrappedValue = .init()
-          latestReadRequest += 1
-        }
+        if model.sendChatDraft(for: run.activeSessionIdentity, from: run) { latestReadRequest += 1 }
       }
     }
     .padding(.horizontal, 14).padding(.bottom, 4)

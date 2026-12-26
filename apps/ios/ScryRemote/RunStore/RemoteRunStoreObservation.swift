@@ -6,7 +6,7 @@ extension RemoteRunStore {
                             identity: SessionIdentity) {
     pollTask?.cancel()
     pollTask = Task { [weak self] in
-      guard let self else { return }
+      guard !Task.isCancelled, let self, self.isCurrent(generation, identity: identity) else { return }
       var ledgerCursor = 0
       var outputCursor = 0
       var failures = 0
@@ -169,22 +169,73 @@ extension RemoteRunStore {
     return outbox.contains { $0.intentId == id && $0.uncertainty != nil }
   }
 
+  func uncertainSendHint(intentId: String) -> String? {
+    if canDiscardUncertainSend(intentId: intentId) { return ConnectionCopy.unrecordedIntent }
+    guard targetScope?.isLocal == false,
+          outbox.contains(where: { $0.intentId == intentId && $0.uncertainty == "unknown_receipts_pending" })
+    else { return nil }
+    return ConnectionCopy.gatewayReceiptPending
+  }
+
   func reconcileUncertain(intentId: String? = nil) {
     guard let id = intentId ?? pendingSubmission?.intentId,
           let pending = outbox.first(where: { $0.intentId == id && $0.uncertainty != nil }),
           deliveryTasks[id] == nil, let client = makeClient() else { return }
     let requestGeneration = dataGeneration
+    let token = UUID()
+    reconciledUnrecordedIntents.remove(id)
+    reconcileTokens[id] = token
     deliveryTasks[id] = Task { [weak self] in
       guard let self else { return }
-      defer { self.deliveryTasks.removeValue(forKey: id) }
+      defer { self.finishReconcile(intentId: id, token: token) }
       do {
-        let receipt = try await client.intentStatus(intentId: id)
-        guard !Task.isCancelled, self.dataGeneration == requestGeneration else { return }
-        if let receipt { self.deliveryFinished(pending, result: .accepted(receipt), client: client) }
-        else { self.submitError = ConnectionCopy.targetResultUnknown }
+        let receipt: G0Transport.RunSubmitOutcome?
+        #if DEBUG
+        if let fixture = self.intentStatusFixture { receipt = try await fixture(id) }
+        else { receipt = try await client.intentStatus(intentId: id) }
+        #else
+        receipt = try await client.intentStatus(intentId: id)
+        #endif
+        guard !Task.isCancelled, self.dataGeneration == requestGeneration,
+              self.reconcileTokens[id] == token, self.loadConnection() == client.connection else { return }
+        self.applyReconciledIntentStatus(intentId: pending.intentId, runId: receipt?.runId, client: client)
       } catch {
-        guard !Task.isCancelled, self.dataGeneration == requestGeneration else { return }
-        self.submitError = ConnectionCopy.targetResultUnknown
+        guard !Task.isCancelled, self.dataGeneration == requestGeneration,
+              self.reconcileTokens[id] == token, self.loadConnection() == client.connection else { return }
+        if self.targetScope?.isLocal == false,
+           let host = error as? G0Transport.RunError, case let .host(code) = host, code == "unknown_receipts_pending",
+           let index = self.outbox.firstIndex(where: { $0.intentId == id && $0.uncertainty != nil }),
+           self.outbox[index].uncertainty != code {
+          self.outbox[index].uncertainty = code
+          if self.pendingSubmission?.intentId == id { self.pendingSubmission = self.outbox[index] }
+          guard self.persistOutbox(self.outbox) else { return }
+        }
+        if self.pendingSubmission?.intentId == id {
+          self.submitError = self.uncertainSendHint(intentId: id) ?? ConnectionCopy.targetResultUnknown
+        }
+      }
+    }
+  }
+
+  private func finishReconcile(intentId: String, token: UUID) {
+    guard reconcileTokens[intentId] == token else { return }
+    reconcileTokens[intentId] = nil
+    deliveryTasks[intentId] = nil
+  }
+
+  // A host receipt resolves delivery. A nil status only means the ledger has no
+  // record; it is NOT proof of non-execution. Keep the intent and uncertainty,
+  // remember that verification occurred, and offer both explicit choices:
+  // retry with the same intentId (preferred) or discard back to draft.
+  func applyReconciledIntentStatus(intentId: String, runId: String?, client: RemoteRunClient) {
+    guard let pending = outbox.first(where: { $0.intentId == intentId && $0.uncertainty != nil }) else { return }
+    if let runId {
+      reconciledUnrecordedIntents.remove(intentId)
+      deliveryFinished(pending, result: .accepted(runId), client: client)
+    } else {
+      reconciledUnrecordedIntents.insert(intentId)
+      if pendingSubmission?.intentId == intentId {
+        submitError = Self.uncertainRecoveryNotice
       }
     }
   }

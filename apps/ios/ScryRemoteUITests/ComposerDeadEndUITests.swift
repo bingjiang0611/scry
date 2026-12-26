@@ -21,12 +21,12 @@ final class ComposerDeadEndUITests: XCTestCase {
     let folder = app.buttons["project-control"]
     XCTAssertTrue(folder.waitForExistence(timeout: 10), "no folder control on the new-session composer")
     folder.tap()
-    // The listing must replace the reading state; the regression was an endless
-    // spinner because the sheet never issued a request.
-    let listed = app.buttons["scry"].waitForExistence(timeout: 10) ||
-      app.staticTexts["没能读取文件夹"].waitForExistence(timeout: 10)
-    XCTAssertTrue(listed, "folder sheet never left 读取文件夹…")
+    let directory = app.buttons.containing(.staticText, identifier: "/Users/demo/Projects/scry").firstMatch
+    XCTAssertTrue(directory.waitForExistence(timeout: 10))
+    XCTAssertTrue(directory.isHittable)
     XCTAssertFalse(app.staticTexts["读取文件夹…"].exists)
+    directory.tap()
+    XCTAssertTrue(app.buttons.containing(.staticText, identifier: "/Users/demo/Projects/scry/apps").firstMatch.waitForExistence(timeout: 5))
   }
 
   func testBlockedSendExplainsItselfAndRecovers() {

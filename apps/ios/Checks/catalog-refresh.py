@@ -54,7 +54,7 @@ for path in [
     module_maps.append(package / '.build/checkouts' / path)
 app = root / 'apps/ios/ScryRemote'
 sources = [app / (name + '.swift') for name in ('RemoteSessionRegistry', 'RemoteHistoryCache', 'RemoteConnection',
-           'RemoteKeychain', 'RemotePairingClient', 'PairingCode', 'AppModel', 'ConnectionCopy',
+           'RemoteKeychain', 'RemotePairingClient', 'PairingCode', 'AppModel', 'HomeCopy', 'ConnectionCopy',
            'ExecutionTargetCoordinator', 'ExecutionTargetErrorPolicy', 'ConversationCopy')]
 # The run store is one type split across RunStore/. RemoteSelfTest* builds screenshot fixtures
 # with UIKit, which a macOS command-line check cannot import; nothing here calls them.

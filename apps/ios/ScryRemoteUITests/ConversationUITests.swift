@@ -49,16 +49,26 @@ final class ConversationUITests: XCTestCase {
     app.launchArguments = ["-uiPreview", "-connected", "-uiMockData", "-route", "settings"]
     app.launch()
     XCTAssertTrue(app.staticTexts["连接"].waitForExistence(timeout: 5))
+    scrollToSetting(app.buttons["清除本机会话缓存"])
     XCTAssertTrue(app.staticTexts["本地数据"].exists)
+    scrollToSetting(app.buttons["清除本机配对"])
     XCTAssertTrue(app.staticTexts["安全"].exists)
-    XCTAssertTrue(app.buttons["清除本机会话缓存"].exists)
-    XCTAssertTrue(app.buttons["清除本机配对"].exists)
+  }
+
+  private func scrollToSetting(_ setting: XCUIElement) {
+    for _ in 0..<4 {
+      if setting.exists && setting.isHittable { return }
+      app.swipeUp()
+    }
+    XCTAssertTrue(setting.exists && setting.isHittable, app.debugDescription)
   }
 
   func testSettingsDoesNotOfferANoopPermissionButton() {
     app.launchArguments = ["-uiPreview", "-connected", "-uiMockData", "-route", "settings"]
     app.launch()
-    XCTAssertTrue(app.buttons["重新配对, 替换此设备的远程授权"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["连接"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "默认权限")).firstMatch.exists)
+    scrollToSetting(app.buttons["重新配对, 替换此设备的远程授权"])
     XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "默认权限")).firstMatch.exists)
     capture("settings-no-dead-permission-entry")
   }
@@ -88,7 +98,7 @@ final class ConversationUITests: XCTestCase {
   }
 
   func testSessionStatusAndReadOnlyWorkspaceBrowser() {
-    launch("transcript", extra: ["-uiWorkspaceFixture"])
+    launch("transcript", extra: ["-uiWorkspaceFixture", "-uiMockRunning"])
     // Design A: the run state is one strip above the composer, not a button row.
     let strip = app.descendants(matching: .any)["session-runtime-status"]
     XCTAssertTrue(strip.waitForExistence(timeout: 10))
@@ -152,18 +162,31 @@ final class ConversationUITests: XCTestCase {
     XCTAssertEqual(tool.value as? String, "已折叠")
 
     let reasonings = app.buttons.matching(identifier: "reasoning-toggle")
-    let reasoning = reasonings.element(boundBy: reasonings.count - 1)
+    func latestVisible(_ query: XCUIElementQuery) -> XCUIElement? {
+      query.allElementsBoundByIndex.last(where: { $0.isHittable })
+    }
     for _ in 0..<6 {
-      if reasoning.isHittable { break }
+      if latestVisible(reasonings) != nil { break }
       app.scrollViews["conversation-scroll"].swipeDown()
     }
-    XCTAssertTrue(reasoning.isHittable)
-    reasoning.tap()
-    XCTAssertEqual(reasoning.value as? String, "已展开")
-    reasoning.tap()
+    guard let reasoning = latestVisible(reasonings) else { return XCTFail("No visible reasoning control") }
     XCTAssertEqual(reasoning.value as? String, "已折叠")
-    group.tap()
-    XCTAssertEqual(group.value as? String, "已折叠")
+    reasoning.tap()
+    // Expanding a row can unmount an older one. Resolve the current control
+    // from its state and confirm the actual contents after each interaction.
+    let detail = app.staticTexts["先对齐信息架构，再调整视觉密度。"]
+    XCTAssertTrue(detail.waitForExistence(timeout: 5))
+    let expanded = NSPredicate(format: "value == %@", "已展开")
+    let openedReasoning = reasonings.matching(expanded).firstMatch
+    XCTAssertTrue(openedReasoning.isHittable)
+    openedReasoning.tap()
+    XCTAssertTrue(detail.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(latestVisible(reasonings)?.value as? String, "已折叠")
+    let openedGroup = groups.matching(expanded).firstMatch
+    XCTAssertTrue(openedGroup.isHittable)
+    openedGroup.tap()
+    XCTAssertTrue(tool.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(latestVisible(groups)?.value as? String, "已折叠")
   }
 
   func testKeyboardAndModelControlsPreserveDraft() {
@@ -185,7 +208,10 @@ final class ConversationUITests: XCTestCase {
     let picker = app.buttons["model-picker"]
     XCTAssertTrue(picker.waitForExistence(timeout: 5))
     picker.tap()
-    app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "GPT-5.6")).firstMatch.tap()
+    let choice = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "示例模型 A")).firstMatch
+    XCTAssertTrue(choice.waitForExistence(timeout: 5))
+    choice.tap()
+    XCTAssertTrue(picker.label.contains("示例模型 A"))
     app.otherElements["PopoverDismissRegion"].tap()
     XCTAssertTrue((input.value as? String)?.contains("Keep evidence visible") == true)
     capture("composer-model-selected")
@@ -195,7 +221,11 @@ final class ConversationUITests: XCTestCase {
     launch("chat", mock: false)
     let input = app.descendants(matching: .any)["message-input"]
     XCTAssertFalse(input.isEnabled)
-    XCTAssertFalse(app.buttons["发送"].isEnabled)
+    let send = app.buttons["send-button"]
+    XCTAssertTrue(send.exists)
+    XCTAssertFalse(send.isEnabled)
+    XCTAssertEqual(send.label, "发送")
+    XCTAssertFalse(app.staticTexts["send-blocked-reason"].exists)
     XCTAssertTrue(app.descendants(matching: .any)["session-runtime-status"].staticTexts["未连接 Mac，暂时无法发送"].exists)
     capture("offline-chat")
   }
@@ -231,8 +261,14 @@ final class ConversationUITests: XCTestCase {
   func testTurnDetailsDoNotInventMissingUsage() {
     launch("transcript", extra: ["-uiMockFailed"])
     app.staticTexts["有办法不会收吗 不然每次回来看代码都要重新等待 jdtls 加载"].press(forDuration: 1)
-    XCTAssertTrue(app.staticTexts["用量 · Mac 未提供"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["复制"].exists)
+    XCTAssertTrue(app.staticTexts["本轮详情"].waitForExistence(timeout: 5))
+    // A native context menu can expose read-only Text as a disabled button.
+    let usage = app.descendants(matching: .any)["用量 · Mac 未提供"]
+    XCTAssertTrue(usage.waitForExistence(timeout: 5))
+    XCTAssertEqual(usage.label, "用量 · Mac 未提供")
+    if usage.elementType == .button { XCTAssertFalse(usage.isEnabled) }
+    XCTAssertTrue(app.descendants(matching: .any)["Run · mock-run-visual-only"].exists)
+    XCTAssertTrue(app.buttons["复制"].isHittable)
     capture("turn-details")
   }
 
@@ -253,9 +289,10 @@ final class ConversationUITests: XCTestCase {
 
   func testFailedTurnKeepsItsOutcomeInTheTurn() {
     launch("transcript", extra: ["-uiMockFailed"])
-    let outcome = app.descendants(matching: .any)["turn-outcome"]
+    let outcome = app.scrollViews["conversation-scroll"].descendants(matching: .any)["turn-outcome"]
     XCTAssertTrue(outcome.waitForExistence(timeout: 10))
-    XCTAssertTrue(outcome.staticTexts["运行失败"].exists)
+    XCTAssertEqual(outcome.label, "运行失败")
+    XCTAssertTrue(outcome.isHittable)
     capture("failed-turn")
   }
 
@@ -361,10 +398,14 @@ final class ConversationUITests: XCTestCase {
 
   func testSlashCommandInsertion() {
     launch("chat", extra: ["-uiMockSlash"])
+    let input = app.descendants(matching: .any)["message-input"]
+    XCTAssertEqual(input.value as? String, "/")
     let command = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "/review")).firstMatch
     XCTAssertTrue(command.waitForExistence(timeout: 5))
+    app.buttons["刷新斜杠命令"].tap()
+    XCTAssertTrue(command.waitForExistence(timeout: 5))
+    XCTAssertTrue(command.isHittable)
     command.tap()
-    let input = app.descendants(matching: .any)["message-input"]
     XCTAssertEqual(input.value as? String, "/review ")
     capture("slash-command-inserted")
   }
@@ -372,8 +413,9 @@ final class ConversationUITests: XCTestCase {
   func testSentImageAttachmentOpensPreview() {
     launch("chat")
     let thumbnail = app.buttons["查看 home-reference.png"]
+    if !thumbnail.exists || !thumbnail.isHittable { app.scrollViews["conversation-scroll"].swipeDown() }
     XCTAssertTrue(thumbnail.waitForExistence(timeout: 5))
-    if !thumbnail.isHittable { app.swipeDown() }
+    XCTAssertTrue(thumbnail.isHittable)
     thumbnail.tap()
     let close = app.buttons["关闭预览"]
     XCTAssertTrue(close.waitForExistence(timeout: 5))

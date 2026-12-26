@@ -73,14 +73,18 @@ extension G0Transport {
       return true
     }
 
-    private static let eventTypes: Set<String> = [
-      "run.intent_recorded", "run.admitted", "run.dispatched", "run.session_bound", "run.stop_requested",
+    static let eventTypes: Set<String> = [
+      "run.intent_recorded", "run.admitted", "run.queued", "run.queue_edited", "run.queue_steering",
+      "run.queue_steer_accepted", "run.queue_steer_restored", "run.queue_steer_unknown", "run.queue_held",
+      "run.queue_released", "run.dispatched", "run.session_bound", "run.stop_requested",
       "run.question_opened", "run.question_answered", "run.question_closed", "run.provider_settled",
       "run.finalized", "run.transcript_referenced", "run.settled", "run.failed", "run.cancelled",
-      "run.interrupted", "run.content_gap", "session.created", "session.renamed", "session.pinned",
+      "run.interrupted", "run.content_gap", "run.rolled_back", "run.rewind_failed", "run.rewind_requested",
+      "checkpoint.captured", "checkpoint.forgotten", "checkpoint.rollback_requested",
+      "session.created", "session.renamed", "session.pinned",
       "session.unpinned", "session.archived", "session.restored", "session.deleted", "session.forked",
       "session_message.approval", "session_message.grant_recorded", "session_message.grant_revoked", "session_message.sent",
-      "session.discovered", "session.withdrawn", "session.imported", "turn.began", "turn.delivery",
+      "session.discovered", "session.withdrawn", "session.imported", "turn.began", "turn.delivery", "turn.discarded",
       "effect.voided", "host.started"
     ]
   }

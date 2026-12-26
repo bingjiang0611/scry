@@ -115,6 +115,29 @@ describe('tool panel shaping', () => {
     expect(scan?.findings).toHaveLength(1)
     expect(JSON.stringify(scan)).not.toContain('/Users/me/.claude.json')
     expect(JSON.stringify(scan)).not.toContain('GITHUB_TOKEN')
+    const envScan = shapeMcpScan({
+      summary: { critical: 0, high: 1, medium: 0, low: 0, info: 0, status: 'block' },
+      findings: [{
+        findingInstanceId: 'f3', title: 'Sensitive environment key is passed to MCP server: GITHUB_TOKEN',
+        severity: 'high', confidence: 'high', rule: { id: 'MCP-ENV-001' }, policy: { decision: 'block' },
+        affectedTargets: [{ targetId: 't1', role: 'subject' }],
+        recommendation: 'Remove /Users/me/secret.json before sharing'
+      }]
+    })
+    expect(envScan?.findings[0]?.title).toBe('Sensitive environment key is passed to MCP server')
+    expect(envScan?.findings[0]?.recommendation).toBe('Remove <path> before sharing')
+    expect(JSON.stringify(envScan)).not.toContain('GITHUB_TOKEN')
+    expect(JSON.stringify(envScan)).not.toContain('/Users/me/secret.json')
+    const rootScan = shapeMcpScan({
+      summary: { critical: 0, high: 1, medium: 0, low: 0, info: 0, status: 'block' },
+      findings: [{
+        findingInstanceId: 'f4', title: 'MCP server has broad filesystem root: ~/.ssh',
+        severity: 'high', confidence: 'high', rule: { id: 'MCP-FS-001' }, policy: { decision: 'block' },
+        affectedTargets: [{ targetId: 't1', role: 'subject' }]
+      }]
+    })
+    expect(rootScan?.findings[0]?.title).toBe('MCP server has broad filesystem root')
+    expect(JSON.stringify(rootScan)).not.toContain('.ssh')
     expect(shapeMcpScan({ summary: { status: 'pass' } })).toBeUndefined()
   })
 

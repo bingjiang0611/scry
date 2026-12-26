@@ -28,7 +28,7 @@ extension RemoteRunStore {
     var checks: [(String, Bool)] = [
       ("store.catalogCacheUsesGrantNamespace", (try? await disk.readCatalog(catalogKey)) == catalogFixture),
       ("store.catalogCacheKeepsRefreshTimestamp", (try? await disk.readCatalogValue(catalogKey))?.fetchedAt != nil),
-      ("store.sessionSwitchDropsOldCommands", store.slashCommands.isEmpty),
+      ("store.sessionSwitchDropsOldCommands", store.commands == .idle && store.slashCommands.isEmpty),
       ("store.warmingDoesNotSwitchSession", store.activeSessionIdentity == beforeIdentity && store.prompt == nil),
       ("store.warmingUsesBoundedMirror", store.warmedScreens[key]?.available == true && ((try? JSONEncoder().encode(store.warmedScreens[key]).count) ?? Int.max) <= 16 * 1024),
       ("store.offlineKeepsDiskHistory", store.history == .loaded(snapshot.turns) && store.historyFromCache && store.reachable == false),
@@ -163,10 +163,11 @@ extension RemoteRunStore {
     checks.append(("store.browsingSharesProtectedCache", browser.historyDisk === mirrorStore.historyDisk))
     checks.append(("store.browsingKeepsRecovery", mirrorStore.runId == "unresolved-recovery" && mirrorStore.activeSessionIdentity == recoveryIdentity && mirrorStore.output == recoveryOutput && mirrorStore.hasUnresolvedRun))
     checks.append(("store.browsingDoesNotRestoreRun", browser.runId == nil && browser.pollTask == nil && browser.pendingSubmission == nil))
-    checks.append(("store.browsingCannotSubmit", !browser.submit(prompt: "must not execute", providerId: "pi") && !browser.submitFollowUp(prompt: "must not execute", providerId: "pi", cwd: "/fixture", resume: "session")))
+    let target = SessionIdentity.opened(providerId: "pi", cwd: "/fixture", externalSessionId: "session")
+    checks.append(("store.browsingCannotSubmit", !browser.submit(prompt: "must not execute", providerId: "pi") && !browser.submitFollowUp(prompt: "must not execute", to: target)))
     browser.resumeObservation(runId: "must not observe", providerId: "pi", cwd: "/fixture", externalSessionId: "session")
     checks.append(("store.browsingCannotPollRecovery", browser.runId == nil && browser.pollTask == nil))
-    checks.append(("store.recoveryStillBlocksNewSubmission", !mirrorStore.submit(prompt: "must not execute", providerId: "pi") && !mirrorStore.submitFollowUp(prompt: "must not execute", providerId: "pi", cwd: "/fixture", resume: "session") && mirrorStore.runId == "unresolved-recovery"))
+    checks.append(("store.recoveryStillBlocksNewSubmission", !mirrorStore.submit(prompt: "must not execute", providerId: "pi") && !mirrorStore.submitFollowUp(prompt: "must not execute", to: target) && mirrorStore.runId == "unresolved-recovery"))
     checks.append(("store.terminalOutputErrorKeepsKnownLifecycle", !Self.observationFailure(NSError(domain: "fixture", code: 1), lifecycle: .failed).contains("运行结果未知")))
     checks.append(("store.unknownOutputErrorRemainsUnknown", Self.observationFailure(NSError(domain: "fixture", code: 1), lifecycle: .unknown).contains("运行结果未知")))
     let oldEpoch = await disk.epoch

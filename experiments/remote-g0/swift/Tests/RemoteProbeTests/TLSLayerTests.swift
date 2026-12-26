@@ -6,7 +6,7 @@ import NIOHTTP1
 import NIOWebSocket
 @testable import RemoteTransport
 
-private final class CloseOnClientHello: ChannelInboundHandler {
+private final class CloseOnClientHello: ChannelInboundHandler, Sendable {
   typealias InboundIn = ByteBuffer
   func channelRead(context: ChannelHandlerContext, data: NIOAny) {
     context.close(promise: nil)
@@ -23,7 +23,7 @@ final class TLSLayerTests: XCTestCase {
 
   private func assertNoHostCloseAfterWebSocketUpgrade(iteration: Int) async throws {
     let material = try G0EnrollmentMaterial.generate()
-    let identity = try G0ProbeIdentity(outerCA: Data(), innerCA: material.bootstrapPEM,
+    let identity = G0ProbeIdentity(outerCA: Data(), innerCA: material.bootstrapPEM,
       certificate: material.bootstrapPEM, privateKey: material.privateKeyPEM)
     let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
     let server: Channel

@@ -43,7 +43,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
   }
 }
 
-enum Route: Hashable { case home, newSession, chat, pair, transcript, settings, toolPanel(ToolKind), fleet, notifications }
+enum Route: Hashable { case home, newSession, chat, pair, transcript, settings, toolPanel(ToolKind, ExecutionTargetScope), fleet, notifications }
 
 // The session the owner opened to READ its past conversation (read-only replay).
 // Plain identity fields (no transport coupling); externalSessionId is required -
@@ -101,6 +101,7 @@ struct PairingDependencies {
   var refresh: @MainActor (PairingCode, String) async throws -> PairingProgress
   var saveGrantedCertificate: @MainActor (String) throws -> Void
   var clearCredentials: @MainActor () throws -> Void
+  var resumeObservation: @MainActor (ExecutionTargetCoordinator) -> Void = { $0.foregrounded() }
 
   static let live = PairingDependencies(
     prove: { code, label in try await RemotePairingClient().prove(code: code, deviceLabel: label) },
@@ -137,16 +138,38 @@ final class AppModel: ObservableObject {
     case newTask(ExecutionTargetScope)
     case conversation(RemoteRunStore.SessionIdentity)
   }
-  struct ComposerDraft {
-    var text = ""
-    var attachments: [DraftAttachment] = []
-  }
   private struct ScopedDraftKey: Hashable {
     let gatewayIdentity: String?
     let key: DraftKey
   }
-  @Published private var drafts: [ScopedDraftKey: ComposerDraft] = [:]
-  @Published private var draftAliases: [ScopedDraftKey: RemoteRunStore.SessionIdentity] = [:]
+  // A binding owns one buffer even when a photo picker outlives a session
+  // rotation. The first buffer is editable. Other drafts stay separate until
+  // the user switches, combines or sends one.
+  private final class DraftBuffer {
+    var value = ComposerDraft()
+    var mergedInto: DraftBuffer?
+    var detachedFrom: ScopedDraftKey?
+    var current: DraftBuffer { mergedInto?.current ?? self }
+  }
+  private struct SubmittedDraft {
+    weak var store: RemoteRunStore?
+    let buffer: DraftBuffer
+  }
+  private var drafts: [ScopedDraftKey: [DraftBuffer]] = [:]
+  private var draftMoves: [ScopedDraftKey: ScopedDraftKey] = [:]
+  private var separateSends: [String: SubmittedDraft] = [:]
+  private var draftGrant = UUID()
+
+  // A routing update keeps the grant. A new certificate can replace it even
+  // when all descriptor IDs match. Cancel while the old bindings can still
+  // remove their reads, then fence any delayed callback from that grant.
+  private func invalidateDraftGrant() {
+    let buffers = drafts.values.flatMap { $0 } + separateSends.values.map { $0.buffer }
+    for buffer in buffers {
+      for read in buffer.current.value.photoReads.values { read.cancel() }
+    }
+    draftGrant = UUID()
+  }
 
   private func scopedDraftKey(_ key: DraftKey) -> ScopedDraftKey {
     let gateway: String?
@@ -154,29 +177,190 @@ final class AppModel: ObservableObject {
     case let .newTask(scope): gateway = scope.gatewayIdentity
     case let .conversation(identity):
       // Legacy local session ids stay wire/cache compatible, but drafts and
-      // aliases must still be isolated when the paired gateway grant changes.
+      // pending imports must still be isolated when the paired grant changes.
       gateway = identity.gatewayIdentity ?? connections.load().map { RemoteHistoryCache.catalogKey(connection: $0) }
     }
     return ScopedDraftKey(gatewayIdentity: gateway, key: key)
   }
 
   func bindDraft(externalSessionId: String, to identity: RemoteRunStore.SessionIdentity) {
-    let external = RemoteRunStore.SessionIdentity.opened(providerId: identity.providerId,
-      agentProfileId: identity.agentProfileId, cwd: identity.cwd, externalSessionId: externalSessionId,
-      scope: identity.scope)
     let source = scopedDraftKey(.conversation(identity))
-    let destination = ScopedDraftKey(gatewayIdentity: source.gatewayIdentity, key: .conversation(external))
-    draftAliases[destination] = draftAliases[source] ?? identity
+    let destination = scopedDraftKey(.conversation(identity.bound(to: externalSessionId)))
+    guard source != destination, draftMoves[source] == nil else { return }
+    objectWillChange.send()
+    // Only provisional keys follow a move. Reopening a historical ID creates
+    // a fresh buffer and cannot resolve to the successor's editable draft.
+    for (key, owner) in draftMoves where owner == source { draftMoves[key] = destination }
+    if identity.localId != nil { draftMoves[source] = destination }
+    // Only the visible input follows the run. Earlier drafts parked at an
+    // intermediate host ID stay there when the host rotates its ID again.
+    guard let prior = drafts.removeValue(forKey: source), let moving = prior.first else { return }
+    if prior.count > 1 { drafts[source] = Array(prior.dropFirst()) }
+    showDraft(moving, at: destination)
+  }
+
+  private func showDraft(_ moving: DraftBuffer, at destination: ScopedDraftKey) {
+    moving.detachedFrom = nil
+    let combined = [moving] + (drafts[destination] ?? []).filter { $0 !== moving }
+    let filled = combined.filter { !$0.value.isEmpty }
+    let active = filled.first ?? moving
+    // An empty buffer can still have a photo in flight. Only an explicit
+    // merge may redirect its future writes to another draft.
+    for empty in combined where empty !== active && empty.value.isEmpty { empty.detachedFrom = destination }
+    drafts[destination] = filled.isEmpty ? [active] : filled
+  }
+
+  private func provisionalDraftKey(_ identity: RemoteRunStore.SessionIdentity) -> ScopedDraftKey? {
+    guard identity.localId != nil, identity.externalSessionId == nil else { return nil }
+    let key = scopedDraftKey(.conversation(identity))
+    return draftMoves[key] == nil ? key : nil
+  }
+
+  private func activeBuffer(_ key: ScopedDraftKey) -> DraftBuffer {
+    if let active = drafts[key]?.first { return active }
+    let buffer = DraftBuffer()
+    drafts[key] = [buffer]
+    return buffer
   }
 
   func composerDraft(for key: DraftKey) -> Binding<ComposerDraft> {
-    var resolved = scopedDraftKey(key)
-    if case .conversation = key, let original = draftAliases[resolved] {
-      resolved = ScopedDraftKey(gatewayIdentity: resolved.gatewayIdentity, key: .conversation(original))
-    }
-    let frozen = resolved
-    return Binding(get: { self.drafts[frozen] ?? ComposerDraft() }, set: { self.drafts[frozen] = $0 })
+    let origin = scopedDraftKey(key)
+    return binding(to: activeBuffer(draftMoves[origin] ?? origin))
   }
+
+  private func binding(to buffer: DraftBuffer) -> Binding<ComposerDraft> {
+    let grant = draftGrant
+    return Binding(get: { buffer.current.value }, set: { value in
+      guard self.draftGrant == grant else { return }
+      self.objectWillChange.send()
+      let current = buffer.current
+      current.value = value
+      guard !value.isEmpty, let owner = current.detachedFrom else { return }
+      current.detachedFrom = nil
+      if self.drafts[owner]?.first?.value.isEmpty == false {
+        self.drafts[owner]?.append(current)
+      } else {
+        self.showDraft(current, at: owner)
+      }
+    })
+  }
+
+  private func chatKey(for page: RemoteRunStore.SessionIdentity?, from store: RemoteRunStore) -> DraftKey {
+    let target = store.composerIdentity(for: page)
+    return target.map(DraftKey.conversation) ?? .newTask(store.targetScope ?? targetCoordinator.localScope)
+  }
+
+  func chatDraft(for page: RemoteRunStore.SessionIdentity?, from store: RemoteRunStore) -> Binding<ComposerDraft> {
+    composerDraft(for: chatKey(for: page, from: store))
+  }
+
+  func draftChoices(for page: RemoteRunStore.SessionIdentity?, from store: RemoteRunStore) -> (count: Int, issue: String?)? {
+    let key = scopedDraftKey(chatKey(for: page, from: store))
+    guard let buffers = drafts[key], buffers.count > 1 else { return nil }
+    var candidate = buffers[0].value
+    return (buffers.count, candidate.merge(buffers[1].value))
+  }
+
+  func switchDraft(for page: RemoteRunStore.SessionIdentity?, from store: RemoteRunStore) {
+    let key = scopedDraftKey(chatKey(for: page, from: store))
+    guard var buffers = drafts[key], buffers.count > 1 else { return }
+    objectWillChange.send()
+    let current = buffers.removeFirst()
+    if current.value.isEmpty { current.detachedFrom = key } else { buffers.append(current) }
+    drafts[key] = buffers
+  }
+
+  func combineDrafts(for page: RemoteRunStore.SessionIdentity?, from store: RemoteRunStore) {
+    let key = scopedDraftKey(chatKey(for: page, from: store))
+    guard var buffers = drafts[key], buffers.count > 1 else { return }
+    var candidate = buffers[0].value
+    guard candidate.merge(buffers[1].value) == nil else { return }
+    objectWillChange.send()
+    buffers[0].value = candidate
+    let merged = buffers.remove(at: 1)
+    merged.mergedInto = buffers[0]
+    drafts[key] = buffers
+  }
+
+  func sendChatDraft(for page: RemoteRunStore.SessionIdentity?, from store: RemoteRunStore) -> Bool {
+    guard store.composerBlockReason(for: page) == nil, let provider = store.chosenProvider else { return false }
+    let key = chatKey(for: page, from: store)
+    let origin = scopedDraftKey(key)
+    let owner = draftMoves[origin] ?? origin
+    let buffer = activeBuffer(owner)
+    let message = buffer.value
+    guard !message.isReadingPhotos else { return false }
+    let payload = message.attachments.map(\.wireValue)
+    let previousIntent = store.outbox.last?.intentId
+    let accepted: Bool
+    if let target = store.composerIdentity(for: page), target.externalSessionId != nil {
+      accepted = store.submitFollowUp(prompt: message.text, to: target, attachments: payload)
+    } else {
+      accepted = store.submit(prompt: message.text, providerId: provider.id, attachments: payload)
+    }
+    if accepted {
+      objectWillChange.send()
+      buffer.value = .init()
+      buffer.detachedFrom = owner
+      drafts[owner]?.removeFirst()
+      // When a separate draft takes the front slot it must never become the
+      // waiting input of this send. Keep the link only for outstanding intents.
+      separateSends = separateSends.filter { id, sent in sent.store?.outbox.contains { $0.intentId == id } == true }
+      if drafts[owner]?.isEmpty == false, let id = store.outbox.last?.intentId, id != previousIntent {
+        separateSends[id] = SubmittedDraft(store: store, buffer: buffer)
+      }
+    }
+    return accepted
+  }
+
+  func waitingDraft(intentId: String, from store: RemoteRunStore) -> Binding<ComposerDraft>? {
+    guard store.canDiscardUncertainSend(intentId: intentId),
+          let pending = store.outbox.first(where: { $0.intentId == intentId }) else { return nil }
+    if let sent = separateSends[intentId], sent.store === store { return binding(to: sent.buffer) }
+    return composerDraft(for: .conversation(pending.reopenedIdentity ?? pending.identity))
+  }
+
+  // Prepare the whole draft before releasing the durable outbox entry.
+  // A first send has no host conversation yet. Keep any text typed while it
+  // was pending reachable from the original target's new-task composer.
+  func restoreUncertainSend(intentId: String, from store: RemoteRunStore) -> String? {
+    guard store.canDiscardUncertainSend(intentId: intentId),
+          let pending = store.outbox.first(where: { $0.intentId == intentId }) else {
+      return ConnectionCopy.recoveryFailed
+    }
+    let key = pending.reopenedIdentity.map(DraftKey.conversation) ?? .newTask(store.targetScope ?? targetCoordinator.localScope)
+    let destination = scopedDraftKey(key)
+    let sent = separateSends[intentId]
+    let separate = sent?.store === store ? sent?.buffer.current : nil
+    let source = separate == nil ? provisionalDraftKey(pending.identity) : nil
+    let buffer = separate ?? activeBuffer(destination)
+    var candidate = buffer.value
+    if let source, let prior = drafts[source]?.first, let issue = candidate.merge(prior.value) {
+      return ConnectionCopy.recoveryOverflow(issue)
+    }
+    var original = ComposerDraft(text: pending.routing.prompt)
+    for item in pending.routing.attachments {
+      guard let data = Data(base64Encoded: item.dataBase64), data.count == item.size else {
+        return ConnectionCopy.recoveryUnreadable
+      }
+      original.attachments.append(DraftAttachment(kind: item.kind == .image ? .image : .text,
+        name: item.name, mimeType: item.mimeType, data: data))
+    }
+    if let issue = candidate.merge(original) { return ConnectionCopy.recoveryOverflow(issue) }
+    guard store.discardUncertainSend(intentId: intentId) != nil else { return ConnectionCopy.recoveryFailed }
+    objectWillChange.send()
+    buffer.value = candidate
+    if separate != nil {
+      separateSends[intentId] = nil
+      showDraft(buffer, at: destination)
+    }
+    if let source {
+      drafts.removeValue(forKey: source)?.first?.mergedInto = buffer
+      draftMoves[source] = destination
+    }
+    return nil
+  }
+
   @Published private(set) var destructiveActionError: String?
   @Published private(set) var connectionObservation: RemoteRunStore.ConnectionObservation = .unverified
   @Published private(set) var connectionNotice: String?
@@ -211,6 +395,9 @@ final class AppModel: ObservableObject {
     self.pairingDependencies = pairingDependencies ?? .live
     self.push = push ?? PushRegistrationController.shared
     self.targetCoordinator = ExecutionTargetCoordinator(connections: connections, historyDisk: historyDisk, stateDirectory: stateDirectory)
+    self.targetCoordinator.onSessionAssigned = { [weak self] previous, external in
+      self?.bindDraft(externalSessionId: external, to: previous)
+    }
     if let host = connections.load()?.relayHost { link = .offline(host: host) }
   }
 
@@ -429,6 +616,7 @@ final class AppModel: ObservableObject {
     // writing a new grant certificate or replacing the old connection.
     try targetCoordinator.prepareConnectionReplacement(connection)
     if let certificatePEM { try pairingDependencies.saveGrantedCertificate(certificatePEM) }
+    if change == .newGrant { invalidateDraftGrant() }
     connections.save(connection)
     pairingGeneration += 1
     targetCoordinator.connectionChanged()
@@ -440,7 +628,7 @@ final class AppModel: ObservableObject {
     connectionNotice = nil
     // Re-pairing keeps canShowWorkspace true, so RootView's pairing-change
     // observer will not restart the feed cleared with the previous grant.
-    targetCoordinator.foregrounded()
+    pairingDependencies.resumeObservation(targetCoordinator)
     pairing = .paired(deviceId: deviceId)
     // A live grant now exists and the run channel is wired (RemoteRunClient). We
     // show an honest offline-but-paired link (reachability is only learned by an
@@ -509,13 +697,14 @@ final class AppModel: ObservableObject {
       destructiveActionError = ConnectionCopy.clearPairingLocalFailure("\(error)", pushRevocation: pushRevocation)
       return
     }
+    invalidateDraftGrant()
     connections.clear()
     pairingGeneration += 1
     targetCoordinator.connectionChanged()
     push.resetForUnpair()
     fleet.resetForUnpair()
     pairing = .idle; link = .notPaired; connectionObservation = .unverified; connectionNotice = nil; route = .home
-    query = ""; sessions = []; drafts = [:]; draftAliases = [:]
+    query = ""; sessions = []; drafts = [:]; draftMoves = [:]; separateSends = [:]
   }
 
 }

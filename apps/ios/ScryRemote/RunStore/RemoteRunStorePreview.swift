@@ -3,6 +3,18 @@ import RemoteTransport
 
 #if DEBUG
 extension RemoteRunStore {
+  private static let previewRoot = "/Users/demo/Projects/scry"
+
+  static func previewCommands(for context: CommandContext) -> CommandsState {
+    guard context.providerId == "codex", context.agentProfileId == nil,
+          context.cwd == previewRoot || context.cwd.hasPrefix(previewRoot + "/") else { return .empty(nil) }
+    return .loaded([
+      .init(name: "review", description: "审查当前改动", argumentHint: "[范围]", source: "builtin"),
+      .init(name: "compact", description: "压缩当前会话上下文", source: "builtin"),
+      .init(name: "rate-workflow", description: "运行项目工作流", argumentHint: "<任务>", source: "custom")
+    ])
+  }
+
   // Visual-only fixtures for `-uiPreview -uiMockData`. They deliberately never
   // touch Keychain, relay, Provider, ledger, or Release execution paths.
   func applyUIPreviewArguments() {
@@ -12,12 +24,12 @@ extension RemoteRunStore {
     reachable = true
 
     let roots = [
-      G0Transport.RunProjectRef(path: "/Users/demo/Projects/scry", label: "scry"),
+      G0Transport.RunProjectRef(path: Self.previewRoot, label: "scry"),
       G0Transport.RunProjectRef(path: "/Users/demo/Projects/rate-native", label: "rate-native"),
       G0Transport.RunProjectRef(path: "/Users/demo/Work/atlas-web", label: "atlas-web")
     ]
     projects = .loaded(roots)
-    chosen = G0Transport.RunProjectRef(path: "/Users/demo/Projects/scry/apps/ios", label: "ios")
+    chosen = G0Transport.RunProjectRef(path: Self.previewRoot + "/apps/ios", label: "ios")
 
     let efforts = [
       G0Transport.RunControlOption(id: "low", label: "低", description: "更快响应", isDefault: true),
@@ -62,12 +74,6 @@ extension RemoteRunStore {
       providerControlsLoaded = true
       providerControlsCwd = chosen?.path
     }
-
-    commands = .loaded([
-      .init(name: "review", description: "审查当前改动", argumentHint: "[范围]", source: "builtin"),
-      .init(name: "compact", description: "压缩当前会话上下文", source: "builtin"),
-      .init(name: "rate-workflow", description: "运行项目工作流", argumentHint: "<任务>", source: "custom")
-    ])
 
     let now = Date().timeIntervalSince1970 * 1_000
     catalog = .loaded([

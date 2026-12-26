@@ -36,7 +36,8 @@ private final class PairingFixtureState {
         clearAttempts += 1
         if let clearError { throw clearError }
         clearedCredentials += 1
-      })
+      },
+      resumeObservation: { _ in }) // Do not prewarm a real transport after the fixture commits.
   }
 }
 
@@ -278,6 +279,124 @@ extension RemoteRunStore {
       h.model.cancelPairing()
     }
 
+    checks += try await checkPairingDuringPhotoRead(directory: directory)
+    return checks
+  }
+
+  private static func checkPairingDuringPhotoRead(directory: URL) async throws -> [(String, Bool)] {
+    let old = oldPairingConnection()
+    let note = DraftAttachment(kind: .text, name: "keep.txt", mimeType: "text/plain", data: Data("keep".utf8))
+    let photo = Data([1, 2, 3])
+    let other = SessionIdentity.opened(providerId: "pi", cwd: "/repo", externalSessionId: "independent")
+    var checks: [(String, Bool)] = []
+    for scenario in ["complete", "cancel", "timeout", "saveFailure", "sameIDs", "newDevice", "newHost", "newAnchor"] {
+      let h = makePairingHarness(directory: directory.appendingPathComponent("photos-" + scenario), connection: old)
+      defer { h.cleanup() }
+      let scope = h.model.targetCoordinator.localScope
+      let before = h.model.composerDraft(for: .newTask(scope))
+      before.wrappedValue = .init(text: "keep", attachments: [note])
+      let independent = h.model.composerDraft(for: .conversation(other))
+      independent.wrappedValue.text = "unrelated"
+      let gate = PairingTestGate()
+      guard let read = DraftPhotoRead.start(into: before, count: 1,
+        timeout: scenario == "timeout" ? .milliseconds(500) : .seconds(60),
+        read: { _ in await gate.pause(); return photo }, encode: { data, _ in data }),
+        let job = before.wrappedValue.photoReads.values.first else { throw CocoaError(.fileReadUnknown) }
+      await gate.waitForArrival()
+      let routeOnly = ["complete", "cancel", "timeout"].contains(scenario)
+      let device = scenario == "newDevice" ? "other-device" : old.deviceId
+      let host = scenario == "newHost" ? newPairingHostId : old.hostId
+      let anchor = scenario == "newAnchor" ? old.anchorPEM.replacingOccurrences(of: "fixture", with: "other") : old.anchorPEM
+      h.state.prove = { _, _ in
+        routeOnly ? .denied(code: "device_key_already_registered") : .paired(deviceId: device, certificatePEM: "NEW-CERT")
+      }
+      if scenario == "saveFailure" { h.state.saveError = PairingCheckError.cleanupFailed }
+      h.model.beginPair(scanned: pairingCodeString(relayHost: "changed.invalid", relayPort: 8443,
+        hostId: host, anchorPEM: anchor), runStore: h.runStore)
+      let finished = await waitForPairingState {
+        if case .failed = h.model.pairing { return true }
+        if case .paired = h.model.pairing { return true }
+        return false
+      }
+      h.model.cancelPairing()
+      let newScope = h.model.targetCoordinator.localScope
+      let reopened = h.model.composerDraft(for: .newTask(newScope))
+      let unchanged = routeOnly || scenario == "saveFailure"
+      if scenario == "timeout" { await job.deadline?.value }
+      if scenario == "cancel" { for read in reopened.wrappedValue.photoReads.values { read.cancel() } }
+      if !unchanged {
+        checks.append(("pairing.photo.\(scenario).invalidatedBeforeOldReadReturns",
+          finished && h.state.savedCertificates == ["NEW-CERT"] && !before.wrappedValue.isReadingPhotos &&
+          before.wrappedValue.text == "keep" && before.wrappedValue.attachments == [note]))
+        before.wrappedValue.text = "stale edit"
+      }
+      await gate.release()
+      await read.value
+      let result = reopened.wrappedValue
+      if unchanged {
+        let received = scenario == "complete" || scenario == "saveFailure"
+        let expected = received ? [note.data, photo] : [note.data]
+        let committed = routeOnly ? h.connections.load()?.relayHost == "changed.invalid" : h.connections.load() == old
+        let issue = scenario == "timeout" ? ConnectionCopy.photoReadTimedOut :
+          (scenario == "cancel" ? ConnectionCopy.photoReadCancelled : nil)
+        checks.append(("pairing.photo.\(scenario).keepsDraftAndReleases",
+          finished && committed && scope == newScope && !result.isReadingPhotos && result.text == "keep" &&
+          result.attachments.map(\.data) == expected && result.photoReadIssue == issue &&
+          h.model.composerDraft(for: .conversation(other)).wrappedValue.text == "unrelated"))
+        h.runStore.chosen = .init(path: "/repo", label: "repo")
+        h.runStore.applyProviderControls(.init(id: "pi", label: "Pi", available: true), cwd: "/repo")
+        let sent = h.model.sendChatDraft(for: nil, from: h.runStore)
+        h.runStore.deliveryTasks.values.forEach { $0.cancel() }
+        checks.append(("pairing.photo.\(scenario).canSend",
+          sent && h.runStore.outbox.count == 1 && h.runStore.outbox.first?.routing.prompt == "keep" &&
+          h.runStore.outbox.first?.routing.attachments.map(\.dataBase64) == expected.map { $0.base64EncodedString() }))
+      } else {
+        let same = scenario == "sameIDs"
+        let independentNow = h.model.composerDraft(for: .conversation(other)).wrappedValue
+        let isolated = same
+          ? result.text == "keep" && result.attachments == [note] && independentNow.text == "unrelated"
+          : result.isEmpty && independentNow.isEmpty
+        checks.append(("pairing.photo.\(scenario).separatesAuthority",
+          finished && (scope == newScope) == same && isolated && !result.isReadingPhotos &&
+          before.wrappedValue.text == "keep" && before.wrappedValue.attachments == [note] &&
+          independent.wrappedValue.text == "unrelated"))
+        if same {
+          let retry = DraftPhotoRead.start(into: reopened, count: 1, read: { _ in Data([4]) }, encode: { data, _ in data })
+          await retry?.value
+          checks.append(("pairing.photo.sameIDs.newBindingCanImport",
+            reopened.wrappedValue.attachments.map(\.data) == [note.data, Data([4])] && !reopened.wrappedValue.isReadingPhotos))
+        }
+      }
+    }
+    for fails in [false, true] {
+      let h = makePairingHarness(directory: directory.appendingPathComponent("unpair-photos-\(fails)"), connection: old)
+      defer { h.cleanup() }
+      let input = h.model.composerDraft(for: .newTask(h.model.targetCoordinator.localScope))
+      input.wrappedValue.text = "prior"
+      let gate = PairingTestGate()
+      guard let read = DraftPhotoRead.start(into: input, count: 1, read: { _ in await gate.pause(); return photo },
+                                             encode: { data, _ in data }) else { throw CocoaError(.fileReadUnknown) }
+      await gate.waitForArrival()
+      if fails { h.state.clearError = PairingCheckError.cleanupFailed }
+      await h.model.destructiveUnpair(runStore: h.runStore)
+      let released = !input.wrappedValue.isReadingPhotos && h.connections.load() == nil
+      if !fails {
+        h.state.prove = { _, _ in .paired(deviceId: old.deviceId, certificatePEM: "REISSUED") }
+        h.model.beginPair(scanned: pairingCodeString(hostId: old.hostId), runStore: h.runStore)
+        _ = await waitForPairingState { h.connections.load()?.deviceId == old.deviceId }
+        h.model.cancelPairing()
+      }
+      await gate.release()
+      await read.value
+      let now = h.model.composerDraft(for: .newTask(h.model.targetCoordinator.localScope)).wrappedValue
+      if fails {
+        checks.append(("pairing.photo.failedUnpairKeepsRead",
+          h.connections.load() == old && now.text == "prior" && now.attachments.map(\.data) == [photo] && !now.isReadingPhotos))
+      } else {
+        checks.append(("pairing.photo.unpairAndRebindNeverReusesOldRead",
+          released && h.state.savedCertificates == ["REISSUED"] && now.isEmpty && input.wrappedValue.attachments.isEmpty))
+      }
+    }
     return checks
   }
 }
