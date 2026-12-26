@@ -63,6 +63,12 @@ Tool panels: the drawer's tools tab reads three bounded, read-only projections o
 
 Slash commands: the Composer shows a native slash-command menu when the draft starts with `/`. Commands are fetched from the paired Mac over the authorized inner-mTLS channel (`op: 'commands'` → `RemoteGateway.listCommands` → `providerRegistry.listCommands`), scoped by the selected provider and authorized project cwd, deduplicated and bounded. Tapping a command inserts `/name ` (plus its argument hint context); the list filters as you type and refreshes via the menu's refresh control. `-uiMockSlash` seeds a `/` draft so the menu can be captured in the DEBUG harness; it is compiled out of Release builds.
 
+## APNs push (opt-in)
+
+Default builds keep the empty entitlements file, so Personal Team / simulator builds are unchanged. To enable real APNs on a signed device, copy `apps/ios/ScryRemotePush.xcconfig.example` to `apps/ios/ScryRemotePush.xcconfig` (gitignored), set your Team ID and `APS_ENVIRONMENT` (`development` or `production`), and use a provisioning profile with the Push Notifications capability. `ScryRemote.xcconfig` includes that overlay only when present.
+
+`PushRegistrationController` is exposed as `model.push` and in the environment (`@Environment(PushRegistrationController.self)`). Management UI calls `await push.enable()` / `await push.disable()` and renders `push.state`; `PushAppDelegate` forwards APNs tokens only while paired and opted in, and no token is persisted by the app. Host-side config, route registration and limitations are documented in [docs/agent/fleet-push.md](../../docs/agent/fleet-push.md).
+
 ## Architecture
 
 - SwiftUI observes `G0Model`'s public phase/port/anchor-material digest. `G0Service` actor owns Keychain reads, private material and the transport operation. No key bytes are published to views.

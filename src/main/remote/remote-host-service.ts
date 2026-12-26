@@ -25,6 +25,14 @@ import { encodePairingDeviceCode, projectRemoteDevice, projectRemoteStatus } fro
 
 export type { RemoteHostServiceDependencies } from './remote-host-service-deps'
 
+export interface FleetPairingBegin {
+  pairingId: string
+  secret: string
+  expiresAt: number
+  deviceCode: string | null
+  direct?: { pairPort: number; runPort: number }
+}
+
 export class RemoteHostService {
   #binding: HostControllerBinding
   #host: InnerMtlsHost
@@ -40,6 +48,7 @@ export class RemoteHostService {
   #desktopRestoreError: string | undefined
   #desktopChanging: Promise<unknown> | null = null
   #desktopSettingsPath: string
+  #onPeerRevoked: RemoteHostServiceDependencies['onPeerRevoked']
   #serverCredentials: { certificatePEM: string; privateKeyPEM: string }
   #lanConfig: { port?: number; host?: string } | null
   #lan: RemoteLanListener | null = null
@@ -60,6 +69,7 @@ export class RemoteHostService {
     relayAdvertisement: { host: string; port: number; tls: 'system' | 'plaintext' } | null
     serverCredentials: { certificatePEM: string; privateKeyPEM: string }
     localEndpoint?: LocalEndpointHandlers
+    onPeerRevoked?: (certificateSHA256: string) => void | Promise<void>
     lan?: { port?: number; host?: string }
   }) {
     this.#binding = init.binding
@@ -73,6 +83,7 @@ export class RemoteHostService {
     this.hostId = init.hostId
     this.#relayAdvertisement = init.relayAdvertisement ?? null
     this.#localEndpoint = init.localEndpoint
+    this.#onPeerRevoked = init.onPeerRevoked
     this.#lanConfig = init.lan ?? null
   }
 
@@ -97,6 +108,7 @@ export class RemoteHostService {
         serverKeyPEM: server.privateKeyPEM,
         caPEM: identity.caCertificatePEM,
         networkSubscribe: deps.localEndpoint?.subscribe,
+        ...(deps.remoteRoutes ? { remoteRoutes: deps.remoteRoutes } : {}),
         ...(executionTargets ? { executionTargets } : {})
       })
       pairing = new PairingTransport({
@@ -124,6 +136,7 @@ export class RemoteHostService {
       relayAdvertisement: deps.relayAdvertisement ?? null,
       serverCredentials: { certificatePEM: server.certificatePEM, privateKeyPEM: server.privateKeyPEM },
       ...(deps.localEndpoint ? { localEndpoint: deps.localEndpoint } : {}),
+      ...(deps.onPeerRevoked ? { onPeerRevoked: deps.onPeerRevoked } : {}),
       ...(deps.lan ? { lan: deps.lan } : {})
     })
   }
@@ -244,6 +257,32 @@ export class RemoteHostService {
     }
   }
 
+  // Begin a fleet pairing. Relay-capable hosts reuse the phone pairing code.
+  // Without a relay, the existing loopback desktop listeners are opened for an
+  // SSH-forwarded direct invitation; no public listener is added.
+  async beginFleetPairing(): Promise<FleetPairingBegin> {
+    if (this.#relayAdvertisement && this.#clients.length > 0) {
+      const code = await this.beginPairing()
+      if (code.deviceCode) {
+        return { pairingId: code.pairingId, secret: code.secret, expiresAt: code.expiresAt, deviceCode: code.deviceCode }
+      }
+      await this.authority.cancel(code.pairingId)
+    }
+    await this.start()
+    return this.#changeDesktop(async () => {
+      if (!this.#desktopPorts) await this.#enableDesktop()
+      if (this.#disposed) throw new Error('remote_host_service_disposed')
+      const code = await this.authority.begin()
+      return {
+        pairingId: code.pairingId,
+        secret: code.secret,
+        expiresAt: code.expiresAt,
+        deviceCode: null,
+        direct: { ...this.#desktopPorts! }
+      }
+    })
+  }
+
   async beginPairing(): Promise<RemotePairingCode> {
     const code = await this.authority.begin()
     return {
@@ -287,6 +326,9 @@ export class RemoteHostService {
     // Authorization already fails on the next request; closing the kept-alive
     // tunnels also stops a revoked device from holding a lane open.
     for (const peer of peers) this.#host.closePeer(peer)
+    await Promise.allSettled(peers.map(async (peer) => {
+      try { await this.#onPeerRevoked?.(peer) } catch { /* revocation already took effect */ }
+    }))
     await Promise.all(peers.map((peer) => this.#binding.controller.releaseDesktopPeer(peer)))
   }
 

@@ -105,6 +105,8 @@ export interface HostRuntimeInputs {
   toolPanels: HostControllerFactoryDependencies['toolPanels']
   createOutputStore?: RemoteHostServiceDependencies['createOutputStore']
   localEndpoint?: RemoteHostServiceDependencies['localEndpoint']
+  remoteRoutes?: RemoteHostServiceDependencies['remoteRoutes']
+  onPeerRevoked?: RemoteHostServiceDependencies['onPeerRevoked']
   onRunActivity?: (runId: string, intentSeq?: number) => void
   onLedgerEvent?: HostControllerFactoryDependencies['onLedgerEvent']
   orchestration: NonNullable<HostControllerFactoryDependencies['orchestration']>

@@ -65,6 +65,7 @@ struct CatalogRefreshChecks {
       ]
       let checks = try await RemoteRunStore.selfTestCatalogRefreshFlow(directory: directory)
         + RemoteRunStore.selfTestExecutionTargets(directory: directory.appendingPathComponent("targets"))
+        + RemoteRunStore.selfTestPairingUnpair(directory: directory.appendingPathComponent("pairing"))
         + RemoteRunStore.selfTestHomeRecovery(directory: directory.appendingPathComponent("recovery"))
         + RemoteRunStore.selfTestInteractionState()
         + RemoteRunStore.selfTestModelSelection()

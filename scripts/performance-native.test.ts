@@ -4,10 +4,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { report, workCounters } from './performance-native-report-fixture'
-import { assertSameNativeArtifact, compareNative, composerModes, exportNativeCounters, nativeBuildArtifacts, nativeCounterMetrics, nativeDiagnosticRecords, nativeHarnessFiles, nativeInitialPageTurns, nativeWorkloads, validateNative } from './performance-native.mjs'
+import { assertSameNativeArtifact, compareNative, composerModes, exportNativeCounters, nativeBuildArtifacts, nativeCounterMetrics, nativeDiagnosticRecords, nativeHarnessFiles, nativeInitialPageTurns, nativeOlderPageTurns, nativeDefaultOlderPageTurns, nativeWorkloads, validateNative } from './performance-native.mjs'
 import { combineNativeShards } from './performance-native-run.mjs'
 import { writeSessionFixture } from './session-open-fixture.mjs'
 import { DEFAULT_LOAD_SESSION_TURNS } from '../src/main/bootstrap/history-archive'
+import { OLDER_PAGE_LIMIT } from '../src/renderer/history-older-batch'
+import { HISTORY_PAGE_BUDGET } from '../src/shared/session-history'
 import { readDaemonArchivedRunTrace } from '../src/main/daemon-subscribe-parse'
 import { createDesktopHostReader, parseDesktopHostRead } from '../src/main/remote/desktop-host-reader'
 import { upsertTraceArchiveTurn } from '../src/main/transcript-archive'
@@ -286,6 +288,13 @@ describe('native performance evidence gate', () => {
     const older = report()
     older.results.short.measurementVersion = 7
     expect(() => validateNative(older)).toThrow()
+  })
+
+  it('distinguishes the desktop scroll request from an older read without a limit', () => {
+    expect(nativeOlderPageTurns).toBe(OLDER_PAGE_LIMIT)
+    expect(nativeDefaultOlderPageTurns).toBe(HISTORY_PAGE_BUDGET.older.turns)
+    expect(nativeOlderPageTurns).toBe(140)
+    expect(nativeDefaultOlderPageTurns).toBe(40)
   })
 
   it('matches the current initial-page contract without shrinking workloads or accepting lost history', () => {

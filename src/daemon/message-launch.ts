@@ -6,6 +6,7 @@ import type { RemoteIntentRouting } from '../main/remote/host-controller'
 import type { ManagedLaunch } from '../main/remote/managed-launches'
 import type { AgentInputAttachment, AgentStartRequest } from '../shared/runtime'
 import type { ProviderId } from '../shared/provider'
+import { fleetFirstRunPermission } from './fleet-session'
 
 type Launch = ManagedLaunch<ManagedConversationStart>
 type Start = (request: AgentStartRequest, managed: ManagedConversationStart) => Promise<{ runId: string }>
@@ -59,6 +60,15 @@ export function messageLaunch(
     if (!run) return
     const permissionMode = run.permissionMode ?? 'default'
     const session = run.sessionKey && sink.getSession(run.sessionKey)
+    const fleetPermission = fleetFirstRunPermission(sink, run)
+    if (fleetPermission) {
+      if (!session || session.conversationId || run.lifecycle !== 'dispatched' ||
+          run.provider !== routing.providerId || run.cwd !== routing.cwd ||
+          run.profile !== (routing.agentProfileId ?? null) || run.permissionMode !== routing.permissionMode) {
+        throw new Error('invalid_message_target')
+      }
+      return { permissionMode: fleetPermission }
+    }
     if (!session) return
     const conversationId = session.conversationId
     if (run.origin !== 'agent') {

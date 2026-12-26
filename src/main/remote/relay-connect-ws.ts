@@ -5,7 +5,7 @@ import type { OutboundLeg } from './relay-client'
 // Electron's Node WebSocket does not automatically inherit HTTP(S)_PROXY. Use
 // undici's env-aware dispatcher so restricted networks can reach the public
 // relay while NO_PROXY/local private relays still connect directly.
-const relayDispatcher = new EnvHttpProxyAgent()
+export const relayDispatcher = new EnvHttpProxyAgent()
 
 // Node TLS hands one large plaintext write (e.g. a multi-MB history page) to
 // this Duplex as ONE ciphertext chunk. The relay forwards each WebSocket

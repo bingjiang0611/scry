@@ -102,6 +102,33 @@ struct RemoteRunClient {
     try await endpoint().session?.prewarm()
   }
 
+  // APNs registration belongs to the paired Mac gateway, independent of any
+  // selected execution target and of task execution. The host still checks the
+  // authenticated device fingerprint before binding or revoking a token.
+  private func gatewayEndpoint() -> G0Transport.RelayEndpoint {
+    let outerTLS: G0Transport.RelayEndpoint.OuterTLS = connection.relayTLS == "system" ? .system : .plaintext
+    let base = G0Transport.RelayEndpoint(host: connection.relayHost, port: connection.relayPort,
+                                         hostId: connection.hostId, outerTLS: outerTLS)
+    let session = RemoteSessionRegistry.shared.session(for: connection, keychainService: keychain.service,
+                                                       executionTarget: nil) { [self] in
+      try identity()
+    } endpoint: { base }
+    return G0Transport.RelayEndpoint(host: base.host, port: base.port, hostId: base.hostId,
+                                     outerTLS: outerTLS, session: session)
+  }
+
+  func fleetPushStatus() async throws -> G0Transport.FleetPushRegistrationState {
+    try await G0Transport.relayFleetPushStatus(endpoint: gatewayEndpoint(), identity: try identity())
+  }
+
+  func registerFleetPushToken(_ token: String) async throws -> G0Transport.FleetPushRegistrationState {
+    try await G0Transport.relayFleetPushRegister(endpoint: gatewayEndpoint(), identity: try identity(), token: token)
+  }
+
+  func revokeFleetPush() async throws -> G0Transport.FleetPushRegistrationState {
+    try await G0Transport.relayFleetPushRevoke(endpoint: gatewayEndpoint(), identity: try identity())
+  }
+
   // Await run changes on the host subscription.
   func watch(runId: String, cursor: Int, outputCursor: Int, waitMs: Int = 15_000) async throws -> G0Transport.RunWatchOutcome {
     try await G0Transport.relayRunWatch(endpoint: endpoint(), identity: try identity(), runId: runId,
@@ -246,6 +273,32 @@ struct RemoteRunClient {
                  providerId: String? = nil) async throws -> G0Transport.ToolPanelPayload {
     try await G0Transport.relayToolPanel(endpoint: endpoint(), identity: try identity(), kind: kind,
                                          rangeDays: rangeDays, providerId: providerId)
+  }
+
+  // Fleet management (schedules, history, notifications) over the same granted
+  // channel. The envelope and result live in the shared Fleet contract; this
+  // client carries the encoded request object and classifies failures so a
+  // write with a lost reply stays an unknown outcome.
+  func fleet(_ request: Data, write: Bool) async throws -> Data {
+    let destination = endpoint()
+    let credentials: G0ProbeIdentity
+    do { credentials = try identity() } catch {
+      throw FleetTransportError.notPaired
+    }
+    do {
+      return try await G0Transport.relayFleet(endpoint: destination, identity: credentials,
+                                              request: request, write: write)
+    } catch let error as G0Transport.FleetRelayError {
+      switch error {
+      case let .host(code): throw FleetTransportError.host(code: code)
+      case .invalidReply: throw FleetTransportError.invalidReply
+      case let .transport(detail): throw FleetTransportError.transport(detail)
+      }
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      throw FleetTransportError.transport(String(describing: error))
+    }
   }
 
   // Permanent delete of an archived session; the host re-authorizes and reports

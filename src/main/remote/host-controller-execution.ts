@@ -215,6 +215,9 @@ export function createExecution(input: ExecutionDeps): {
       onSettled: (runId, lifecycle, detail) => {
         deps.orchestration!.onRunTerminal(runId, lifecycle, detail)
       },
+      onUnledgeredProgress: (runId, detail) => {
+        deps.orchestration!.onRunProgress(runId, detail)
+      },
       // R5: the outbox row carries the canonical id; the ledger is keyed by the v4 id minted for it.
       ledgerIdForRun: (runId) => deps.orchestration!.ledgerIdForRun(runId),
       // B1/A4: stop and answer effects must reach completion from the durable queue, not only

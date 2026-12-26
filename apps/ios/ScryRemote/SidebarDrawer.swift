@@ -13,6 +13,7 @@ struct SidebarDrawer: View {
   @EnvironmentObject var model: AppModel
   @Environment(RemoteRunStore.self) var run
   @Environment(ExecutionTargetCoordinator.self) var targets
+  @Environment(FleetStore.self) private var fleet
   @StateObject private var actions = SessionActionCenter()
   @State private var expandedProjects: Set<String> = []
   @GestureState private var touchingSessions = false
@@ -52,7 +53,16 @@ struct SidebarDrawer: View {
     }
     // The shell owns `targets.setHomeVisible(_:)`: the list counts as visible
     // only while the drawer is open, and the shell outlives one collapse.
-    .onChange(of: isPresented, initial: true) { _, open in newSessionFocused = open }
+    .onChange(of: isPresented, initial: true) { _, open in
+      newSessionFocused = open
+      guard open, run.hasConnection else { return }
+      // Badge counts are a host read; failures stay silent here and surface on
+      // the notification screen itself.
+      Task {
+        fleet.activate(scopeID: targets.selectedScope.id, client: targets.selectedStore.makeClient())
+        await fleet.refreshUnreadCount()
+      }
+    }
     .onDisappear { refreshToastVisible = false }
     .sheet(item: $refreshDetails) { details in
       CatalogRefreshDetails(failure: details.failure, lastFullRefresh: details.lastFullRefresh,
@@ -103,6 +113,7 @@ struct SidebarDrawer: View {
     VStack(spacing: 0) {
       header
       newSessionRow
+      fleetRows
       searchField
       ScrollView {
         VStack(spacing: 0) {
@@ -152,6 +163,45 @@ struct SidebarDrawer: View {
     .accessibilityIdentifier("drawer-new-session")
     .accessibilityFocused($newSessionFocused)
     .padding(.horizontal, 12).padding(.top, 4)
+  }
+
+  private var fleetRows: some View {
+    HStack(spacing: 8) {
+      fleetEntry(symbol: "calendar.badge.clock", title: FleetCopy.schedulesTitle, badge: nil,
+                 identifier: "drawer-fleet-schedules") { model.route = .fleet }
+      fleetEntry(symbol: Symbol.bell, title: FleetCopy.notificationsTitle,
+                 badge: fleet.confirmedUnread, identifier: "drawer-fleet-notifications") {
+        model.route = .notifications
+      }
+    }
+    .padding(.horizontal, 12).padding(.top, 8)
+  }
+
+  private func fleetEntry(symbol: String, title: String, badge: Int?, identifier: String,
+                          open: @escaping () -> Void) -> some View {
+    Button {
+      onCollapse()
+      open()
+    } label: {
+      HStack(spacing: 7) {
+        Image(systemName: symbol).font(.system(size: 15))
+        Text(title).font(Typography.meta.weight(.semibold)).lineLimit(1)
+        Spacer(minLength: 0)
+        if let badge, badge > 0 {
+          Text(FleetCopy.unreadCount(badge))
+            .font(.system(size: 10, weight: .bold)).foregroundStyle(Palette.onAccent)
+            .padding(.horizontal, 5).frame(minHeight: 16)
+            .background(Palette.bad, in: Capsule())
+        }
+      }
+      .foregroundStyle(Palette.fg).padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 40)
+      .background(Palette.main, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.border))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(badge.map { $0 > 0 ? "\(title)，\(FleetCopy.unreadSummary($0))" : title } ?? title)
+    .accessibilityIdentifier(identifier)
   }
 
   private var footer: some View {

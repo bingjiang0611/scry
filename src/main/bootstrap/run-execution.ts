@@ -156,7 +156,7 @@ export async function startRun(
       // digest. The first two are named here; the digest is resolved from the Provider identity.
       const projectionKeys = managedConversation?.conversationId
         ? [managedConversation.conversationId]
-        : [runId]
+        : [...new Set([runId, ...(options.ledgerRunId ? [options.ledgerRunId] : [])])]
       const sessionScope = (sessionId: string) => ({
         sessionKey: managedConversation?.conversationId
           ? conversationAttentionKey(managedConversation.conversationId)

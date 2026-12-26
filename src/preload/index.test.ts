@@ -83,6 +83,7 @@ describe('preload IPC boundary', () => {
       'desktopRemote',
       'sourceControl',
       'dingtalk',
+      'fleet',
       'workspaceSelection',
       'conversations',
       'runTraces',
@@ -99,6 +100,14 @@ describe('preload IPC boundary', () => {
       expect(electron.invoke, method).toHaveBeenCalledTimes(1)
       expect(electron.invoke.mock.calls[0]?.[0], method).toBe(channel)
     }
+  })
+
+  it('exposes only the fleet request port on a fixed channel', async () => {
+    expect(Object.keys(api.fleet)).toEqual(['request'])
+    electron.invoke.mockClear()
+    const request = { op: 'machine.list' } as const
+    await api.fleet.request(request)
+    expect(electron.invoke).toHaveBeenCalledExactlyOnceWith('fleet:request', request)
   })
 
   it('exposes only fixed source-control business operations and forwards one typed request', async () => {

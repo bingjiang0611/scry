@@ -27,8 +27,9 @@ export function observeComposer(prompt, mode) {
     waiters.add(check); check()
   })
   const click = event => {
-    if (event.target.closest('button.send')) { state.sendAt = performance.now(); state.sendTrusted = event.isTrusted }
+    // The inline Stop control can also carry the send class.
     if (event.target.closest('button.run-status-stop')) { state.stopAt = performance.now(); state.stopTrusted = event.isTrusted }
+    else if (event.target.closest('button.send')) { state.sendAt = performance.now(); state.sendTrusted = event.isTrusted }
   }
   const input = event => {
     if (event.target.matches('textarea') && event.target.value === prompt) state.inputTrusted = event.isTrusted

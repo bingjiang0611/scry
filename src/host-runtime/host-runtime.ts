@@ -303,6 +303,8 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
     },
     ...inputs.historyHandlers,
     ...(inputs.listHostAdminNotices ? { listHostAdminNotices: inputs.listHostAdminNotices } : {}),
-    ...(inputs.localEndpoint ? { localEndpoint: inputs.localEndpoint } : {})
+    ...(inputs.localEndpoint ? { localEndpoint: inputs.localEndpoint } : {}),
+    ...(inputs.remoteRoutes ? { remoteRoutes: inputs.remoteRoutes } : {}),
+    ...(inputs.onPeerRevoked ? { onPeerRevoked: inputs.onPeerRevoked } : {})
   })
 }

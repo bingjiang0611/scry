@@ -294,7 +294,9 @@ export function parseUiKey(combo, platform = process.platform) {
     code = /^[0-9]$/.test(last) ? `Digit${last}` : `Key${last.toUpperCase()}`
     windowsVirtualKeyCode = last.toUpperCase().charCodeAt(0)
   } else throw new TypeError(`Invalid key combo: ${combo}`)
-  const commands = last === 'v' && (modifiers === primary || modifiers === 2 || modifiers === 4) ? ['paste'] : undefined
+  const commands = last === 'v' && (modifiers === primary || modifiers === 2 || modifiers === 4)
+    ? ['paste']
+    : last === 'a' && modifiers === primary ? ['selectAll'] : undefined
   return { key, code, windowsVirtualKeyCode, modifiers, ...(commands ? { commands } : {}) }
 }
 

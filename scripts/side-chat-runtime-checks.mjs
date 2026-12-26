@@ -18,8 +18,8 @@ export async function exerciseSideChatRuntime({ cdp, evaluate, check, ipcCountsP
   })
   const childTab = `[data-side-chat-tab-id="${childId}"]`
   const activeChildRun = () => evaluate(`window.scry.conversations.read(${json(childId)}).then(page => page.summary.activeRunId ?? null)`)
-  const mainBusy = () => evaluate(`document.querySelector('#main-pane .runtime-composer .run-status') != null`)
-  const childBusy = () => evaluate(`document.querySelector('${CHILD_PANEL} .runtime-composer .run-status') != null`)
+  const mainBusy = () => evaluate(`document.querySelector('#main-pane .turn-live-status[role="status"]') != null`)
+  const childBusy = () => evaluate(`document.querySelector('${CHILD_PANEL} .turn-live-status[role="status"]') != null`)
   const tabStatus = () => evaluate(`document.querySelector('${childTab} [data-side-chat-tab-status]')?.textContent ?? null`)
   const stopChild = () => stopRun(CHILD_PANEL)
   const stopMain = () => stopRun('#main-pane')
@@ -47,7 +47,7 @@ export async function exerciseSideChatRuntime({ cdp, evaluate, check, ipcCountsP
 
   // 1. The parent keeps streaming while a child starts from the last completed turn.
   await send(MAIN_COMPOSER, 'side chat hold parent-stream')
-  await wait(`document.querySelector('#main-pane .runtime-composer .run-status') != null`)
+  await wait(`document.querySelector('#main-pane .turn-live-status[role="status"]') != null`)
   const childDuringParentStream = await evaluate(`document.querySelector('${childTab}') != null`)
   check(childDuringParentStream, 'the child tab disappeared while the parent was streaming')
   check(await mainBusy(), 'the parent run did not stay open for the concurrency check')
@@ -66,7 +66,7 @@ export async function exerciseSideChatRuntime({ cdp, evaluate, check, ipcCountsP
   // A page holds only the newest turns; the conversation's own count is the progress evidence.
   const childTurnsBefore = (await conversation(childId)).summary.turnCount
   await send(CHILD_COMPOSER, 'side chat hold child-only')
-  await wait(`document.querySelector('${CHILD_PANEL} .runtime-composer .run-status') != null &&
+  await wait(`document.querySelector('${CHILD_PANEL} .turn-live-status[role="status"]') != null &&
     document.querySelector('${childTab} [data-side-chat-tab-status]')?.textContent === '运行中'`)
   const whileChildRuns = { main: await mainBusy(), child: await childBusy(), status: await tabStatus(), activeRunId: await activeChildRun() }
   check(whileChildRuns.activeRunId != null, `the child run never became active: ${json(whileChildRuns)}`)
@@ -86,7 +86,7 @@ export async function exerciseSideChatRuntime({ cdp, evaluate, check, ipcCountsP
   //    child's own record still finishes.
   await send(CHILD_COMPOSER, 'side chat write reverse')
   await send(MAIN_COMPOSER, 'side chat hold parent-reverse')
-  await wait(`document.querySelector('#main-pane .runtime-composer .run-status') != null`)
+  await wait(`document.querySelector('#main-pane .turn-live-status[role="status"]') != null`)
   await awaitDispatched('side chat hold parent-reverse')
   await stopMain()
   // A settled turn carries a terminal outcome; the summary's active run can lag the
@@ -108,7 +108,7 @@ export async function exerciseSideChatRuntime({ cdp, evaluate, check, ipcCountsP
   //    run belongs to main: hiding unmounts the scoped view and its stream subscription and
   //    leaves the run, the attention and the ability to come back to the same run intact.
   await send(CHILD_COMPOSER, 'side chat hold hidden')
-  await wait(`document.querySelector('${CHILD_PANEL} .runtime-composer .run-status') != null`)
+  await wait(`document.querySelector('${CHILD_PANEL} .turn-live-status[role="status"]') != null`)
   const hideCounts = counts()
   await click('.panel-pill:not(.summary-pill)[aria-pressed]')
   await wait(`document.querySelector('.app.right-panel-hidden') != null`)
@@ -143,13 +143,13 @@ export async function exerciseSideChatRuntime({ cdp, evaluate, check, ipcCountsP
   await click('.panel-pill:not(.summary-pill)[aria-pressed]')
   await wait(`document.querySelector('.app.right-panel-hidden') == null`)
   await wait(`document.querySelector('${CHILD_PANEL} .side-chat-surface') != null`)
-  await wait(`document.querySelector('${CHILD_PANEL} .runtime-composer .run-status') != null`, 20000)
+  await wait(`document.querySelector('${CHILD_PANEL} .turn-live-status[role="status"]') != null`, 20000)
   // The surface resubscribes on mount, so the transcript replays after the run status appears;
   // a same-tick read raced that replay on CI.
   await wait(`document.querySelector('${CHILD_PANEL} .chat-body')?.textContent.includes('holding hidden') ?? false`, 10000)
   const reopened = await evaluate(`(() => ({
     childId: document.querySelector('${CHILD_PANEL} .side-chat-surface')?.dataset.sideChatId ?? null,
-    running: document.querySelector('${CHILD_PANEL} .runtime-composer .run-status') != null,
+    running: document.querySelector('${CHILD_PANEL} .turn-live-status[role="status"]') != null,
     bodies: document.querySelectorAll('[data-side-chat-panel] [data-side-chat-id]').length,
     text: document.querySelector('${CHILD_PANEL} .chat-body')?.textContent.includes('holding hidden') ?? false
   }))()`)
@@ -165,7 +165,7 @@ export async function exerciseSideChatRuntime({ cdp, evaluate, check, ipcCountsP
   // 4b. Closing the tab is a view action, not a stop and not a delete: the run keeps going,
   //     and the child is reopened by its own id through the same history dialog.
   await send(CHILD_COMPOSER, 'side chat hold close')
-  await wait(`document.querySelector('${CHILD_PANEL} .runtime-composer .run-status') != null`)
+  await wait(`document.querySelector('${CHILD_PANEL} .turn-live-status[role="status"]') != null`)
   const runWhileClosed = await activeChildRun()
   check(runWhileClosed != null, 'the closing child never started its own run')
   const closeCounts = counts()
@@ -182,7 +182,7 @@ export async function exerciseSideChatRuntime({ cdp, evaluate, check, ipcCountsP
   const closedRun = await activeChildRun()
   check(closedRun === runWhileClosed, `closing the tab changed the run: ${json({ runWhileClosed, closedRun })}`)
   await openChildById(childId)
-  await wait(`document.querySelector('${CHILD_PANEL} .runtime-composer .run-status') != null`, 20000)
+  await wait(`document.querySelector('${CHILD_PANEL} .turn-live-status[role="status"]') != null`, 20000)
   check(await activeChildRun() === runWhileClosed, 'the reopened tab showed a different run')
   await stopChild()
   await settleTurn('side chat hold close')
@@ -226,7 +226,7 @@ export async function exerciseSideChatRuntime({ cdp, evaluate, check, ipcCountsP
     ids: [...document.querySelectorAll('[data-side-chat-id]')].map(node => node.dataset.sideChatId)
   }))()`)
   await send(CHILD_COMPOSER, 'side chat hold scope-a')
-  await wait(`document.querySelector('${CHILD_PANEL} .runtime-composer .run-status') != null`)
+  await wait(`document.querySelector('${CHILD_PANEL} .turn-live-status[role="status"]') != null`)
   const runA = await activeChildRun()
   check(runA != null, 'the first parent child never started its own run')
   await click('.sb-new')

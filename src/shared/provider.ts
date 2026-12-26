@@ -2,8 +2,15 @@ import type { ProviderCompatibilityAdvisory } from './provider-compatibility.js'
 import { runtimeProviderForProviderId, type RuntimeProvider } from './runtime.js'
 import type { McpLiveStatus } from './trace.js'
 
-export type ProviderId = 'claude' | 'codex' | 'qoder' | 'opencode' | 'pi' | 'antigravity'
+export const PROVIDER_IDS = ['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity'] as const
+export type ProviderId = typeof PROVIDER_IDS[number]
 export type SessionProviderId = ProviderId | 'legacy_unknown'
+const PROVIDER_ID_SET: ReadonlySet<string> = new Set(PROVIDER_IDS)
+
+export function isProviderId(value: unknown): value is ProviderId {
+  return typeof value === 'string' && PROVIDER_ID_SET.has(value)
+}
+
 export type ProviderCapability = 'skills' | 'mcp' | 'commands' | 'account'
 
 export const MCP_LIVE_CHECK_CANCEL: Record<ProviderId, { cancellable: true } | { cancellable: false; reason: string }> = {

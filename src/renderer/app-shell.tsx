@@ -34,6 +34,7 @@ import { useRightWorkbench } from './hooks/useRightWorkbench'
 import { terminalTurnCount } from './side-chat-scope'
 import { useLegacyDiffPreviewDemand } from './hooks/useLegacyDiffPreviewDemand'
 import { useConversationAttention } from './hooks/useConversationAttention'
+import { useFleetCopy } from './hooks/useFleet'
 import { SIDE_CHAT_COPY } from './constants/side-chat-copy'
 import { SourceControlPanel } from './components/SourceControlPanel'
 import { AgentsSurface } from './components/AgentsSurface'
@@ -47,6 +48,7 @@ import packageJson from '../../package.json'
 
 const ArtifactsSurface = lazy(() => import('./components/ArtifactsSurface').then(module => ({ default: module.ArtifactsSurface })))
 const AnalyticsView = lazy(() => import('./components/AnalyticsView').then((module) => ({ default: module.AnalyticsView })))
+const FleetView = lazy(() => import('./components/FleetView').then((module) => ({ default: module.FleetView })))
 const TerminalSurface = lazy(() => import('./components/TerminalSurface').then((module) => ({ default: module.TerminalSurface })))
 
 export function AppShell(props: AppShellProps) {
@@ -68,6 +70,7 @@ export function AppShell(props: AppShellProps) {
     setRemoteWorkspaceDirty, toggleOverviewPanel, openRemoteLocation, openMachines, setShowSkills, setShowMcp,
     draftKey, questionKindsByRun
   } = props
+  const fleetCopy = useFleetCopy()
   const retryProjects = useEventCallback(() => { void loadProjects() })
   const chooseFolder = useEventCallback(() => { void workspace.chooseFolder() })
   const toggleSidebar = useEventCallback(() => {
@@ -212,6 +215,10 @@ export function AppShell(props: AppShellProps) {
           </Suspense></div> : view === 'quota' ? <div className="main-content main-content--single"><QuotaView /></div>
           : view === 'machines' ? <div className="main-content main-content--single">
             <MachinesView onNewSession={(connectionId, machinesCwd) => openRemoteLocation(connectionId, machinesCwd)} />
+          </div> : view === 'fleet' ? <div className="main-content main-content--single">
+            <Suspense fallback={<DelayedSkeletonRows loading rows={4} label={fleetCopy.list.loading} />}>
+              <FleetView />
+            </Suspense>
           </div> : view === 'meta-prompts' ? <div className="main-content main-content--single"><MetaPromptsView onBack={returnToMainView} onInsert={insertMetaPrompt} /></div> : <>
             <ViewChrome collaboration={collaboration} cwd={cwd} sidebarCollapsed={sidebarPane.collapsed} onToggleSidebar={toggleSidebar} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle} onQuota={sidebarActions.onQuota}
               onTogglePanel={chatProps.showSendBlockedReason ? undefined : toggleOverviewPanel} />
@@ -286,7 +293,7 @@ export function AppShell(props: AppShellProps) {
         cwd={cwd} integrations={integrations}
         showSkills={showSkills} showMcp={showMcp} openSkills={openSkills} openMcp={openMcp} setShowSkills={setShowSkills} setShowMcp={setShowMcp}
         settingsTab={settingsTab} setSettingsTab={setSettingsTab} theme={theme} changeTheme={changeTheme}
-        setArchiveUndo={setArchiveUndo} workspace={workspace}
+        setArchiveUndo={setArchiveUndo} workspace={workspace} pickConversation={pickConversation}
       />
     </div>
   )

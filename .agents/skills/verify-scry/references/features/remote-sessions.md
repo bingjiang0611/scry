@@ -18,6 +18,7 @@
 - 受控 UI：`npm run build && node scripts/desktop-remote-ui-smoke.mjs`，加 `--session-parity-only`、`--composer-history-only`、`--remote-settings-only`、`--session-lifecycle-only`、`--unknown-receipt-only`。
 - 本机 host 链路：`npm run build && node scripts/desktop-remote-host-smoke.mjs --dev`；完整跨 SSH 需两台已授权机器，未跑就写未验证。
 - 核对副作用：发送/排队/停止确实写入或执行在远端主机，重连、重启或重新打开后历史/队列/状态与主机一致。
+- 运行 `node scripts/desktop-remote-ui-smoke.mjs --scenario=runtime`。断线重连后，窄侧栏能区分两个短名称的远端项目。首次悬停时若操作按钮挤窄名称，应可看到全名，主机标签、新建和更多操作仍可用。
 - 回执未知时阻止新发送和自动出队，核对并解除只放弃未收到的提交，不重发已收到任务。
 - 远端工作台的文件/终端/Diff 读取远端路径；附件超限/协议旧版本不静默降级。
 

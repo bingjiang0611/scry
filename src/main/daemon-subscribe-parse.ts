@@ -3,6 +3,7 @@ import type { DesktopRemoteContext } from '../shared/desktop-remote'
 import type { ActiveRun } from '../shared/trace'
 import type { SessionAttentionSnapshot } from '../shared/session-attention'
 import { isHostAdminNotice } from '../shared/host-admin'
+import type { FleetNotification } from '../shared/fleet'
 import {
   SUBSCRIBE_RETAINED_WINDOW_NOTICES,
   type SubscribeActiveRunRow,
@@ -18,6 +19,33 @@ import { readDaemonTrace, type DaemonTraceCall } from './daemon-run-trace-read'
 import { parseWorkspacePrepareProgress } from '../shared/workspace-selection-input'
 
 const MAX_UNREAD_SESSIONS = 10_000
+const NOTIFICATION_KINDS = new Set(['schedule_run', 'agent', 'system'])
+const NOTIFICATION_SEVERITIES = new Set(['info', 'success', 'failure', 'warning'])
+const NOTIFICATION_CHANNELS = new Set(['desktop', 'iphone', 'center'])
+const MAX_NOTIFICATION_TEXT = 4_000
+
+function nullableString(value: unknown, max: number): boolean {
+  return value === null || (typeof value === 'string' && value.length <= max)
+}
+
+export function isFleetNotification(value: unknown): value is FleetNotification {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const item = value as Record<string, unknown>
+  if (typeof item.id !== 'string' || item.id.length === 0 || item.id.length > 256) return false
+  if (typeof item.kind !== 'string' || !NOTIFICATION_KINDS.has(item.kind)) return false
+  if (typeof item.severity !== 'string' || !NOTIFICATION_SEVERITIES.has(item.severity)) return false
+  if (typeof item.title !== 'string' || item.title.length === 0 || item.title.length > MAX_NOTIFICATION_TEXT) return false
+  if (typeof item.body !== 'string' || item.body.length > MAX_NOTIFICATION_TEXT) return false
+  if (!nullableString(item.scheduleId, 512)) return false
+  if (!nullableString(item.runId, 512)) return false
+  if (!nullableString(item.sessionKey, 1024)) return false
+  if (!Array.isArray(item.channels) || item.channels.length > NOTIFICATION_CHANNELS.size) return false
+  if (!item.channels.every((channel) => typeof channel === 'string' && NOTIFICATION_CHANNELS.has(channel))) return false
+  if (typeof item.createdAt !== 'number' || !Number.isSafeInteger(item.createdAt) || item.createdAt < 0) return false
+  if (item.readAt !== null && (typeof item.readAt !== 'number' || !Number.isSafeInteger(item.readAt) || item.readAt < 0)) return false
+  return true
+}
+
 const MAX_SUBSCRIBE_ITEMS = 512
 
 /** P4 eventSet 1 known types; encountering an unknown type triggers a snapshot reset (`protocol §5.2`). */
@@ -115,6 +143,8 @@ function parseHints(rawHints: unknown, network: boolean): SubscribeHint[] | unde
       hints.push({ kind: 'oauth', url: raw.url })
     } else if (raw.kind === 'hostNotice' && isHostAdminNotice(raw.notice)) {
       hints.push({ kind: 'hostNotice', notice: raw.notice })
+    } else if (!network && raw.kind === 'fleetNotification' && isFleetNotification(raw.notification)) {
+      hints.push({ kind: 'fleetNotification', notification: raw.notification })
     } else if (raw.kind === 'attention' && isAttentionSnapshot(raw.snapshot)) {
       hints.push({ kind: 'attention', snapshot: raw.snapshot })
     } else if (raw.kind === 'window' && typeof raw.channel === 'string' && SUBSCRIBE_RETAINED_WINDOW_NOTICES.has(raw.channel) && record(raw.payload)) {

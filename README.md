@@ -14,6 +14,16 @@ Scry 是一个本地优先的 AI coding agent 观测与治理桌面应用。它�
 - 通过 Provider adapter 接入 Claude、Codex、Qoder、OpenCode 和 Pi；各 Provider 的可用能力取决于本机 CLI/SDK 与登录状态。
 - 独立的 `scry-turn-recorder` CLI 已迁至独立仓库 [`bingjiang0611/scry-turn-recorder`](https://github.com/bingjiang0611/scry-turn-recorder)；它和 App 互不依赖。
 
+## 定时任务（Fleet）
+
+桌面侧栏提供 Fleet 入口，可以创建和管理定时计划：选择一次、固定间隔或五字段 cron 触发，填写提示词、工作区、模型与 notify 策略，按计划手动运行、停止、查看历史，并在通知中心标记已读。计划会记录权限上限；暂停或删除计划不会停止已经启动的运行，删除后不能再启动新运行。创建和更新计划、计算下次运行时间与写入回执在同一个事务内完成，网络或进程中断后按 `clientRequestId` 重试不会重复创建或改写已经推进的计划。计划的 `strict` 开关决定运行认领模式：`strict:false` 使用 `available`（连通的成员确认即可，单机也能执行），`strict:true` 使用 `strict`（需要固定机器快照的过半确认，离线成员只减少票数、不降低门槛）；运行一旦开始派发，结果未知时保留 `unknown` 并先查历史或等待对账，不会自动重发。
+
+多台 Mac 可在普通终端用 `scry-host fleet-id` / `fleet-pair` / `fleet-join` / `fleet-approve` / `fleet-status` / `fleet-forget` 互相配对（需开启 remote host 与 `SCRY_EXPERIMENTAL_HOST_CLI=1`）；未配对时单机仍可运行定时计划，关闭 remote 时不会主动建立网络连接。命令和限制见 [docs/agent/fleet-peer-pairing.md](docs/agent/fleet-peer-pairing.md)。
+
+普通用户从桌面侧栏的 Fleet 入口操作即可，不需要终端或 MCP。内置 `scry_mcp` 的 Fleet 工具面向 Agent，提供 `scry_schedule_*`、`scry_machine_*`、`scry_session_create` 和 `scry_schedule_notify`；示例：`scry_schedule_create({"clientRequestId":"nightly-1","draft":{...}})`、`scry_schedule_list({"limit":20})`、`scry_schedule_history({"scheduleId":"..."})`、`scry_machine_select({"placement":{"mode":"auto"}})`、`scry_schedule_notify({"summary":"..."})`。参数与错误码以 `scry_mcp` 工具 schema 为准。
+
+当前集成状态：桌面界面、daemon 的存储/调度/服务层、真实 host 运行时接线、内置 MCP 的 Fleet 工具、多机同步与 `fleetPeer` 传输、iOS 端 SwiftUI 代码和推送服务端代码已合入。当前验收只覆盖隔离环境：`node scripts/fleet-schedule-smoke.mjs`（Node 22）驱动桌面 Fleet 入口验证未来计划的创建、暂停、编辑、恢复、重启回读和删除，全程不触发执行；`src/daemon/host-process-fleet-real.test.ts`（Node 24）经真实 daemon host、orchestrator 与 smoke Provider 验证到点 dispatch、Provider 失败记为失败、重启不重复投递，并核对 `session.read` 能读回用户提示与精确助手正文（不含工具结果/凭据）且重启后仍可读；`src/daemon/host-process-fleet-mcp.test.ts` 另验证计划运行经内置 `scry_mcp` 成功发送 `scry_schedule_notify`，普通会话、非 `agent` 策略和停止后的凭据均被拒绝。当前仍不宣称真实机器、真实 Provider、真实用户环境 App 交互或 APNs 真机推送已端到端验收；iOS 推送配置说明见 [docs/agent/fleet-push.md](docs/agent/fleet-push.md)。
+
 ## 编辑和预览会话作品
 
 在本机托管会话中打开右侧工作区，点「＋」选择 Artifacts。点「新建作品」选择设计稿、文档或幻灯片，输入名称后点「创建并打开」。双击画板或幻灯片上的文字即可编辑。需要更大空间时可以最大化右侧工作区。编辑器会自动保存，稍后可从「可编辑作品」中重新打开。

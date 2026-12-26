@@ -211,6 +211,7 @@ enum ConnectionCopy {
   static let pairingRevoked = "这台 iPhone 的访问已在 Mac 上撤销。请重新生成配对码并获得授权。"
   static let pairingTimeout = "等待 Mac 确认超时。请确认 Mac 上仍显示配对请求，然后重试。"
   static let pairingConnectionFailed = "无法连接到 Mac 完成配对。请确认 Mac 上的 Scry 保持打开并检查网络，然后重试。"
+  static let pairingUnavailableWhileUnpairing = "正在清除本机配对。请等待清理完成后再连接 Mac。"
 
   static let connectionSection = "连接"
   static let localDataSection = "本地数据"
@@ -229,6 +230,32 @@ enum ConnectionCopy {
   static let clearPairingTitle = "清除此 iPhone 的配对？"
   static let clearPairingAction = "清除配对"
   static let clearPairingMessage = "将删除本机凭据、草稿和历史缓存。再次连接需要在 Mac 上重新授权；不会停止 Mac 上正在运行的任务。"
+  // Local unpair runs after the best-effort push revocation. Surface that
+  // partial change so a failure cannot leave a silent half-unbind or blame
+  // push on an identity that never opted in.
+  static func clearPairingLocalFailure(_ reason: String,
+                                       pushRevocation: G0Transport.FleetPushRevocationResult) -> String {
+    switch pushRevocation {
+    case .notNeeded:
+      return "本机配对凭据未清除：\(reason)。未报告为已清除，请重试。"
+    case .confirmed:
+      return "主机已确认没有本机推送绑定，但本机配对凭据未清除：\(reason)。未报告为已清除，请重试；如需继续使用推送，请重新开启。"
+    case .unconfirmed:
+      return "未能向主机确认解除推送绑定，本机推送已关闭，但本机配对凭据未清除：\(reason)。未报告为已清除，请重试；旧绑定撤销待确认，请重试或连接同一旧 Mac。"
+    }
+  }
+
+  // Shown on the unpaired screen after a local unpair whose host revocation
+  // was not confirmed. The pending record is non-sensitive; only the identity
+  // and host label are shown, never credentials or tokens.
+  static let pushPendingRevocationTitle = "有旧的手机推送绑定尚未确认撤销"
+  static func pushPendingManual(host: String, deviceId: String) -> String {
+    "旧配对「\(host)」（设备 \(deviceId.prefix(8))…）的推送撤销没有收到 Mac 确认。本机旧凭据已清除，无法自动重试；请在 Mac 的 Scry 中打开「机器 → 已配对的设备」，在「允许访问本机」的「已授权设备」中吊销这台 iPhone 的授权，以停止旧推送。仅清除 iPhone 本机配对不会删除 Mac 上的推送绑定。"
+  }
+  static func pushPendingRetry(host: String, deviceId: String) -> String {
+    "旧配对「\(host)」（设备 \(deviceId.prefix(8))…）的推送撤销没有收到 Mac 确认。本机仍保留旧配对凭据，连接同一旧 Mac 后会重试；不会使用新配对身份去撤销。"
+  }
+  static let pushPendingManualAcknowledge = "已在 Mac 上吊销，关闭提示"
 
   static let chooseWorkspaceFirst = "先选择工作目录，再选择 Provider"
   static let chooseTaskContext = "发送前请在“新任务”中选择项目与 Provider"

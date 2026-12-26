@@ -288,6 +288,7 @@ export interface TurnProjectionRow {
 }
 
 export interface RunProjectionRow {
+  intentCommandId?: string | null
   runId: string
   appRunId?: string
   sessionKey: string | null

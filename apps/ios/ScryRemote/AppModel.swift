@@ -43,7 +43,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
   }
 }
 
-enum Route: Hashable { case home, newSession, chat, pair, transcript, settings, toolPanel(ToolKind) }
+enum Route: Hashable { case home, newSession, chat, pair, transcript, settings, toolPanel(ToolKind), fleet, notifications }
 
 // The session the owner opened to READ its past conversation (read-only replay).
 // Plain identity fields (no transport coupling); externalSessionId is required -
@@ -91,6 +91,23 @@ enum PairingUIState: Equatable {
   case awaitingConfirmation(fingerprint: String)
   case paired(deviceId: String)
   case failed(PairingFailure)
+}
+
+// Pairing network and credential side effects are injectable so the local
+// commit/unpair serialization can be checked without real Keychain or relay.
+@MainActor
+struct PairingDependencies {
+  var prove: @MainActor (PairingCode, String) async throws -> PairingProgress
+  var refresh: @MainActor (PairingCode, String) async throws -> PairingProgress
+  var saveGrantedCertificate: @MainActor (String) throws -> Void
+  var clearCredentials: @MainActor () throws -> Void
+
+  static let live = PairingDependencies(
+    prove: { code, label in try await RemotePairingClient().prove(code: code, deviceLabel: label) },
+    refresh: { code, label in try await RemotePairingClient().refresh(code: code, deviceLabel: label) },
+    saveGrantedCertificate: { try RemotePairingClient().saveGrantedCertificate($0) },
+    clearCredentials: { try RemoteKeychain().clearAll() }
+  )
 }
 
 @MainActor
@@ -164,8 +181,14 @@ final class AppModel: ObservableObject {
   @Published private(set) var connectionObservation: RemoteRunStore.ConnectionObservation = .unverified
   @Published private(set) var connectionNotice: String?
   private var pairingTask: Task<Void, Never>?
+  private var pairingAttempt = 0
+  private var pairingGeneration = 0
+  @Published private(set) var destructiveUnpairInProgress = false
   private let connections: RemoteConnectionStore
+  private let pairingDependencies: PairingDependencies
   let targetCoordinator: ExecutionTargetCoordinator
+  let push: PushRegistrationController
+  let fleet = FleetStore()
 
   @Published private(set) var sessions: [Session] = []
 
@@ -182,8 +205,11 @@ final class AppModel: ObservableObject {
   var connectionHost: String? { connections.load()?.relayHost }
 
   init(connections: RemoteConnectionStore = RemoteConnectionStore(), historyDisk: RemoteHistoryCache = RemoteHistoryCache(),
-       stateDirectory: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("ScryRemote", isDirectory: true)) {
+       stateDirectory: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("ScryRemote", isDirectory: true),
+       push: PushRegistrationController? = nil, pairingDependencies: PairingDependencies? = nil) {
     self.connections = connections
+    self.pairingDependencies = pairingDependencies ?? .live
+    self.push = push ?? PushRegistrationController.shared
     self.targetCoordinator = ExecutionTargetCoordinator(connections: connections, historyDisk: historyDisk, stateDirectory: stateDirectory)
     if let host = connections.load()?.relayHost { link = .offline(host: host) }
   }
@@ -257,6 +283,8 @@ final class AppModel: ObservableObject {
       case "pair": route = .pair
       case "settings": route = .settings
       case "transcript": route = .transcript
+      case "fleet": route = .fleet
+      case "notifications": route = .notifications
       default: break
       }
     }
@@ -276,6 +304,9 @@ final class AppModel: ObservableObject {
   #endif
 
   func beginPair(scanned: String, runStore: RemoteRunStore) {
+    guard !destructiveUnpairInProgress else {
+      pairing = .failed(.init(message: ConnectionCopy.pairingUnavailableWhileUnpairing)); return
+    }
     guard !targetCoordinator.recoveryUnavailable else {
       pairing = .failed(.init(message: ConnectionCopy.targetRecoveryUnavailable)); return
     }
@@ -284,6 +315,8 @@ final class AppModel: ObservableObject {
       return
     }
     pairingTask?.cancel()
+    pairingAttempt += 1
+    let attempt = pairingAttempt
     let code: PairingCode
     do { code = try PairingCode.parse(scanned) }
     catch { pairing = .failed(Self.pairingCodeFailure(error)); return }
@@ -291,56 +324,67 @@ final class AppModel: ObservableObject {
     link = .pairing
     route = .pair // Keep the grant receipt visible when QR-only onboarding unlocks the workspace.
     let label = RemoteDeviceModel.currentLabel
-    pairingTask = Task { [weak self] in
-      let client = RemotePairingClient()
+    pairingTask = Task { @MainActor [weak self] in
+      guard let self, self.isCurrentPairingAttempt(attempt) else { return }
       do {
-        var progress = try await client.prove(code: code, deviceLabel: label)
+        var progress = try await self.pairingDependencies.prove(code, label)
         // Poll across the operator's confirmation window; the pairing code TTL
         // (~2 min) bounds this, and prove() is idempotent for the same key.
         for _ in 0..<90 {
-          if Task.isCancelled { return }
+          guard self.isCurrentPairingAttempt(attempt) else { return }
           switch progress {
           case let .awaitingConfirmation(fingerprint):
-            await self?.setPairing(.awaitingConfirmation(fingerprint: fingerprint))
+            self.setPairing(.awaitingConfirmation(fingerprint: fingerprint))
             try await Task.sleep(nanoseconds: 2_000_000_000)
-            progress = try await client.refresh(code: code, deviceLabel: label)
-          case let .paired(deviceId, _):
+            guard self.isCurrentPairingAttempt(attempt) else { return }
+            progress = try await self.pairingDependencies.refresh(code, label)
+          case let .paired(deviceId, certificatePEM):
             // Persist the PUBLIC connection descriptor so run operations can reach
             // the same host again without a fresh QR (key + cert stay in Keychain).
             let connection = RemoteConnection(relayHost: code.relayHost, relayPort: code.relayPort,
               relayTLS: code.relayTLS.rawValue, hostId: code.hostId, anchorPEM: code.anchorPEM, deviceId: deviceId)
-            try await self?.setPaired(deviceId: deviceId, host: code.relayHost, connection: connection, runStore: runStore)
+            try self.setPaired(deviceId: deviceId, host: code.relayHost, connection: connection,
+                               runStore: runStore, change: .newGrant,
+                               certificatePEM: certificatePEM, attempt: attempt)
             return
           case let .denied(reason):
             // A host may already know this device key while its public relay
             // coordinates changed (for example, LAN -> official WSS). If the
             // existing grant pins the exact same host identity and CA, retain
-            // that grant and update routing only; no secret/key material changes.
+            // that grant and update routing only; no secret/key material changes
+            // and no new grant or authorization is created.
             if reason == "device_key_already_registered",
-               let existing = self?.connections.load(),
+               let existing = self.connections.load(),
                existing.hostId == code.hostId,
                existing.anchorPEM == code.anchorPEM {
               let migrated = RemoteConnection(relayHost: code.relayHost, relayPort: code.relayPort,
                 relayTLS: code.relayTLS.rawValue, hostId: existing.hostId,
                 anchorPEM: existing.anchorPEM, deviceId: existing.deviceId)
-              try await self?.setPaired(deviceId: existing.deviceId, host: code.relayHost, connection: migrated, runStore: runStore)
+              try self.setPaired(deviceId: existing.deviceId, host: code.relayHost, connection: migrated,
+                                 runStore: runStore, change: .routingOnly,
+                                 certificatePEM: nil, attempt: attempt)
               return
             }
-            await self?.setPairing(.failed(Self.pairingDeniedFailure(reason)))
+            self.setPairing(.failed(Self.pairingDeniedFailure(reason)))
             return
           case let .revoked(deviceId):
-            await self?.setPairing(.failed(.init(message: ConnectionCopy.pairingRevoked,
-                                                  technicalDetail: "deviceId=\(deviceId)")))
+            self.setPairing(.failed(.init(message: ConnectionCopy.pairingRevoked,
+                                          technicalDetail: "deviceId=\(deviceId)")))
             return
           }
         }
-        await self?.setPairing(.failed(.init(message: ConnectionCopy.pairingTimeout)))
+        guard self.isCurrentPairingAttempt(attempt) else { return }
+        self.setPairing(.failed(.init(message: ConnectionCopy.pairingTimeout)))
       } catch {
-        if Task.isCancelled { return }
-        await self?.setPairing(.failed(.init(message: ConnectionCopy.pairingConnectionFailed,
-                                             technicalDetail: String(reflecting: error))))
+        guard self.isCurrentPairingAttempt(attempt) else { return }
+        self.setPairing(.failed(.init(message: ConnectionCopy.pairingConnectionFailed,
+                                       technicalDetail: String(reflecting: error))))
       }
     }
+  }
+
+  private func isCurrentPairingAttempt(_ attempt: Int) -> Bool {
+    attempt == pairingAttempt && !destructiveUnpairInProgress && !Task.isCancelled
   }
 
   private static func pairingCodeFailure(_ error: Error) -> PairingFailure {
@@ -374,10 +418,21 @@ final class AppModel: ObservableObject {
       link = connectionHost.map { .offline(host: $0) } ?? .notPaired
     }
   }
-  private func setPaired(deviceId: String, host: String, connection: RemoteConnection, runStore: RemoteRunStore) throws {
+  // Local pairing commit is synchronous on the main actor. It is checked
+  // against the active attempt and unpair gate before any credential or
+  // descriptor write so a canceled/unpaired attempt cannot leave partial state.
+  private func setPaired(deviceId: String, host: String, connection: RemoteConnection, runStore: RemoteRunStore,
+                         change: G0Transport.FleetPushPairingChange, certificatePEM: String?,
+                         attempt: Int) throws {
+    guard isCurrentPairingAttempt(attempt) else { return }
+    // A rejection here (pending work or unavailable recovery) must happen before
+    // writing a new grant certificate or replacing the old connection.
     try targetCoordinator.prepareConnectionReplacement(connection)
+    if let certificatePEM { try pairingDependencies.saveGrantedCertificate(certificatePEM) }
     connections.save(connection)
+    pairingGeneration += 1
     targetCoordinator.connectionChanged()
+    push.connectionChanged(change)
     openedSession = nil
     readOnlyTranscript = false
     showRunQuestion = false
@@ -406,6 +461,7 @@ final class AppModel: ObservableObject {
   }
 
   func cancelPairing() {
+    pairingAttempt += 1
     pairingTask?.cancel()
     pairingTask = nil
     pairing = .idle
@@ -420,21 +476,46 @@ final class AppModel: ObservableObject {
     route = .home
   }
 
-  // Clear downloaded private history before removing its grant. If either
-  // storage or Keychain cleanup fails, do not claim a successful unpair.
+  // Clear downloaded private history before removing its grant. Push revocation
+  // uses the still-present grant first and is bounded so an offline host cannot
+  // trap local unpair. If local cleanup fails, keep the credentials and report
+  // the partial push change instead of claiming an untouched pair or success.
   func destructiveUnpair(runStore: RemoteRunStore) async {
+    guard !destructiveUnpairInProgress else { return }
+    destructiveUnpairInProgress = true
+    defer { destructiveUnpairInProgress = false }
     destructiveActionError = nil
+    // Serialize local pairing commit against cleanup: invalidate and cancel any
+    // in-flight attempt before the first await. A late pairing reply must not
+    // write credentials or replace the connection while this unpair is running.
+    cancelPairing()
+    // Best-effort push revocation uses the still-present grant; local unpair
+    // must not be blocked by an unreachable host. An unconfirmed result is
+    // persisted as non-sensitive pending state and shown on the unpaired screen.
+    let generation = pairingGeneration
+    let connectionBeforeRevoke = connections.load()
+    let pushRevocation = await push.revokeBeforeUnpair()
+    // A re-pair while revocation was in flight owns the new credentials; do
+    // not clear them with the old pairing's stale unpair result.
+    guard pairingGeneration == generation, connections.load() == connectionBeforeRevoke else { return }
     do {
       try await targetCoordinator.clearAllState()
-      try RemoteKeychain().clearAll()
-      connections.clear()
-      targetCoordinator.connectionChanged()
-      pairingTask?.cancel(); pairingTask = nil
-      pairing = .idle; link = .notPaired; connectionObservation = .unverified; connectionNotice = nil; route = .home
-      query = ""; sessions = []; drafts = [:]; draftAliases = [:]
+      // clearAllState is async; re-check before removing credentials that a
+      // newer pairing may now own.
+      guard pairingGeneration == generation, connections.load() == connectionBeforeRevoke else { return }
+      try pairingDependencies.clearCredentials()
     } catch {
-      destructiveActionError = "无法清除本机配对凭据：\(error)。未报告为已清除，请重试。"
+      guard pairingGeneration == generation, connections.load() == connectionBeforeRevoke else { return }
+      destructiveActionError = ConnectionCopy.clearPairingLocalFailure("\(error)", pushRevocation: pushRevocation)
+      return
     }
+    connections.clear()
+    pairingGeneration += 1
+    targetCoordinator.connectionChanged()
+    push.resetForUnpair()
+    fleet.resetForUnpair()
+    pairing = .idle; link = .notPaired; connectionObservation = .unverified; connectionNotice = nil; route = .home
+    query = ""; sessions = []; drafts = [:]; draftAliases = [:]
   }
 
 }

@@ -34,6 +34,10 @@ import type { BackgroundNotice } from '../background-notices'
 import { Button } from './primitives/Button'
 import { detectRendererPlatform, shortcutModifierLabel } from '../platform'
 import { ActionTooltip, useActionTooltip } from './SidebarActionTooltip'
+import { useFleetCopy, useFleetUnreadBadge } from '../hooks/useFleet'
+import { SidebarFleetSessions } from './SidebarFleetSessions'
+import { ensureFleetBadge } from '../fleet-store'
+import './fleet-sidebar-entry.css'
 
 const sessionKey = (cwd: string, session: SessionMeta): string =>
   `${cwd}:${session.providerId}:${session.agentProfileId ?? ''}:${session.sessionId}`
@@ -82,6 +86,10 @@ export const Sidebar = memo(function Sidebar({
   onMcp,
   onMetaPrompts,
   metaPromptsActive = false,
+  onFleet,
+  fleetActive = false,
+  onOpenFleetSession,
+  onOpenAllFleetSessions,
   catalogHealth,
   catalogHealthError,
   projectsLoading = false,
@@ -141,6 +149,10 @@ export const Sidebar = memo(function Sidebar({
   onMcp?: () => void
   onMetaPrompts?: () => void
   metaPromptsActive?: boolean
+  onFleet?: () => void
+  fleetActive?: boolean
+  onOpenFleetSession?: (sessionKey: string, machineId: string | null) => void
+  onOpenAllFleetSessions?: () => void
   catalogHealth?: CatalogHealth
   // The catalog reads themselves failed (not a damaged index): the readable reason.
   catalogHealthError?: string | null
@@ -157,6 +169,9 @@ export const Sidebar = memo(function Sidebar({
   onArchivedRemoteSession?: (connectionId: string, session: RemoteSessionRef) => void
   onRemovedRemoteProject?: (connectionId: string, cwd: string) => void
 }) {
+  const fleetUnread = useFleetUnreadBadge()
+  const fleetCopy = useFleetCopy()
+  useEffect(() => { ensureFleetBadge() }, [])
   const [sessionMenu, setSessionMenu] = useState<SessionMenuTarget | null>(null)
   const openSessionMenu = useCallback((event: ReactMouseEvent<HTMLButtonElement>, cwd: string, session: SessionMeta): void => {
     event.preventDefault()
@@ -357,6 +372,9 @@ export const Sidebar = memo(function Sidebar({
         </button>
       </div>
       <SessionHoverProvider><div className="sb-list" role="tabpanel" id={`${tabId}-panel`} aria-label={view === 'projects' ? projectCopy.projects : activityCopy.activity} tabIndex={0}>
+        {view === 'projects' && onOpenFleetSession && onOpenAllFleetSessions && (
+          <SidebarFleetSessions copy={fleetCopy} onOpenSession={onOpenFleetSession} onOpenAll={onOpenAllFleetSessions} />
+        )}
         {!projectsError && (catalogHealthError || catalogHealth?.status === 'unavailable') ? (
           <div data-catalog-read-error>
             <EmptyState size="card" className="sb-empty" picture="alert" announcement="alert"
@@ -445,8 +463,24 @@ export const Sidebar = memo(function Sidebar({
         </div>
       )}
 
-      {(hasWorkbenchNav || onSettings) && (
+      {(hasWorkbenchNav || onSettings || onFleet) && (
         <div className="sb-footer">
+          {onFleet && (
+            <button
+              type="button"
+              className={`sb-fleet-entry${fleetActive ? ' is-active' : ''}`}
+              aria-current={fleetActive ? 'page' : undefined}
+              onClick={() => { tooltip.hide(); onFleet() }}
+            >
+              <Icon name="clock" />
+              <span className="sb-fleet-entry-label">{fleetCopy.nav.label}</span>
+              {fleetUnread !== null && fleetUnread > 0 && (
+                <span className="sb-fleet-badge" aria-label={fleetCopy.nav.unread(fleetUnread)}>
+                  {fleetUnread > 99 ? fleetCopy.nav.badgeCap : fleetUnread}
+                </span>
+              )}
+            </button>
+          )}
           {hasWorkbenchNav && (
             <div className="sb-workbench-drawer" data-open={workbenchExpanded ? 'true' : undefined}>
               <div className="sb-workbench-drawer-inner" {...(!workbenchExpanded ? { inert: '' } : {})}>

@@ -12,7 +12,9 @@ const routing = [
   // P6 cross-session messaging; split for the same reason as the queue table above.
   ...JSON.parse(readFileSync(new URL('../../scripts/daemon-ipc-routing-session-messaging.json', import.meta.url), 'utf8')).channels,
   // W35 workspace file reads and workspace selection; split to keep the main table under budget.
-  ...JSON.parse(readFileSync(new URL('../../scripts/daemon-ipc-routing-workspace.json', import.meta.url), 'utf8')).channels
+  ...JSON.parse(readFileSync(new URL('../../scripts/daemon-ipc-routing-workspace.json', import.meta.url), 'utf8')).channels,
+  // Fleet desktop bridge; split to keep the main table under budget.
+  ...JSON.parse(readFileSync(new URL('../../scripts/daemon-ipc-routing-fleet.json', import.meta.url), 'utf8')).channels
 ] as Array<{ channel: string; route: string; op?: string; method?: string }>
 const routeOf = (channel: string) => routing.find((row) => row.channel === channel)?.route
 

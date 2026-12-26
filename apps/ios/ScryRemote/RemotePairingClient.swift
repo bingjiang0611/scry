@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import RemoteTransport
 
 // Device-side pairing over RemoteTransport. It generates or restores the device keypair (private key lives
@@ -14,6 +15,7 @@ enum PairingProgress: Equatable {
   case denied(code: String)
 }
 
+@MainActor
 struct RemotePairingClient {
   let keychain: RemoteKeychain
   init(keychain: RemoteKeychain = RemoteKeychain()) { self.keychain = keychain }
@@ -47,15 +49,29 @@ struct RemotePairingClient {
                         certificate: material.bootstrapPEM, privateKey: material.privateKeyPEM)
   }
 
-  private func map(_ outcome: G0Transport.PairOutcome) throws -> PairingProgress {
+  private func map(_ outcome: G0Transport.PairOutcome) -> PairingProgress {
     switch outcome {
     case let .pending(key): return .awaitingConfirmation(publicKeySHA256: key)
     case let .granted(certificatePEM, deviceId, _):
-      try keychain.upsertGrantedCert(Data(certificatePEM.utf8))
+      // The granted certificate is written only by the caller's serialized local
+      // commit, after replacement checks, never inside a polling reply.
       return .paired(deviceId: deviceId, certificatePEM: certificatePEM)
     case let .revoked(deviceId): return .revoked(deviceId: deviceId)
     case let .denied(code): return .denied(code: code)
     }
+  }
+
+  func saveGrantedCertificate(_ certificatePEM: String) throws {
+    try keychain.upsertGrantedCert(Data(certificatePEM.utf8))
+  }
+
+  // Polling must not revive a device key removed by unpair; only prove() may
+  // create the initial device material.
+  private func existingDeviceMaterial() throws -> G0EnrollmentMaterial {
+    guard let existing = try keychain.load(.deviceKey) else {
+      throw RemoteKeychain.Failure(status: errSecItemNotFound)
+    }
+    return try G0EnrollmentMaterial.restore(privateKeyPEM: existing)
   }
 
   // Prove key possession for this pairing code. Before local confirmation this
@@ -67,7 +83,7 @@ struct RemotePairingClient {
       endpoint: endpoint(code), identity: try identity(code, material),
       pairingId: code.pairingId, secret: code.secret,
       csrPEM: String(decoding: material.csrPEM, as: UTF8.self), deviceLabel: deviceLabel)
-    return try map(outcome)
+    return map(outcome)
   }
 
   // Poll pairing STATUS after the operator confirms on the Mac. This must NOT
@@ -78,10 +94,10 @@ struct RemotePairingClient {
   // through the stable device key on the inner mTLS channel (no CSR), and returns
   // the issued grant once the Mac user confirms.
   func refresh(code: PairingCode, deviceLabel: String) async throws -> PairingProgress {
-    let material = try ensureDeviceMaterial()
+    let material = try existingDeviceMaterial()
     let outcome = try await G0Transport.relayPairStatus(
       endpoint: endpoint(code), identity: try identity(code, material),
       pairingId: code.pairingId, secret: code.secret)
-    return try map(outcome)
+    return map(outcome)
   }
 }

@@ -204,6 +204,7 @@ enum RemoteSelfTest {
       do {
         let checks = try await RemoteRunStore.selfTestCatalogRefreshFlow(directory: directory)
           + RemoteRunStore.selfTestExecutionTargets(directory: directory.appendingPathComponent("targets"))
+          + RemoteRunStore.selfTestPairingUnpair(directory: directory.appendingPathComponent("pairing"))
           + RemoteRunStore.selfTestInteractionState()
           + RemoteRunStore.selfTestModelSelection()
         for (name, passed) in checks { print("TARGETTEST \(name) \(passed ? "PASS" : "FAIL")") }

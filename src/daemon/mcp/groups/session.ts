@@ -1,5 +1,6 @@
 import type { SessionMessageMode, ToolGroupId } from '../../../shared/session-messaging'
 import type { ToolCallContext, ToolGroup, ToolResult } from '../tool-group'
+import { fleetFailure, parseFleetToolRequest } from './fleet'
 import { toolError, toolText } from './tool-result'
 import type {
   SessionGroupDeps,
@@ -109,7 +110,7 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
 
   async function list(call: ToolCallContext): Promise<ToolResult> {
     const args = argsObject(call.args)
-    unknownKeys(args, ['scope', 'provider', 'status', 'titleContains', 'cursor', 'limit'])
+    unknownKeys(args, ['scope', 'provider', 'status', 'titleContains', 'cursor', 'limit', 'machineId'])
     const scope = stringArg(args, 'scope', 16)
     if (scope !== undefined && scope !== 'workspace' && scope !== 'all') return toolError('invalid_request', 'scope must be workspace or all')
     const provider = stringArg(args, 'provider', 64)
@@ -123,6 +124,32 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
       return toolError('invalid_request', 'status must be an array of at most 8 non-empty strings')
     }
     const limit = intArg(args, 'limit', 1, SESSION_LIST_MAX_LIMIT) ?? SESSION_LIST_DEFAULT_LIMIT
+    const machineId = stringArg(args, 'machineId', 128)
+    if (machineId !== undefined) {
+      const parsed = parseFleetToolRequest<'session.list'>({
+        op: 'session.list',
+        machineId,
+        scope: scope ?? 'workspace',
+        ...(provider !== undefined ? { provider } : {}),
+        ...(status !== undefined ? { status } : {}),
+        ...(titleContains !== undefined ? { titleContains } : {}),
+        ...(cursor !== undefined ? { cursor } : {}),
+        limit
+      })
+      if (!parsed.ok) return parsed.result
+      const port = deps.fleetPortForCaller?.(call.caller)
+      if (!port) return toolError('fleet_unavailable', 'fleet tools are not available to this caller')
+      try {
+        const result = await port.request(parsed.request)
+        const value: unknown = result
+        if (!value || typeof value !== 'object' || !Array.isArray(result.sessions)) {
+          return toolError('outcome_unknown', 'fleet session.list returned no session page')
+        }
+        return toolText(result)
+      } catch (error) {
+        return fleetFailure(error, 'fleet session.list failed')
+      }
+    }
     const page = deps.source.listSessions({
       scope: (scope as SessionScope | undefined) ?? 'workspace',
       callerSessionKey: call.caller.sessionKey,
@@ -138,7 +165,7 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
   async function read(call: ToolCallContext): Promise<ToolResult> {
     const args = argsObject(call.args)
     const callerSessionKey = call.caller.sessionKey
-    unknownKeys(args, ['sessionKey', 'view', 'afterSeq', 'beforeSeq', 'limit', 'maxCharsPerItem', 'itemId', 'textOffset'])
+    unknownKeys(args, ['sessionKey', 'view', 'afterSeq', 'beforeSeq', 'limit', 'maxCharsPerItem', 'itemId', 'textOffset', 'machineId'])
     const sessionKey = stringArg(args, 'sessionKey', 512, true) as string
     const view = stringArg(args, 'view', 16)
     if (view !== undefined && view !== 'turns' && view !== 'activity') return toolError('invalid_request', 'view must be turns or activity')
@@ -151,6 +178,35 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
     const itemId = stringArg(args, 'itemId', 1024)
     const textOffset = intArg(args, 'textOffset', 0, Number.MAX_SAFE_INTEGER)
     if (textOffset !== undefined && itemId === undefined) return toolError('invalid_request', 'textOffset requires itemId')
+    const machineId = stringArg(args, 'machineId', 128)
+
+    if (machineId !== undefined) {
+      const parsed = parseFleetToolRequest<'session.read'>({
+        op: 'session.read',
+        sessionKey,
+        machineId,
+        view: view ?? 'turns',
+        ...(afterSeq !== undefined ? { afterSeq } : {}),
+        ...(beforeSeq !== undefined ? { beforeSeq } : {}),
+        limit,
+        maxCharsPerItem,
+        ...(itemId !== undefined ? { itemId } : {}),
+        ...(textOffset !== undefined ? { textOffset } : {})
+      })
+      if (!parsed.ok) return parsed.result
+      const port = deps.fleetPortForCaller?.(call.caller)
+      if (!port) return toolError('fleet_unavailable', 'fleet tools are not available to this caller')
+      try {
+        const result = await port.request(parsed.request)
+        const value: unknown = result
+        if (!value || typeof value !== 'object' || !result.session || !Array.isArray(result.items)) {
+          return toolError('outcome_unknown', 'fleet session.read returned no session page')
+        }
+        return toolText(result)
+      } catch (error) {
+        return fleetFailure(error, 'fleet session.read failed')
+      }
+    }
 
     if (itemId !== undefined) {
       const seq = parseItemId(itemId, sessionKey)
@@ -192,7 +248,7 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
 
   async function send(call: ToolCallContext): Promise<ToolResult> {
     const args = argsObject(call.args)
-    unknownKeys(args, ['sessionKey', 'message', 'mode', 'clientRequestId'])
+    unknownKeys(args, ['sessionKey', 'message', 'mode', 'clientRequestId', 'machineId'])
     const targetSessionKey = stringArg(args, 'sessionKey', 512, true) as string
     const message = stringArg(args, 'message', SESSION_MAX_MESSAGE_BYTES, true) as string
     if (Buffer.byteLength(message, 'utf8') > SESSION_MAX_MESSAGE_BYTES) {
@@ -202,6 +258,34 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
     const mode = stringArg(args, 'mode', 16)
     const modes: readonly SessionMessageMode[] = ['auto', 'immediate', 'queue', 'steer', 'restart']
     if (mode !== undefined && !modes.includes(mode as SessionMessageMode)) return toolError('invalid_request', 'unknown mode')
+    const machineId = stringArg(args, 'machineId', 128)
+    if (machineId !== undefined) {
+      const parsed = parseFleetToolRequest<'session.send'>({
+        op: 'session.send',
+        sessionKey: targetSessionKey,
+        machineId,
+        message,
+        ...(mode !== undefined ? { mode: mode as SessionMessageMode } : {}),
+        clientRequestId
+      })
+      if (!parsed.ok) return parsed.result
+      const port = deps.fleetPortForCaller?.(call.caller)
+      if (!port) return toolError('fleet_unavailable', 'fleet tools are not available to this caller')
+      try {
+        const result = await port.request(parsed.request)
+        const value: unknown = result
+        if (!value || typeof value !== 'object') {
+          return toolError('outcome_unknown', 'fleet session.send returned no result')
+        }
+        if (result.status === 'rejected') {
+          return toolError(result.code, result.message, result.retryAfterMs !== undefined ? { retryAfterMs: result.retryAfterMs } : {})
+        }
+        if (result.status === 'accepted' || result.status === 'awaiting_approval') return toolText(result)
+        return toolError('outcome_unknown', 'session message outcome is unknown')
+      } catch (error) {
+        return fleetFailure(error, 'fleet session.send failed')
+      }
+    }
     const result = await deps.commands.send({
       caller: call.caller,
       request: {
@@ -218,7 +302,7 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
 
   async function wait(call: ToolCallContext): Promise<ToolResult> {
     const args = argsObject(call.args)
-    unknownKeys(args, ['sessionKey', 'runId', 'sinceSeq', 'timeoutMs', 'until'])
+    unknownKeys(args, ['sessionKey', 'runId', 'sinceSeq', 'timeoutMs', 'until', 'machineId'])
     const sessionKey = stringArg(args, 'sessionKey', 512, true) as string
     const runId = stringArg(args, 'runId', 512)
     const sinceSeq = intArg(args, 'sinceSeq', 0, Number.MAX_SAFE_INTEGER)
@@ -226,6 +310,36 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
     const until = stringArg(args, 'until', 32)
     if (until !== undefined && until !== 'turn_settled' && until !== 'session_idle') {
       return toolError('invalid_request', 'until must be turn_settled or session_idle')
+    }
+    const machineId = stringArg(args, 'machineId', 128)
+    if (machineId !== undefined) {
+      const parsed = parseFleetToolRequest<'session.wait'>({
+        op: 'session.wait',
+        sessionKey,
+        machineId,
+        ...(runId !== undefined ? { runId } : {}),
+        ...(sinceSeq !== undefined ? { sinceSeq } : {}),
+        timeoutMs,
+        ...(until !== undefined ? { until: until as 'turn_settled' | 'session_idle' } : {})
+      })
+      if (!parsed.ok) return parsed.result
+      const port = deps.fleetPortForCaller?.(call.caller)
+      if (!port) return toolError('fleet_unavailable', 'fleet tools are not available to this caller')
+      try {
+        const result = await port.request(parsed.request)
+        const value: unknown = result
+        if (
+          !value ||
+          typeof value !== 'object' ||
+          typeof result.timedOut !== 'boolean' ||
+          (result.next !== 'end_turn' && result.next !== 'call_again')
+        ) {
+          return toolError('outcome_unknown', 'fleet session.wait returned no wait state')
+        }
+        return toolText(result)
+      } catch (error) {
+        return fleetFailure(error, 'fleet session.wait failed')
+      }
     }
     const startSeq = sinceSeq ?? deps.source.commitSeq()
     const deadline = now() + timeoutMs
@@ -246,12 +360,36 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
 
   async function interrupt(call: ToolCallContext): Promise<ToolResult> {
     const args = argsObject(call.args)
-    unknownKeys(args, ['sessionKey', 'runId', 'reason', 'scope'])
+    unknownKeys(args, ['sessionKey', 'runId', 'reason', 'scope', 'machineId'])
     const sessionKey = stringArg(args, 'sessionKey', 512, true) as string
     const runId = stringArg(args, 'runId', 512)
     const reason = stringArg(args, 'reason', SESSION_INTERRUPT_MAX_REASON)
     const scope = stringArg(args, 'scope', 16)
     if (scope !== undefined && scope !== 'run' && scope !== 'session') return toolError('invalid_request', 'scope must be run or session')
+    const machineId = stringArg(args, 'machineId', 128)
+    if (machineId !== undefined) {
+      const parsed = parseFleetToolRequest<'session.interrupt'>({
+        op: 'session.interrupt',
+        sessionKey,
+        machineId,
+        ...(runId !== undefined ? { runId } : {}),
+        ...(reason !== undefined ? { reason } : {}),
+        scope: (scope as 'run' | 'session' | undefined) ?? 'run'
+      })
+      if (!parsed.ok) return parsed.result
+      const port = deps.fleetPortForCaller?.(call.caller)
+      if (!port) return toolError('fleet_unavailable', 'fleet tools are not available to this caller')
+      try {
+        const result = await port.request(parsed.request)
+        const value: unknown = result
+        if (!value || typeof value !== 'object' || result.status !== 'accepted') {
+          return toolError('outcome_unknown', 'session interrupt was not confirmed')
+        }
+        return toolText(result)
+      } catch (error) {
+        return fleetFailure(error, 'fleet session.interrupt failed')
+      }
+    }
     const reply = await deps.commands.interrupt({
       caller: call.caller,
       sessionKey,

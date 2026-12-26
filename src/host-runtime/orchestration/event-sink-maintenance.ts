@@ -31,6 +31,16 @@ export type DeleteSessionOutcome =
   | { status: 'not_present' }
   | { status: 'unavailable'; error: string }
 
+function externalBodySha(raw: string | null): string | undefined {
+  if (!raw) return undefined
+  try {
+    const parsed = JSON.parse(raw) as { storage?: string; sha256?: string }
+    return parsed.storage === 'external' && parsed.sha256 ? parsed.sha256 : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * data §4.7: atomically emit `session.deleted` tombstone, drop projections/outbox,
  * redact historical event preview payloads to `{"redacted":true}`, and return
@@ -92,9 +102,15 @@ export function deleteSessionInDb(
     const runIds = canonicalJson(runRows.map((row) => row.run_id))
     const candidateShas = new Set<string>()
     for (const r of runRows) {
-      if (!r.body) continue
-      const parsed = JSON.parse(r.body) as { storage?: string; sha256?: string }
-      if (parsed.storage === 'external' && parsed.sha256) candidateShas.add(parsed.sha256)
+      const sha = externalBodySha(r.body)
+      if (sha) candidateShas.add(sha)
+    }
+    const turnRows = db
+      .prepare('SELECT content_ref FROM orch_p_turn WHERE run_id IN (SELECT value FROM json_each(?))')
+      .all(runIds) as Array<{ content_ref: string | null }>
+    for (const r of turnRows) {
+      const sha = externalBodySha(r.content_ref)
+      if (sha) candidateShas.add(sha)
     }
 
     const redacted = db.prepare(
@@ -285,6 +301,12 @@ export function unlinkUnreferencedExternalBodyInDb(
   for (const row of surviving) {
     const parsed = JSON.parse(row.body) as { storage?: string; sha256?: string }
     if (parsed.storage === 'external' && parsed.sha256 === sha256) return 'referenced'
+  }
+  const survivingTurns = db
+    .prepare('SELECT content_ref FROM orch_p_turn WHERE content_ref IS NOT NULL')
+    .all() as Array<{ content_ref: string }>
+  for (const row of survivingTurns) {
+    if (externalBodySha(row.content_ref) === sha256) return 'referenced'
   }
   const activeOutbox = db
     .prepare("SELECT payload FROM orch_outbox WHERE state IN ('pending', 'running')")

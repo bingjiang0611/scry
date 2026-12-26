@@ -1,0 +1,35 @@
+/* 侧栏常驻入口：定时任务与未读通知徽标。 */
+.sb-fleet-entry { width: 100%; }
+.sb-fleet-entry.is-active { background: var(--surface-hover); color: var(--fg); }
+.sb-fleet-entry-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-fleet-badge {
+  flex: none; min-width: 20px; padding: 0 4px; border-radius: var(--r-pill); corner-shape: round;
+  background: var(--accent); color: var(--accent-fg); font-size: var(--text-2xs); font-weight: var(--weight-semibold);
+  line-height: 18px; text-align: center; font-variant-numeric: tabular-nums;
+}
+
+.sb-fleet-sessions { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border3); }
+.sb-fleet-sessions-head { display: flex; align-items: center; gap: 4px; padding: 0 8px; }
+.sb-fleet-group-toggle {
+  flex: 1 1 auto; min-width: 0; height: 32px; display: inline-flex; align-items: center; gap: 8px;
+  padding: 0 4px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--dim);
+  font: inherit; font-size: var(--text-md); font-weight: var(--weight-medium); text-align: left; cursor: pointer;
+}
+.sb-fleet-group-toggle:hover { color: var(--fg); }
+.sb-fleet-group-toggle .sb-count { margin-left: auto; }
+.sb-fleet-group-toggle:focus-visible, .sb-fleet-group-all:focus-visible, .sb-fleet-session-row:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+.sb-fleet-group-all {
+  flex: none; padding: 4px 8px; border: 0; border-radius: var(--r-sm); background: transparent;
+  color: var(--dim2); font: inherit; font-size: var(--text-xs); cursor: pointer;
+}
+.sb-fleet-group-all:hover { background: var(--surface-hover); color: var(--fg); }
+.sb-fleet-sessions-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.sb-fleet-session-row {
+  width: 100%; display: grid; gap: 2px; padding: 4px 8px 4px 24px; border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--fg); font: inherit; text-align: left; cursor: pointer;
+}
+.sb-fleet-session-row:hover { background: var(--surface-hover); }
+.sb-fleet-session-title { font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-fleet-session-meta { color: var(--dim2); font-size: var(--text-2xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -6,6 +6,9 @@ import type { DaemonOrchestrationAuthority } from './orchestration-authority'
 import type { DaemonTerminalServiceDeps } from './terminal-service'
 import type { HostAdminStore } from './host-admin-store'
 import type { HostAdminSocket } from './host-admin-socket'
+import type { FleetHostRuntimeFactory } from './fleet-host'
+import type { FleetPushService } from './fleet-push'
+import type { FleetTransport } from './fleet-transport'
 
 export interface DaemonHostProcessOptions {
   userDataDir: string
@@ -15,6 +18,8 @@ export interface DaemonHostProcessOptions {
   appVersion: string
   isPackaged: boolean
   gatewayLabel?: string
+  // Stable machine identity for fleet RPC. Defaults to the host id when omitted.
+  fleetMachineId?: string
   createOutputStore?: RemoteHostServiceDependencies['createOutputStore']
   log?: (line: string) => void
   terminal?: Pick<DaemonTerminalServiceDeps, 'pty' | 'inlineRecording' | 'environment' | 'reclaimAfterMs' | 'checkEveryMs'>
@@ -23,6 +28,8 @@ export interface DaemonHostProcessOptions {
   orchestrationPauseBackfill?: Promise<void>
   providerDisposeTimeoutMs?: number
   executionTargetCallTimeoutMs?: number
+  /** Fleet runtime initialized centrally with language-neutral host seams. */
+  fleet?: FleetHostRuntimeFactory
 }
 
 export interface DaemonHostProcess {
@@ -33,5 +40,9 @@ export interface DaemonHostProcess {
   hostAdmin: HostAdminStore
   providerOperationGate: ProviderOperationGate
   orchestrationAuthority?: DaemonOrchestrationAuthority
+  fleetPush: FleetPushService
+  // Present when daemon fleet state opened; business layers attach their handler
+  // with `fleet.handle(...)` and never touch keys, certs or connections.
+  fleet?: FleetTransport
   dispose(): Promise<void>
 }
