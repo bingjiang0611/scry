@@ -1,13 +1,4 @@
-import { createServer } from 'node:net'
-
-export async function freePort() {
-  const server = createServer()
-  await new Promise((resolveReady, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolveReady))
-  const address = server.address()
-  const port = typeof address === 'object' && address ? address.port : 0
-  await new Promise((resolveClose) => server.close(resolveClose))
-  return port
-}
+export { freePort } from './electron-debug-port.mjs'
 
 export async function waitForTarget(port, getChild = () => undefined, timeoutMs = 30_000, getStderr = () => '') {
   let lastTargets = []
