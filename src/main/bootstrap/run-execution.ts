@@ -94,7 +94,7 @@ export async function startRun(
           appSessionStore().record({
             providerId, agentProfileId, runtimeProvider, runId,
             externalSessionId: sessionId, cwd: catalogCwd, prompt: displayPrompt
-          })
+          }, 'settlement')
         } catch (error) {
           console.warn('[scry] native session catalog update deferred:', runId, error)
         }

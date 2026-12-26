@@ -1,12 +1,41 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { createAppSessionStore } from '../main/app-store'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import type { SessionDiscoverPayload } from '../host-runtime/orchestration/orchestrator-commands'
 import { createOrchestrationCatalogAccess, readCatalogProjectionRows, withdrawRunSessionShadows } from './orchestration-catalog-access'
+
+it.each(['completed', 'interrupted', 'cancelled', 'failed'] as const)('settlement preserves activity time and publishes one terminal row for %s', outcome => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'scry-terminal-catalog-'))
+  const sink = EventSink.open({ userDataDir, fullfsync: false })
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+  try {
+    const catalog = createOrchestrationCatalogAccess(() => sink)
+    const store = createAppSessionStore(userDataDir, catalog.beforeMirrorWrite)
+    const run = { providerId: 'codex' as const, runtimeProvider: 'codex_cli' as const,
+      cwd: userDataDir, agentProfileId: 'owner', externalSessionId: 'native', runId: 'run', prompt: 'first' }
+    store.recordPending(run)
+    store.record({ ...run, lastRunOutcome: outcome })
+    const published = sink.listEvents().length
+    clock.mockReturnValue(2_000)
+    store.record(run, 'settlement')
+    expect(sink.listEvents()).toHaveLength(published)
+    expect(createAppSessionStore(userDataDir).listSessions(userDataDir)).toMatchObject([
+      { mtime: 1_000, sessionId: 'native', runId: 'run', lastRunOutcome: outcome }
+    ])
+    expect(catalog.read()).toMatchObject([{ sessionId: 'native', runId: 'run', lastRunOutcome: outcome }])
+    store.record(run)
+    expect(store.listSessions(userDataDir)[0].mtime).toBe(2_000)
+    expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+  } finally {
+    clock.mockRestore()
+    sink.close()
+    rmSync(userDataDir, { recursive: true, force: true })
+  }
+})
 
 it('promotes the pending catalog row and keeps identical native IDs in separate Profiles', () => {
   const userDataDir = mkdtempSync(join(tmpdir(), 'scry-projected-catalog-'))

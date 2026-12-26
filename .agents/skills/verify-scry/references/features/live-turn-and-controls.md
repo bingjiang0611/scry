@@ -17,6 +17,7 @@
 - 单测：`npx vitest run src/renderer/run-stop-status.test.ts src/renderer/streaming/StreamingAnswer.test.ts src/renderer/streaming/reveal.test.tsx src/renderer/completed-turn-flow.test.ts src/renderer/conversation-turn-projection.test.ts src/renderer/components/ChatTurnAssistant.test.tsx src/renderer/components/ThinkingWait.test.ts`
 - 真实 App/IPC：`npm run build && node scripts/electron-security-smoke.mjs --dev-unified-conversation-only`，覆盖首轮发送、停止和故障后恢复；另跑 `npx vitest run src/main/conversation-service.test.ts src/main/conversation-turn-history.test.ts`。
 - 核对副作用：停止请求到达 Provider 进程并真正终止，之后不再出现 token；终态写成 cancelled/stopped/interrupted，重开页面仍能看到。
+- 核对会话目录。相同运行、Agent 和原生会话已写入终态时，收尾不能再刷新活动时间或发布重复事件。首写失败时仍补登记，主文件丢失或损坏后应能从独立备份读回原生会话编号与终态。运行 `src/daemon/orchestration-catalog-access.test.ts` 与 `src/main/app-store.test.ts`。
 - 失败和取消不能只改界面标签：要同时核对 archive 中该轮记录、ledger/usage 是否收敛、概览是否显示同一终态。
 - 重试用同一输入时核对只有一条历史/一次实际执行；未知投递不能靠再点一次来猜成功。
 
