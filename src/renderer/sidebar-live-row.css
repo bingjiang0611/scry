@@ -266,11 +266,10 @@
 :root .sidebar .sb-session-meta .sb-sesstime {
   flex: none;
   min-width: 0;
-  min-width: 0;
   margin-left: auto;
   background: transparent;
   color: var(--dim3);
-  font: var(--weight-regular) var(--text-xs)/16px var(--font-ui);
+  font-weight: var(--weight-regular);
   text-align: right;
 }
 

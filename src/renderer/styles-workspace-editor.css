@@ -240,7 +240,7 @@
   overflow-wrap: anywhere;
 }
 
-.workspace-preview-content :is(h1, h2, hr) {
+.workspace-preview-content hr {
   border: 0;
 }
 
