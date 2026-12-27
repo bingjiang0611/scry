@@ -3,12 +3,13 @@ import { fleetOccurrenceId, type FleetStoreCore } from './fleet-store-core'
 import { readScheduleRow } from './fleet-store-plans'
 import {
   isTerminalRunStatus,
+  readOccurrence,
   readRunRow,
   resolveCanonicalRunRow,
   runSyncRecordFromRow,
   type RunRow
 } from './fleet-store-runs'
-import type { FleetRunSyncRecord } from './fleet-store-types'
+import type { FleetOccurrence, FleetRunSyncRecord } from './fleet-store-types'
 
 const STATUS_RANK: Readonly<Record<ScheduleRun['status'], number>> = {
   pending: 0,
@@ -173,14 +174,11 @@ function pickCanonical(left: { id: string; createdAt: number; machineId: string 
   return 'left'
 }
 
-function upsertOccurrenceLink(core: FleetStoreCore, record: FleetRunSyncRecord, canonicalId: string): void {
+function upsertOccurrenceLink(core: FleetStoreCore, record: FleetRunSyncRecord, canonicalId: string, existing: FleetOccurrence | null): void {
   if (record.occurrenceId === null) return
   const now = core.now()
-  const existing = core.db.prepare('SELECT * FROM fleet_occurrence WHERE occurrence_id = ?').get(record.occurrenceId) as
-    | Record<string, unknown>
-    | undefined
   if (existing) {
-    if (existing.run_id !== canonicalId) {
+    if (existing.runId !== canonicalId) {
       core.db.prepare('UPDATE fleet_occurrence SET run_id = ?, updated_at = ? WHERE occurrence_id = ?')
         .run(canonicalId, now, record.occurrenceId)
     }
@@ -193,19 +191,34 @@ function upsertOccurrenceLink(core: FleetStoreCore, record: FleetRunSyncRecord, 
   ).run(record.occurrenceId, record.scheduleId, record.trigger, record.scheduledFor, canonicalId, now, now, record.updatedByMachine)
 }
 
+// A dependency slot is named by its upstream runs. Each peer timestamps its own observation.
+function sameTime(time: unknown, record: FleetRunSyncRecord): boolean {
+  return time === record.scheduledFor || (record.trigger === 'dependency' && record.occurrenceId !== null)
+}
+
+function sameOccurrence(row: RunRow, record: FleetRunSyncRecord): boolean {
+  return row.group_id === record.groupId && row.schedule_id === record.scheduleId && row.trigger === record.trigger &&
+    row.occurrence_id === record.occurrenceId && sameTime(row.scheduled_for, record)
+}
+
 export function applyRunSyncRecord(core: FleetStoreCore, input: FleetRunSyncRecord): 'applied' | 'stale' | 'deduped' | 'blocked' {
   const record = normalizeRecord(input)
   return core.tx(() => {
     const scheduleRow = readScheduleRow(core, record.scheduleId)
-    if (scheduleRow && String(scheduleRow.group_id) !== record.groupId) return 'blocked'
+    if (!scheduleRow || scheduleRow.group_id !== record.groupId) return 'blocked'
+    const occurrence = record.occurrenceId === null ? null : readOccurrence(core, record.occurrenceId)
+    if (occurrence && (occurrence.scheduleId !== record.scheduleId || occurrence.trigger !== record.trigger ||
+        !sameTime(occurrence.scheduledFor, record))) return 'blocked'
     const existingRow = readRunRow(core, record.id)
     if (existingRow) {
-      const row = resolveCanonicalRunRow(core, record.id) as RunRow
+      if (!sameOccurrence(existingRow, record)) return 'blocked'
+      const row = existingRow.canonical_run_id === null ? existingRow : resolveCanonicalRunRow(core, record.id)
+      if (!row || !sameOccurrence(row, record)) return 'blocked'
       const existing = runSyncRecordFromRow(row)
       const comparison = compareRunSyncRecords(record, existing)
       if (comparison > 0) {
-        overwriteRecord(core, { ...record, id: String(row.id), occurrenceId: record.occurrenceId ?? existing.occurrenceId }, null)
-        upsertOccurrenceLink(core, record, String(row.id))
+        overwriteRecord(core, { ...record, id: String(row.id) }, null)
+        upsertOccurrenceLink(core, record, String(row.id), occurrence)
         return 'applied'
       }
       if (comparison < 0) return 'stale'
@@ -219,9 +232,10 @@ export function applyRunSyncRecord(core: FleetStoreCore, input: FleetRunSyncReco
     }
     if (!canonicalRow) {
       insertRecord(core, record, null)
-      upsertOccurrenceLink(core, record, record.id)
+      upsertOccurrenceLink(core, record, record.id, occurrence)
       return 'applied'
     }
+    if (!sameOccurrence(canonicalRow, record)) return 'blocked'
     const canonical = runSyncRecordFromRow(canonicalRow)
     const canonicalId = String(canonicalRow.id)
     const winner = pickCanonical(
@@ -232,13 +246,13 @@ export function applyRunSyncRecord(core: FleetStoreCore, input: FleetRunSyncReco
       const merged = mergeStatus(record, canonical)
       core.db.prepare('UPDATE fleet_run SET canonical_run_id = ? WHERE id = ?').run(record.id, canonicalId)
       insertRecord(core, merged, null)
-      upsertOccurrenceLink(core, merged, record.id)
+      upsertOccurrenceLink(core, merged, record.id, occurrence)
       return 'applied'
     }
     const merged = mergeStatus(canonical, record)
     insertRecord(core, { ...record, occurrenceId: record.occurrenceId, id: record.id }, canonicalId)
     if (compareRunSyncRecords(record, canonical) > 0) overwriteRecord(core, merged, null)
-    upsertOccurrenceLink(core, merged, canonicalId)
+    upsertOccurrenceLink(core, merged, canonicalId, occurrence)
     return 'applied'
   })
 }
