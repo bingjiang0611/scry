@@ -390,18 +390,30 @@ final class ConversationUITests: XCTestCase {
       XCTAssertTrue(app.staticTexts["文件树扫描太慢"].isHittable, "单元格应解析粗体而不是显示星号")
       XCTAssertFalse(app.staticTexts["|---|:---:|---:|"].exists)
       XCTAssertTrue(app.staticTexts["表格之后的正文"].isHittable)
-      let firstColumn = app.staticTexts["问题"].frame
+      let first = app.staticTexts["问题"]
+      let firstColumn = first.frame
+      let last = app.staticTexts["判断"]
+      let lastCell = app.staticTexts["两者争用磁盘 IO"]
       // Inline code remains part of the SwiftUI Text, including its full cell label.
       let longCell = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "reload_tree.bg.scan")).firstMatch
       XCTAssertGreaterThan(longCell.frame.height, 40, "长单元格应换行而不是截断")
       capture("markdown-\(route)-left")
       table.swipeLeft()
-      XCTAssertTrue(app.staticTexts["判断"].isHittable, "宽表格必须能横向滑动到最后一列")
-      XCTAssertTrue(app.staticTexts["两者争用磁盘 IO"].isHittable)
-      XCTAssertLessThan(app.staticTexts["问题"].frame.minX, firstColumn.minX)
+      // XCTest may report the app idle before the horizontal scroll has decelerated.
+      // One gesture must reveal both cells and move the first column.
+      let revealed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        last.isHittable && lastCell.isHittable && first.frame.minX < firstColumn.minX
+      }, object: table)
+      XCTAssertEqual(XCTWaiter.wait(for: [revealed], timeout: 2), .completed,
+        "\(route) 宽表格必须能横向滑动到最后一列。首列 \(firstColumn) → \(first.frame)，末列 \(last.frame)，表格 \(table.frame)")
+      XCTAssertTrue(last.isHittable)
+      XCTAssertTrue(lastCell.isHittable)
+      XCTAssertLessThan(first.frame.minX, firstColumn.minX)
       capture("markdown-\(route)-right")
       table.swipeRight()
-      XCTAssertTrue(app.staticTexts["问题"].isHittable)
+      let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in first.isHittable }, object: table)
+      XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 2), .completed, "\(route) 应能滑回首列")
+      XCTAssertTrue(first.isHittable)
     }
   }
 
