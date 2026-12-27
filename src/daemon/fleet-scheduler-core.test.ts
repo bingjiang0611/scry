@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { FleetNotification, Schedule, ScheduleRun } from '../shared/fleet'
+import { nextOccurrence, previousOccurrence } from '../shared/fleet-clock'
 import { createFleetSchedulerCore } from './fleet-scheduler-core'
 import { createHarness, makeSchedule, type SchedulerHarness } from './fleet-scheduler-test-harness'
 
@@ -223,6 +224,25 @@ describe('fleet scheduler tick', () => {
     expect(h.delivered).toHaveLength(1)
     expect(h.delivered[0].kind).toBe('schedule_run')
     expect(h.delivered[0].severity).toBe('failure')
+  })
+
+  it.each(['interval', 'cron'] as const)('preserves the %s slot due exactly on wake, without replaying expired slots', async (kind) => {
+    const first = Date.UTC(2026, 11, 27, 8)
+    const wake = first + 3_600_000
+    const trigger: Schedule['trigger'] = kind === 'cron'
+      ? { kind, expression: '* * * * *', timezone: 'UTC' }
+      : { kind, everyMs: 60_000, anchorAt: first }
+    const h = createHarness({ now: wake, schedules: [dueSchedule({ trigger, nextRunAt: first })] })
+    Object.assign(h.clock, { nextOccurrence, previousOccurrence })
+    await h.core.tick()
+    expect(runs(h)).toMatchObject([{ scheduledFor: first, status: 'failed' }])
+    expect(h.state.schedules.get('sched-1')?.nextRunAt).toBe(wake)
+
+    await h.core.tick()
+    await h.core.tick()
+    expect(runs(h)).toMatchObject([{ scheduledFor: first }, { scheduledFor: wake, status: 'running' }])
+    expect(h.startCalls).toHaveLength(1)
+    expect(h.state.schedules.get('sched-1')?.nextRunAt).toBe(wake + 60_000)
   })
 
   it('completes a missed once schedule and records the failure', async () => {
