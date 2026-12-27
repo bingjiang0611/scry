@@ -1,7 +1,7 @@
 import { isProjectConversationId, type ProjectChatHistoryQuery, type ProjectChatQuery, type ProjectChatSnapshot, type ProjectChatTask } from '../../shared/project-chat'
 import { isProviderId } from '../../shared/provider'
 import type { RemoteHistoryTurn, RemoteHistoryTurnsPage } from '../../shared/remote-history-turns'
-import { fail, record, text, validRunId } from './desktop-client-validation'
+import { fail, record, text, validOrchestrationRunId } from './desktop-client-validation'
 
 function runInfo(value: Record<string, unknown>) {
   const { providerId, agentProfileId, activeRunId, historyRevision } = value
@@ -9,7 +9,7 @@ function runInfo(value: Record<string, unknown>) {
       historyRevision < 0)) fail('invalid_project_chat_response')
   if ((providerId !== undefined && !isProviderId(providerId)) ||
       (agentProfileId !== undefined && !text(agentProfileId, 256)) ||
-      (activeRunId !== undefined && !validRunId(activeRunId))) fail('invalid_project_chat_response')
+      (activeRunId !== undefined && !validOrchestrationRunId(activeRunId))) fail('invalid_project_chat_response')
   return {
     ...(providerId ? { providerId } : {}), ...(agentProfileId ? { agentProfileId } : {}),
     ...(activeRunId ? { activeRunId } : {}), ...(historyRevision !== undefined ? { historyRevision } : {})

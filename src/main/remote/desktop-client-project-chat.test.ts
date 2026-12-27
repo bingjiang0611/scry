@@ -33,6 +33,8 @@ async function paired(result: () => unknown = () => ({ runId: randomUUID(), stat
     if (request.op === 'projectChat') return { projectChat: snapshot }
     if (request.op === 'projectHistory') return { page }
     if (request.op === 'projectSubmit') return result()
+    if (request.op === 'answerQuestion') return { answer: { status: 'answered' } }
+    if (request.op === 'stop') return { stop: { status: 'requested' } }
     return original(options)
   })
   return { id, client, calls }
@@ -179,6 +181,30 @@ describe('paired project conversations', () => {
     })).rejects.toThrow('intent_payload_conflict')
     expect(admitted.size).toBe(1)
     expect(await client.intents(id)).toEqual([])
+  })
+
+  it('keeps wake controls on the host ID while trace and answer IDs retain their own formats', async () => {
+    const { client, id, calls } = await paired()
+    const wake = 'ab4051da-bd90-5bec-8687-25578b2814bd'
+    await expect(client.trace(id, context, wake)).rejects.toThrow('invalid_run_id')
+    await client.answer(id, wake, { questionId: 'q', runId: 'run-task-abc', behavior: 'cancelled' })
+    await client.stop(id, wake)
+    expect(calls.find(item => item.op === 'answerQuestion')).toMatchObject({
+      runId: wake, response: { runId: wake, questionId: 'q' }, answerId: expect.stringMatching(/^[a-f0-9]{8}-[a-f0-9]{4}-4/)
+    })
+    expect(calls.find(item => item.op === 'stop')).toMatchObject({ runId: wake })
+  })
+
+  it('accepts wake IDs on active turns only, never as project or task identities', () => {
+    const wake = 'ab4051da-bd90-5bec-8687-25578b2814bd'
+    const versions = { ...snapshot, activeRunId: wake, tasks: [{ ...snapshot.tasks[0], activeRunId: wake }] }
+    expect(projectSnapshot(versions, { cwd })).toEqual(versions)
+    expect(() => projectSnapshot({ ...snapshot, rootId: wake }, { cwd })).toThrow('invalid_project_chat_response')
+    expect(() => projectSnapshot({ ...snapshot, tasks: [{ ...snapshot.tasks[0], conversationId: wake }] }, { cwd }))
+      .toThrow('invalid_project_chat_response')
+    for (const activeRunId of [wake.toUpperCase(), wake.replace('-5bec-', '-1bec-'), wake.replace('-8687-', '-0687-')]) {
+      expect(() => projectSnapshot({ ...snapshot, activeRunId }, { cwd })).toThrow('invalid_project_chat_response')
+    }
   })
 
   it('rejects foreign snapshots and non-public or non-advancing history', () => {

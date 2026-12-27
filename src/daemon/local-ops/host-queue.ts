@@ -3,7 +3,7 @@ import { canonicalJson, sha256Hex } from '../../host-runtime/orchestration/canon
 import type { EventSink } from '../../host-runtime/orchestration/event-sink'
 import { findNativeSession } from '../../host-runtime/orchestration/native-session-lookup'
 import { readHandoffSynced } from '../../host-runtime/orchestration/provider-session-records'
-import { isManagedDelegationWake, normalizeDelegationWakeRefs } from '../../host-runtime/orchestration/run-metadata'
+import { isDelegationNotice } from '../../host-runtime/orchestration/run-metadata'
 import {
   MAX_PAYLOAD_BYTES,
   PROMPT_PREVIEW_MAX_CHARS,
@@ -45,13 +45,6 @@ const queueRows = `SELECT r.run_id AS runId, r.session_key AS sessionKey, r.life
        r.grant_id AS grantId, r.delegation_refs AS delegationRefs, o.payload AS pendingStart
   FROM orch_p_run r LEFT JOIN orch_outbox o
     ON o.run_id = r.run_id AND o.kind = 'provider.run.start' AND o.state = 'pending'`
-
-function isDelegationNotice(row: QueueRow): boolean {
-  if (row.origin !== 'agent' || row.scope !== 'system' || !row.delegationRefs ||
-      !isManagedDelegationWake(row.ownerActor, row.intentCommandId ?? '')) return false
-  try { return normalizeDelegationWakeRefs(JSON.parse(row.delegationRefs)) !== null }
-  catch { return false }
-}
 
 /**
  * D1: the queue lives on the host, so the App asks for it instead of reconstructing one from what it

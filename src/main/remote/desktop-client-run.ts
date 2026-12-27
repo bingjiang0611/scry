@@ -3,7 +3,7 @@ import type { AgentQuestionResponse } from '../../shared/runtime'
 import type { DesktopRemoteContext, DesktopRemoteQueue, DesktopRemoteQueueRow, DesktopRemoteRunStatus, DesktopRemoteLiveRun } from '../../shared/desktop-remote'
 import type { SubscribeActiveRunRow } from '../../shared/orchestration-subscribe'
 import { DesktopRemoteClientSession } from './desktop-client-session'
-import { context, fail, parseWorkspacePrepareProgress, record, text, validRunId } from './desktop-client-validation'
+import { context, fail, parseWorkspacePrepareProgress, record, text, validOrchestrationRunId } from './desktop-client-validation'
 
 /**
  * D1: the desktop remote shows the host's queue, not one of its own. The host already publishes every
@@ -28,14 +28,16 @@ export function sessionQueueRows(rows: Iterable<SubscribeActiveRunRow>, scope: D
     ...(row.queuePosition === undefined ? {} : { queuePosition: row.queuePosition }),
     ...(row.queueHeld === undefined ? {} : { queueHeld: row.queueHeld }),
     intentSeq: row.intentSeq ?? 0,
-    ...(row.promptPreview === undefined ? {} : { promptPreview: row.promptPreview }),
+    ...(row.delegationNotice === true && row.origin === 'agent' && row.scope === 'system'
+      ? { delegationNotice: true as const, promptPreview: null }
+      : row.promptPreview === undefined ? {} : { promptPreview: row.promptPreview }),
     ...(row.origin === undefined ? {} : { origin: row.origin })
   }))
 }
 
 export class DesktopRemoteClientRun extends DesktopRemoteClientSession {
   async runStatus(connectionIdValue: string, runIdValue: string): Promise<DesktopRemoteRunStatus> {
-    if (!validRunId(runIdValue)) fail('invalid_run_id')
+    if (!validOrchestrationRunId(runIdValue)) fail('invalid_run_id')
     const key = `${connectionIdValue}:${runIdValue}`
     const watch = this.runWatch.get(key) ?? {}
     const subscription = await this.statusSubscription(connectionIdValue)
@@ -104,7 +106,8 @@ export class DesktopRemoteClientRun extends DesktopRemoteClientSession {
     if (!row) return null
     const waiting = status.sessions().some(session => session.sessionId === row.sessionKey && (session.pendingQuestions ?? 0) > 0)
     const origin = row.origin === 'remote' ? 'remote' : 'mac'
-    return { runId: origin === 'mac' ? row.traceRunId ?? row.runId : row.runId, origin,
+    const runId = row.origin === 'remote' || row.origin === 'agent' ? row.runId : row.traceRunId ?? row.runId
+    return { runId, origin,
       ...(row.traceRunId ? { scryRunId: row.traceRunId } : {}),
       state: row.stopState === 'requested' ? 'stopping' : waiting ? 'waiting' : 'running',
       ...(row.outputSeq !== null ? { outputSeq: row.outputSeq } : {}) }
@@ -117,9 +120,14 @@ export class DesktopRemoteClientRun extends DesktopRemoteClientSession {
     return { rows: sessionQueueRows(subscription.runs().values(), scope) }
   }
 
-  async stop(connectionIdValue: string, runId: string): Promise<void> { if (!validRunId(runId)) fail('invalid_run_id'); const response = await this.write(connectionIdValue, { op: 'stop', runId }); if (!record(response) || !record(response.stop) || (response.stop.status !== 'requested' && response.stop.status !== 'already_requested')) fail('stop_not_confirmed') }
+  async stop(connectionIdValue: string, runId: string): Promise<void> {
+    if (!validOrchestrationRunId(runId)) fail('invalid_run_id')
+    const response = await this.write(connectionIdValue, { op: 'stop', runId })
+    if (!record(response) || !record(response.stop) ||
+        (response.stop.status !== 'requested' && response.stop.status !== 'already_requested')) fail('stop_not_confirmed')
+  }
   async answer(connectionIdValue: string, runId: string, responseValue: AgentQuestionResponse): Promise<void> {
-    if (!validRunId(runId) || !record(responseValue)) fail('invalid_answer')
+    if (!validOrchestrationRunId(runId) || !record(responseValue)) fail('invalid_answer')
     const questionId = (responseValue as Record<string, unknown>).questionId
     if (!text(questionId, 256)) fail('invalid_answer')
     const answerKey = `${connectionIdValue}:${runId}:${questionId}`

@@ -4,7 +4,7 @@ import { normalizeSessionOutcomeValue, type RemoteSessionRef } from '../../share
 import type {
   SubscribeActiveRunRow, SubscribeEventItem, SubscribeHint, SubscribeKnownCursor, SubscribeReply, SubscribeRequest
 } from '../../shared/orchestration-subscribe'
-import { fail, MAX_ITEMS, MAX_PAGES, record, text, validRunId, validateSession } from './desktop-client-validation'
+import { fail, MAX_ITEMS, MAX_PAGES, record, text, validOrchestrationRunId, validRunId, validateSession } from './desktop-client-validation'
 
 const WAIT_MS = 20_000
 
@@ -40,7 +40,7 @@ function sessionFromRow(raw: unknown): { key: string; session: RemoteSessionRef;
 }
 
 function isRunRow(raw: unknown): raw is SubscribeActiveRunRow {
-  return record(raw) && validRunId(raw.runId) && text(raw.cwd, 16_384) && Number.isSafeInteger(raw.revSeq) &&
+  return record(raw) && validOrchestrationRunId(raw.runId) && text(raw.cwd, 16_384) && Number.isSafeInteger(raw.revSeq) &&
     (raw.traceRunId === undefined || validRunId(raw.traceRunId)) &&
     // D1: a queued run is a real row the host publishes, so the device validator must accept it.
     ['queued', 'recorded', 'admitted', 'dispatched', 'settled', 'failed', 'cancelled', 'interrupted', 'rolled_back'].includes(String(raw.lifecycle)) &&

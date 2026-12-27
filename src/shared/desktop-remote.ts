@@ -276,6 +276,7 @@ export interface DesktopRemoteQueueRow {
   queueHeld?: boolean
   intentSeq: number
   promptPreview?: string | null
+  delegationNotice?: true
   origin?: string | null
 }
 export interface DesktopRemoteQueue {

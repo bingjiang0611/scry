@@ -10,6 +10,7 @@ import type { DesktopLaneConnector } from './desktop-lane'
 import { isProjectChatTarget } from '../../shared/project-chat'
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const AGENT_WAKE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 export const MAC_RUN_ID = /^(?:remote-)?run-[0-9a-z]{1,24}-[0-9a-z]{1,12}$/
 export const HASH = /^[a-f0-9]{64}$/
 export const B64URL = /^[A-Za-z0-9_-]+$/
@@ -85,6 +86,9 @@ export function pathText(value: unknown, max = 16_384): value is string { return
 export function port(value: unknown): value is number { return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 65535 }
 export function uuid(value: unknown): value is string { return typeof value === 'string' && UUID.test(value) }
 export function validRunId(value: unknown): value is string { return typeof value === 'string' && (UUID.test(value) || MAC_RUN_ID.test(value)) }
+export function validOrchestrationRunId(value: unknown): value is string {
+  return validRunId(value) || (typeof value === 'string' && AGENT_WAKE_ID.test(value))
+}
 export function hash(value: unknown): value is string { return typeof value === 'string' && HASH.test(value) }
 export function digest(bytes: Uint8Array): string { return createHash('sha256').update(bytes).digest('hex') }
 export function canonicalJson(value: unknown): string { const encoded = JSON.stringify(value); if (!encoded || Buffer.byteLength(encoded) > 1_310_720) fail('desktop_request_too_large'); return encoded }
