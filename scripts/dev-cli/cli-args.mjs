@@ -8,6 +8,24 @@ import { assertWritableTarget } from './registry.mjs'
 /** @typedef {(options: {repoRoot: string, [key: string]: any}, context: Context) => unknown} Handler */
 /** @typedef {{description: string, children?: Record<string, Command>, run?: Handler, args?: Record<string, Field>, options?: Record<string, Field>, stream?: true|'stream'|'follow', isolatedOnly?: boolean}} Command */
 
+/** @param {string} description @param {Partial<Field>} [options] @returns {Field} */
+export const str = (description, options) => ({ type: 'string', description, ...options })
+/** @param {string} description @param {Partial<Field>} [options] @returns {Field} */
+export const int = (description, options) => ({ type: 'integer', description, minimum: 0, ...options })
+/** @param {string} description @param {boolean} [value] @returns {Field} */
+export const flag = (description, value = false) => ({ type: 'boolean', description, default: value })
+/** @param {string} description @param {Partial<Field>} [options] @returns {Field} */
+export const path = (description, options) => str(description, { path: true, ...options })
+/** @param {string} description @param {Partial<Field>} [options] @returns {Field} */
+export const json = (description, options) => ({ type: 'json', description, ...options })
+/** @param {string} description @param {readonly string[]} choices @param {string} [value] */
+export const oneOf = (description, choices, value) => str(description, { enum: choices, default: value })
+/** @param {string} description @param {Record<string, Command>} children @returns {Command} */
+export const group = (description, children) => ({ description, children })
+/** @param {string} description @param {Handler} run @param {Record<string, Field>} [args]
+ * @param {Record<string, Field>} [options] @param {Command['stream']} [stream] @returns {Command} */
+export const cmd = (description, run, args = {}, options = {}, stream) => ({ description, run, args, options, stream })
+
 const globalOptions = {
   json: /** @type {Field} */ ({ type: 'boolean', description: 'Emit one JSON envelope' }),
   jsonl: /** @type {Field} */ ({ type: 'boolean', description: 'Emit NDJSON frames' }),

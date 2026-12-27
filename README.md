@@ -84,6 +84,23 @@ node node_modules/electron/install.js
 npm run dev
 ```
 
+### 在多个 Scry 工作树里复用依赖
+
+在可信的 Scry 源码仓库中，用相同的 Node、npm 和 Python 3 环境运行以下命令。依赖复用需要 Node 22.15+（推荐）、23.5+ 或 24+，以支持锁恢复。更早版本仍可使用普通 `npm ci`。无需先装依赖，也可以用 `npm run --silent devctl -- deps …`。
+
+```bash
+# 任选一个检出，单独执行 npm ci（含安装脚本）并下载 Electron
+./bin/scry-dev deps warm
+
+# 每个新 Git worktree 里执行一次，仅在 node_modules 不存在时恢复
+./bin/scry-dev deps restore
+./bin/scry-dev doctor
+```
+
+每个仓库在 `~/.cache/scry-dev/deps/` 下保留一个模板。npm 禁用安装脚本时，`warm` 会拒绝执行。准备失败会保留上一次成功的模板。恢复只复制 `node_modules`。macOS 需要同一 APFS 卷，Linux 会优先使用文件系统支持的写时复制，否则独立复制。各工作树可以单独安装或修改依赖。安装输入或运行时不匹配时，恢复会停止，按需重新执行 `deps warm` 或使用普通 `npm ci`。
+
+模板安装会启用 npm 的命令链接。恢复会检查本地 Vitest、TypeScript、Electron 和 electron-vite 命令，验证 Node 的 SQLite 与伪终端功能、Electron 版本与 ABI。启动隔离测试实例时，`scry-dev` 另行准备 Electron 原生模块。命令只用于开发 Scry，不会改变桌面端的新会话流程，也不会写入正式 App 的数据目录。
+
 ### 后台服务开发流程
 
 打包版、开发构建（`npm run dev`）与 `SCRY_TEST_APP=1` 测试实例都运行在后台服务模式：Agent、会话台账、SQLite、终端、源代码管理与 recorder 只由本机 `daemon` 托管，App 主进程只负责窗口、界面与系统交互：

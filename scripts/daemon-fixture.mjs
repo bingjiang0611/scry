@@ -3,16 +3,12 @@
 // protocol over local.sock with real mTLS. Nothing here is the App: it is the narrowest
 // client that the daemon will accept, so a passing script proves the daemon side works,
 // not that the App's wiring does.
-import 'reflect-metadata'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { connect as netConnect } from 'node:net'
 import { connect as tls } from 'node:tls'
 import { webcrypto } from 'node:crypto'
 import { once } from 'node:events'
-import { Pkcs10CertificateRequestGenerator, cryptoProvider } from '@peculiar/x509'
-
-cryptoProvider.set(webcrypto)
 
 // Same constant the App sends; imported from source would drag the TS graph in.
 export const PROTOCOL = 3
@@ -33,6 +29,10 @@ export async function waitForSocket(path, timeoutMs, alive) {
 }
 
 async function deviceKey() {
+  // scry-dev can bootstrap a new worktree before the enrollment dependencies exist.
+  await import('reflect-metadata')
+  const { Pkcs10CertificateRequestGenerator, cryptoProvider } = await import('@peculiar/x509')
+  cryptoProvider.set(webcrypto)
   const keys = await webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])
   const pkcs8 = await webcrypto.subtle.exportKey('pkcs8', keys.privateKey)
   const b64 = Buffer.from(pkcs8).toString('base64').replace(/(.{64})/g, '$1\n').replace(/\n$/, '')
