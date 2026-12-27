@@ -30,6 +30,7 @@ import {
   nextCommandAttempt,
   noticeReceipt,
   parseRefKey,
+  readWakeRoute,
   refDetailForBlocker,
   refDetailForResult,
   refDetailForSnapshot,
@@ -264,6 +265,17 @@ function validDetailForKey(sink: EventSink, key: string, snapshots: Map<string, 
   return refDetailForSnapshot(snapshot, key)
 }
 
+// The result ref is tied to the original terminal event. Later background
+// evidence can change its status without changing the identity of the task.
+function resultPromptChanged(sink: EventSink, runId: string, details: readonly RefDetail[]): boolean {
+  if (!details.some(detail => detail.kind === 'result')) return false
+  const run = sink.getRun(runId)
+  const route = run && readWakeRoute(sink, run)
+  return Boolean(route && run?.delegationRefs &&
+    canonicalJson(route.delegationRefs) === canonicalJson(run.delegationRefs) &&
+    route.prompt !== buildWakePrompt(details))
+}
+
 function queuedWakeDetails(sink: EventSink, records: WakeRecord[], snapshots: Map<string, TaskSnapshot>, now: number): void {
   for (const record of records) {
     if (record.lifecycle !== 'queued' || record.stopState === 'requested') continue
@@ -271,7 +283,10 @@ function queuedWakeDetails(sink: EventSink, records: WakeRecord[], snapshots: Ma
     const details = record.refs
       .map((key) => validDetailForKey(sink, key, snapshots))
       .filter((detail): detail is RefDetail => Boolean(detail))
-    if (details.length === record.refs.length) continue
+    if (details.length === record.refs.length) {
+      if (resultPromptChanged(sink, record.runId, details)) editWakeRun(sink, record.runId, details, now)
+      continue
+    }
     if (details.length === 0) {
       const claimKeys = new Set(record.refs.filter((key) => claimReceipt(sink, key)))
       const reason = cancelReasonForRemoved(sink, false, record.refs, snapshots, claimKeys)
@@ -419,7 +434,7 @@ function mergeIntoRecordedWake(
   if (combined.length === 0) return false
   const unchanged = combined.length === existingKeys.length &&
     combined.every((detail, index) => existingKeys[index] === detail.key)
-  if (unchanged) return false
+  if (unchanged && !resultPromptChanged(sink, target.runId, combined)) return false
   const parentRunId = parent.run_id
   if (!cancelWakeRun(sink, target.runId, 'delegation_wake_merged', now)) return false
   const generation = records.reduce((max, record) => Math.max(max, wakeGeneration(record.commandId, parentRunId)), 0) + 1
@@ -1268,7 +1283,13 @@ export function recheckDelegationWakeBeforeDispatch(
   const valid = filterUnprovable
     ? validByResult.filter((detail) => !unprovable.includes(detail.key))
     : validByResult
-  if (valid.length === refs.length) return { ok: true, wake: true }
+  if (valid.length === refs.length) {
+    if (!resultPromptChanged(sink, wakeRunId, valid)) return { ok: true, wake: true }
+    if (row.lifecycle === 'recorded') {
+      cancelWakeRun(sink, wakeRunId, 'delegation_wake_merged', now)
+      return { ok: false, wake: true, reason: 'delegation_wake_merged', lifecycle: runRowById(sink, wakeRunId)?.lifecycle ?? row.lifecycle }
+    }
+  }
   if (valid.length === 0) {
     const reason = cancelReasonForRemoved(sink, false, refs, snapshots, claimKeys)
     cancelWakeRun(sink, wakeRunId, reason, now)

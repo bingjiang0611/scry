@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
+import { lstatSync, readFileSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isActiveBackgroundTask, type BackgroundTask, type BackgroundWork } from '../shared/background-work'
 import type { ProviderId } from '../shared/provider'
 import type { TraceEvent } from '../shared/trace'
-import { writeOwnedFileAtomicallyAsync } from './transcript-archive-paths'
+import { TRACE_DISCOVERY_MAX_FILE_BYTES, trustedOwnedParent, writeOwnedFileAtomicallyAsync } from './transcript-archive-paths'
 
 export interface PiTaskStatusIdentity {
   userDataDir: string
@@ -38,6 +39,20 @@ export interface PiTaskStatusSnapshot {
 
 const TERMINAL = new Set<BackgroundTask['state']>(['complete', 'failed', 'stopped', 'rejected', 'lost'])
 const writes = new Map<string, Promise<void>>()
+type StatusObserver = (identity: PiTaskStatusIdentity, changedRuns: readonly string[]) => void
+const observers = new Map<string, Set<StatusObserver>>()
+
+// Both the live and the native-continuation path publish here after the same
+// atomic write. Keep listeners scoped to the host that owns this data.
+export function observePiTaskStatus(userDataDir: string, observer: StatusObserver): () => void {
+  const listeners = observers.get(userDataDir) ?? new Set<StatusObserver>()
+  observers.set(userDataDir, listeners)
+  listeners.add(observer)
+  return () => {
+    listeners.delete(observer)
+    if (listeners.size === 0) observers.delete(userDataDir)
+  }
+}
 
 function isTerminal(task: BackgroundTask): boolean {
   return task.state !== undefined && TERMINAL.has(task.state)
@@ -237,12 +252,49 @@ function valid(identity: PiTaskStatusIdentity, value: unknown): value is PiTaskS
     Boolean(record.runs) && typeof record.runs === 'object'
 }
 
-export async function readPiTaskStatus(identity: PiTaskStatusIdentity): Promise<PiTaskStatusSnapshot | null> {
+async function readStatusFile(identity: PiTaskStatusIdentity): Promise<PiTaskStatusSnapshot | null> {
   try {
     const parsed: unknown = JSON.parse(await readFile(taskStatusPath(identity), 'utf8'))
     return valid(identity, parsed) ? parsed : null
   } catch {
     return null
+  }
+}
+
+function profileOf(run: StoredRun, snapshot: PiTaskStatusSnapshot): string {
+  return run.work.agentProfileId ?? snapshot.agentProfileId ?? ''
+}
+
+export async function readPiTaskStatus(identity: PiTaskStatusIdentity): Promise<PiTaskStatusSnapshot | null> {
+  const snapshot = await readStatusFile(identity)
+  if (!snapshot || identity.agentProfileId === undefined) return snapshot
+  const profile = identity.agentProfileId ?? ''
+  const runs = Object.entries(snapshot.runs).filter(([, run]) =>
+    run?.work && profileOf(run, snapshot) === profile)
+  if (runs.length === 0 && (snapshot.agentProfileId ?? '') !== profile) return null
+  return { ...snapshot, agentProfileId: identity.agentProfileId ?? undefined, runs: Object.fromEntries(runs) }
+}
+
+// Delegation decisions run synchronously. Read one bounded snapshot for the
+// archived run and use the same per-attempt merge as conversation history.
+export function projectPiRunStatus(identity: PiTaskStatusIdentity, runId: string, archived: BackgroundWork): BackgroundWork {
+  const path = taskStatusPath(identity)
+  try {
+    trustedOwnedParent(identity.userDataDir, path, false)
+    const file = lstatSync(path)
+    if (!file.isFile() || file.size > TRACE_DISCOVERY_MAX_FILE_BYTES) return archived
+    const snapshot: unknown = JSON.parse(readFileSync(path, 'utf8'))
+    if (!valid(identity, snapshot) || !Object.hasOwn(snapshot.runs, runId)) return archived
+    const stored = snapshot.runs[runId]
+    const work = stored.work
+    if (work.providerId !== identity.providerId ||
+        profileOf(stored, snapshot) !== (identity.agentProfileId ?? '') ||
+        (work.sessionId !== undefined && work.sessionId !== identity.sessionId) ||
+        (work.cwd !== undefined && work.cwd !== identity.cwd) ||
+        !work.tasks.length || work.tasks.some(task => task.originRunId !== runId)) return archived
+    return mergeStoredRun(archived, stored)
+  } catch {
+    return archived
   }
 }
 
@@ -264,20 +316,29 @@ function groups(work: BackgroundWork, fallbackRunId?: string): Map<string, Backg
 async function write(identity: PiTaskStatusIdentity, work: BackgroundWork, fallbackRunId?: string): Promise<void> {
   const grouped = groups(work, fallbackRunId)
   if (grouped.size === 0) return
-  const existing = await readPiTaskStatus(identity)
+  const existing = await readStatusFile(identity)
   const runs: Record<string, StoredRun> = { ...(existing?.runs ?? {}) }
-  let changed = false
+  // Older status files store one profile on the envelope. Do not transfer a
+  // previous run's evidence to a new profile reusing the same native id.
+  if (existing && (existing.agentProfileId ?? '') !== (identity.agentProfileId ?? '')) {
+    for (const stored of Object.values(runs)) {
+      if (stored?.work) stored.work.agentProfileId ??= existing.agentProfileId ?? ''
+    }
+  }
+  const changed: string[] = []
   const now = Date.now()
   for (const [runId, tasks] of grouped) {
     const projected = { ...work, tasks }
-    const merged = reconcileStored(runs[runId], projected)
+    const prior = runs[runId]
+    const sameProfile = existing && prior?.work && profileOf(prior, existing) === (identity.agentProfileId ?? '')
+    const merged = reconcileStored(sameProfile ? prior : undefined, projected)
     if (JSON.stringify(merged.work) !== JSON.stringify(runs[runId]?.work) ||
         JSON.stringify(merged.evidence) !== JSON.stringify(runs[runId]?.evidence)) {
       runs[runId] = merged
-      changed = true
+      changed.push(runId)
     }
   }
-  if (!changed) return
+  if (changed.length === 0) return
   const revision = Math.max(work.revision ?? 0, existing?.revision ?? 0)
   const snapshot: PiTaskStatusSnapshot = {
     version: 1, sessionId: identity.sessionId, providerId: identity.providerId, cwd: identity.cwd,
@@ -287,6 +348,7 @@ async function write(identity: PiTaskStatusIdentity, work: BackgroundWork, fallb
   const path = taskStatusPath(identity)
   await mkdir(join(identity.userDataDir, 'pi-task-status-v1'), { recursive: true, mode: 0o700 })
   await writeOwnedFileAtomicallyAsync(identity.userDataDir, path, JSON.stringify(snapshot))
+  observers.get(identity.userDataDir)?.forEach(observer => observer(identity, changed))
 }
 
 export async function persistPiTaskStatus(

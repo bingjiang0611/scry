@@ -166,7 +166,8 @@ describe('a daemon conversation delegates through its injected MCP session tools
       expect(parent.request.effort).toBe('high')
       expect(parent.request.permissionMode).toBe('full_access')
       const endpoint = parent.request.orchestration!
-      const task = `ONLY-THE-TASK-BODY ${randomUUID()}`
+      const marker = `ONLY-THE-TASK-BODY ${randomUUID()}`
+      const task = `side chat report ${marker}`
       const clientRequestId = randomUUID()
       const delegated = await callMcp(endpoint, 'scry_session_delegate', {
         clientRequestId,
@@ -249,8 +250,62 @@ describe('a daemon conversation delegates through its injected MCP session tools
       expect(related.sort()).toEqual([taskId, wake!.runId].sort())
       expect(spy.mock.calls.filter(([, request]) => request.prompt === task)).toHaveLength(1)
 
+      const read = await callMcp(endpoint, 'scry_session_read', { taskId })
+      expect(read.isError).toBe(false)
+      expect(read.value).toMatchObject({
+        confirmed: true,
+        task: { taskId, status: 'completed' },
+        result: { runId: taskId, outcome: 'completed', text: `codex side chat reply: ${marker}` }
+      })
+      expect(read.value.result).not.toHaveProperty('unavailableReason')
+
       await daemon.request({ op: 'stop', runId: parent.parentRunId })
       await expect.poll(() => sink.getSession(parent.conversationId)?.activeRunId, { timeout: 20_000 }).toBeNull()
+      await waitForSettledLocalRuns(daemon)
+    } finally {
+      await daemon.dispose()
+    }
+  }, 60_000)
+
+  it.each(['revoked', 'taken_over'] as const)('withholds an unclaimed result and its cursors once %s', async status => {
+    const spy = createRunSpy()
+    const daemon = await startTestDaemon()
+    try {
+      const parent = await startHeldParent(daemon, spy)
+      const endpoint = parent.request.orchestration!
+      const sink = daemon.host.orchestrationAuthority!.sink
+      const delegated = await callMcp(endpoint, 'scry_session_delegate', {
+        clientRequestId: randomUUID(), title: '待交接工作', task: 'side chat report private-answer'
+      })
+      expect(delegated.isError).toBe(false)
+      const taskId = String(delegated.value.taskId)
+      const conversationId = String(delegated.value.sessionKey)
+      await expect.poll(() => sink.getRun(taskId)?.lifecycle, { timeout: 20_000 }).toBe('settled')
+      await expect.poll(() => sink.getTurnByRunId(taskId)?.contentRef, { timeout: 20_000 }).toBeTruthy()
+      if (status === 'revoked') {
+        const grantId = sink.getRun(taskId)?.grantId
+        const revoked = await daemon.localOp('sessionMessaging', 'revoke', [{ grantId }])
+        expect(revoked.result).toMatchObject({ revoked: true })
+      } else {
+        const preview = (await daemon.localOp('conversation', 'preview', [conversationId, PARENT_TARGET])).result
+        const sent = await daemon.localOp('conversation', 'send', [{
+          conversationId, ...PARENT_TARGET, commandId: randomUUID(), prompt: 'side chat report user-takeover',
+          selectedItems: [], expectedRevision: preview.revision, expectedContinuationKey: preview.target.continuationKey
+        }])
+        expect(sent.result).toMatchObject({ status: 'accepted' })
+        await expect.poll(() => sink.getRun(sent.result.runId)?.lifecycle, { timeout: 20_000 }).toBe('settled')
+      }
+      const read = await callMcp(endpoint, 'scry_session_read', { taskId, maxCharsPerItem: 4 })
+      expect(read.isError).toBe(false)
+      expect(read.value).toMatchObject({ task: { status }, confirmed: false })
+      for (const result of [read.value.result, (read.value.task as { result: unknown }).result]) {
+        expect(result).toMatchObject({ runId: taskId, delivery: { state: 'revoked' } })
+        expect(result).not.toHaveProperty('text')
+        expect(result).not.toHaveProperty('textTruncated')
+        expect(result).not.toHaveProperty('nextTextOffset')
+      }
+      expect(read.value.hasMore).toBe(false)
+      await daemon.request({ op: 'stop', runId: parent.parentRunId })
       await waitForSettledLocalRuns(daemon)
     } finally {
       await daemon.dispose()

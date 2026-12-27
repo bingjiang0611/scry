@@ -217,6 +217,19 @@ describe('pi task status persistence', () => {
     expect(JSON.parse(await readFile(taskStatusPath(id), 'utf8')).sessionId).toBe('session-1')
   })
 
+  it('does not give a different profile ownership of an older run when the native id is reused', async () => {
+    const first = await identity()
+    const second = { ...first, agentProfileId: 'pi:other' }
+    await persistPiTaskStatus(first, work({ tasks: [task({ state: 'complete' })] }))
+    expect(await readPiTaskStatus(second)).toBeNull()
+    await persistPiTaskStatus(second, work({ tasks: [task({ originRunId: 'run-2', state: 'lost' })] }))
+    expect(Object.keys((await readPiTaskStatus(first))!.runs)).toEqual(['run-1'])
+    expect(Object.keys((await readPiTaskStatus(second))!.runs)).toEqual(['run-2'])
+    await persistPiTaskStatus(first, work({ tasks: [task({ state: 'running' })] }))
+    expect((await readPiTaskStatus(first))?.runs['run-1'].work.tasks[0].state).toBe('complete')
+    expect((await readPiTaskStatus(second))?.runs['run-2'].work.tasks[0].state).toBe('lost')
+  })
+
   it('ignores a file belonging to another session and survives a corrupt file', async () => {
     const id = await identity()
     await persistPiTaskStatus(id, work({ tasks: [task({ state: 'complete' })] }))

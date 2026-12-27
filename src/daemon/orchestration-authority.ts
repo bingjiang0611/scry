@@ -17,6 +17,8 @@ import { recordOrchestrationCommitTiming } from '../main/run-stage-timing'
 import { AuthorityEngine } from '../host-runtime/orchestration/authority-engine'
 import { createConversationOrdinalResolver } from '../host-runtime/orchestration/conversation-ordinal-lookup'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
+import { lookupBoundSessionKey } from '../host-runtime/orchestration/native-session-bindings'
+import { observePiTaskStatus } from '../main/pi-task-status-store'
 import { OrchestrationStoreError } from '../host-runtime/orchestration/types'
 import type { LegacyLedgerPlan } from '../host-runtime/orchestration/legacy-import'
 import { createAuthorityLedgerStore } from './orchestration-authority-ledger'
@@ -1139,6 +1141,28 @@ function buildAuthorityRuntime<
     options.log(`daemon.delegation-startup-sync-failed ${error instanceof Error ? error.message : 'unknown'}`)
   }
 
+  const stopObservingTaskStatus = observePiTaskStatus(options.userDataDir, (identity, changed) => {
+    if (closed || sink.isWriteIndeterminate()) return
+    try {
+      const sessionKey = lookupBoundSessionKey(sink, {
+        provider: identity.providerId, profile: identity.agentProfileId ?? null, cwd: identity.cwd, sessionId: identity.sessionId
+      })
+      if (!sessionKey) return
+      // The Provider knows the App run id. Only a terminal agent run on this
+      // binding can make a waiting parent eligible for a delivery recheck.
+      const tasks = sink.handle.db.prepare(
+        `SELECT run_id FROM orch_p_run WHERE session_key = ? AND origin = 'agent' AND parent_run_id IS NOT NULL
+           AND provider = ? AND COALESCE(profile, '') = ? AND cwd = ?
+           AND lifecycle IN ('settled', 'failed')
+           AND COALESCE(app_run_id, run_id) IN (SELECT value FROM json_each(?))`
+      ).pluck().all(sessionKey, identity.providerId, identity.agentProfileId ?? '', identity.cwd, JSON.stringify(changed)) as string[]
+      for (const taskId of tasks) syncDelegationDeliveriesForRunSafely(taskId)
+      if (tasks.length > 0) subscribeHub.notifyTaskStatusChange()
+    } catch {
+      options.log('daemon.delegation-status-sync-failed')
+    }
+  })
+
   return {
     fullfsync, checkpointFullfsync, sink, engine, hooks, recovery, importComplete, subscribeHub,
     recordSessionLineage: (input) => recordSessionLineage(sink, input, Date.now()),
@@ -1152,6 +1176,7 @@ function buildAuthorityRuntime<
     close: async () => {
       if (closed) return
       closed = true
+      stopObservingTaskStatus()
       maintenance?.stop()
       subscribeHub.close()
       sink.setCommitObserver(undefined)

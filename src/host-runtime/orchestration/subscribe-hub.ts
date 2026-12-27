@@ -95,6 +95,12 @@ export class SubscribeHub {
     this.#wake()
   }
 
+  // A persisted task update can satisfy a synchronous wait without adding
+  // a ledger event. Readers recheck their own state with the same cursor.
+  notifyTaskStatusChange(): void {
+    this.#wake()
+  }
+
   liveRunMeta(runId: string): LiveRunRuntimeMeta | undefined {
     return this.#liveRunMeta.get(runId)
   }

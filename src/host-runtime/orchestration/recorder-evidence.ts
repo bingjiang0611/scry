@@ -27,6 +27,7 @@ interface ArchiveTurnFile {
     error?: string
     completedAt?: string
     ts?: number
+    items?: unknown[]
     turnEvidence?: {
       assistant?: {
         status?: string
@@ -40,6 +41,7 @@ interface ArchiveTurnFile {
 interface ArchiveTerminalEvidence {
   evidence: RecorderTerminalEvidence
   assistantText?: string
+  backgroundArchive?: { path: string; runId: string }
 }
 
 function archivedAssistantText(turn: NonNullable<ArchiveTurnFile['turns']>[number]): string | undefined {
@@ -72,15 +74,20 @@ function parseArchiveTurnEvidence(
         : Date.now()
     const isFailed = turn.status === 'error' || turn.status === 'failed' || Boolean(turn.error)
     const assistantText = archivedAssistantText(turn)
+    const path = relative(userDataDir, filePath)
+    const hasBackground = Array.isArray(turn.items) && turn.items.some(item =>
+      item && typeof item === 'object' &&
+      ('backgroundWork' in item || ('stage' in item && item.stage === 'runtime:background_unresolved')))
     return {
       evidence: {
         outcome: isFailed ? 'failed' : 'settled',
         settledAt,
         ...(isFailed && turn.error ? { reason: turn.error } : {}),
-        contentRef: relative(userDataDir, filePath),
+        contentRef: path,
         evidence: [`trace-archive:${fileName}`]
       },
-      ...(assistantText ? { assistantText } : {})
+      ...(assistantText ? { assistantText } : {}),
+      ...(hasBackground ? { backgroundArchive: { path, runId } } : {})
     }
   } catch {
     return undefined
@@ -227,7 +234,9 @@ export function createRecorderEvidenceFinder(
       try {
         // The assistant text becomes a PreparedBody so session.read uses the same body store as prompts.
         const body = sink.bodyStore.prepareBody(found.assistantText)
-        return { ...found.evidence, contentRef: JSON.stringify(body) }
+        // Background work can settle after the reply. Retain the exact segment
+        // that supplied it so a status check can reread just that turn.
+        return { ...found.evidence, contentRef: JSON.stringify({ ...body, backgroundArchive: found.backgroundArchive }) }
       } catch {
         return found.evidence
       }

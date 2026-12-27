@@ -1,24 +1,29 @@
 import 'reflect-metadata'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import { bindNativeSession } from '../host-runtime/orchestration/native-session-bindings'
 import { ConversationStore } from '../main/conversation-store'
 import { RunRegistry } from '../main/run-registry'
+import { persistPiTaskStatus } from '../main/pi-task-status-store'
+import { traceArchiveTurnPath } from '../main/transcript-archive-paths'
+import { createRecorderEvidenceFinder } from '../host-runtime/orchestration/recorder-evidence'
+import type { BackgroundTask, BackgroundWork } from '../shared/background-work'
 import { attachDaemonOrchestrationAuthority } from './orchestration-authority'
 import { submitAgentWake } from './agent-wake'
 import { acceptSessionDelegate, delegationReservation, type SessionDelegateTargetResolution } from './session-delegation'
 import { workspaceKeyForCwd } from './workspace-key'
-import { inspectTask, readDelegationTask, syncDelegationDeliveriesForParent, confirmDelegationResult } from './session-delegation-delivery'
+import { awaitDelegation, inspectTask, readDelegationTask, syncDelegationDeliveriesForParent, confirmDelegationResult } from './session-delegation-delivery'
 import { AuthorityMcpTrustGate } from './orchestration-trust-gate'
 import {
   cancelWakeRun,
   claimReceipt,
   DELEGATION_WAKE_PREFIX,
   noticeReceipt,
+  readWakeRoute,
   resultRefKey,
   runRowById,
   terminalEventForRun
@@ -345,6 +350,91 @@ const parentCaller = {
   hop: 0,
   grantId: ''
 }
+
+it.each([
+  ['pi', 'complete', 'async'], ['rotom', 'complete', 'async'], ['pi', 'lost', 'async'], ['rotom', 'lost', 'async'],
+  ['pi', 'complete', 'wait'], ['rotom', 'lost', 'wait'], ['rotom', 'complete', 'recover']
+] as const)('wakes the parent once on a late %s task update (%s, %s) without rewriting the reply', async (providerId, state, mode) => {
+  const agentProfileId = providerId === 'pi' ? REGISTERED_PI_PROFILE : 'rotom:default'
+  const fixture = await preparePendingDelegation({ providerId, agentProfileId, clientRequestId: 'background-status' })
+  const { authority, userDataDir, workspace: cwd, firstRunId: taskId } = fixture
+  const { sink } = authority
+  try {
+    const sessionId = 'native-task'
+    const runId = 'app-task'
+    const identity = { userDataDir, cwd, providerId, agentProfileId, sessionId }
+    const effect = (step: string, extra: Record<string, unknown> = {}) =>
+      execCommand(sink, 'run.effect_result', step, { runId: taskId, step, ...extra })
+    effect('admitted_and_dispatched')
+    effect('session_bound', { nativeSessionId: sessionId, attachNative: true, catalogRunId: runId })
+    expect(sink.getRun(taskId)?.appRunId).toBe(runId)
+
+    const task: BackgroundTask = { taskId: 'worker', attemptId: 'original', originRunId: runId, toolUseId: 'tool',
+      tool: 'Agent', description: 'background task', observedAt: 1, state: 'running' }
+    const work: BackgroundWork = { providerId, phase: 'waiting', quiet: false, lastEventAt: 1, revision: 1,
+      tasks: [task], coverage: 'partial', taskStop: 'unavailable' }
+    const file = traceArchiveTurnPath(userDataDir, cwd, sessionId, providerId, { runId })
+    mkdirSync(dirname(file), { recursive: true })
+    const archive = JSON.stringify({ version: 3, providerId, cwd, sessionId, externalSessionId: sessionId, turns: [{
+      runId, agentProfileId, done: true, userText: 'work', ts: 1,
+      items: [{ runId, kind: 'harness', stage: 'runtime:background_work', backgroundWork: work }],
+      turnEvidence: { assistant: { status: 'available', quality: 'exact', value: { text: 'answer' } } }
+    }] })
+    writeFileSync(file, archive)
+    const evidence = createRecorderEvidenceFinder(userDataDir, sink)(taskId)
+    expect(evidence?.contentRef).toBeTruthy()
+    effect('settled')
+    effect('finalized', { contentRef: evidence!.contentRef })
+    syncDelegationDeliveriesForParent(sink, parentCaller.runId)
+    const view = () => inspectTask(sink, runRowById(sink, taskId)!, { includeText: true }).view
+    expect(view()).toMatchObject({ status: 'waiting', waitingFor: 'background' })
+    const terminal: BackgroundWork = { ...work, phase: 'inactive', lastEventAt: 3, revision: 2, tasks: [{ ...task, state }] }
+    await persistPiTaskStatus({ ...identity, sessionId: 'other-session' }, terminal)
+    await persistPiTaskStatus({ ...identity, agentProfileId: 'other-profile' }, terminal)
+    expect(view().status).toBe('waiting')
+    await persistPiTaskStatus(identity, { ...terminal, tasks: [{ ...task, originRunId: 'other', state }] })
+    await persistPiTaskStatus(identity, { ...terminal, tasks: [{ ...task, attemptId: 'different', state }] })
+    expect(view().status).toBe('waiting')
+    expect(delegationWakeRows(authority)).toHaveLength(0)
+    if (mode === 'recover') {
+      await persistPiTaskStatus(identity, { ...terminal, lastEventAt: 2, revision: 1,
+        tasks: [{ ...task, status: 'unconfirmed', state: 'unknown' }] })
+      const queued = delegationWakeRows(authority)
+      expect(queued).toHaveLength(1)
+      expect(readWakeRoute(sink, sink.getRun(queued[0].runId)!)?.prompt).toContain('状态=需核对')
+    }
+    const controller = new AbortController()
+    const waiting = mode === 'wait' ? awaitDelegation(sink, {
+      caller: parentCaller, taskId, timeoutMs: 20_000, signal: controller.signal,
+      waitForChange: (budget, signal) => authority.subscribeHub.waitForWake(budget, signal)
+    }) : undefined
+    await persistPiTaskStatus(identity, terminal)
+    await persistPiTaskStatus(identity, terminal)
+    if (waiting) {
+      // A published sidecar wakes an existing waiter without another ledger event.
+      // Abort a stuck wait after the writer and its continuations have drained.
+      await new Promise<void>(resolve => setImmediate(resolve))
+      controller.abort()
+      expect(await waiting).toMatchObject({ next: 'end_turn', timedOut: false, confirmed: true, result: { text: 'answer' } })
+    }
+    expect(view()).toMatchObject({
+      status: state === 'lost' ? 'unknown' : 'completed',
+      result: { text: 'answer', ...(state === 'lost' ? { unavailableReason: 'background_unresolved' } : {}) }
+    })
+    const wakes = delegationWakeRows(authority)
+    if (mode === 'wait') expect(wakes).toHaveLength(0)
+    else {
+      expect(wakes).toMatchObject([{ lifecycle: 'queued', parentRunId: parentCaller.runId }])
+      const prompt = readWakeRoute(sink, sink.getRun(wakes[0].runId)!)?.prompt
+      expect(prompt).toContain(state === 'lost' ? '状态=需核对' : '状态=完成')
+    }
+    expect(readFileSync(file, 'utf8')).toBe(archive)
+    expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+  } finally {
+    await authority.close()
+    rmSync(fixture.root, { recursive: true, force: true })
+  }
+})
 
 function taskDelivery(sink: EventSink, taskId: string) {
   const row = runRowById(sink, taskId)
