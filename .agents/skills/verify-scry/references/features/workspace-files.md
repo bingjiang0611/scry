@@ -14,6 +14,7 @@
 
 ## 怎么验证
 
+- Markdown 预览跑 `npx vitest run src/renderer/components/MarkdownLayout.test.tsx`。在 420px 面板里检查标题与下文的距离、短表完整显示、宽表独立滚动，以及文件链接的选择、复制和打开。
 - 单测：`npx vitest run src/renderer/workspace-tree.test.ts src/renderer/workspace-links.test.ts src/renderer/workspace-drafts.test.ts src/renderer/components/WorkspacePicker.test.tsx src/main/bootstrap/workspace-start.test.ts src/main/bootstrap/workspace-daemon.test.ts`
 - 真实 App：`npm run build && node scripts/electron-security-smoke.mjs --dev-files-only`；文件历史跑 `node scripts/electron-security-smoke.mjs --dev-file-history-only`。
 - 核对副作用：打开文件读到真实内容；编辑保存后用磁盘读回确认内容，重开/刷新仍一致。

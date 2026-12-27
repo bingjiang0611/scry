@@ -115,8 +115,12 @@
 .chat-body .tool-group-row .tg-label,
 .chat-body .tool-group-row .tg-dur {
   color: var(--dim2);
+}
+
+.chat-body .tool-group-row .tg-dur {
   font-family: var(--font-ui);
   font-size: var(--text-sm);
+  line-height: 1.4;
 }
 
 .chat-body .tool-group-row .tg-pill {
@@ -132,7 +136,13 @@
   background: var(--panel2);
 }
 
-.chat-body .tool-row .name,
+.chat-body .tool-group-row .tg-label,
+.chat-body .tool-row .name {
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  line-height: 1.4;
+}
+
 .chat-body .tool-row .arg {
   font-family: var(--font-ui);
 }
