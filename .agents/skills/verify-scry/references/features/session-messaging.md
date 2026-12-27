@@ -15,6 +15,12 @@
 
 ## 怎么验证
 
+- 用真实回环 MCP 确认首次读取前撤权或用户接管时，`result` 和 `task.result` 都只保留状态和投递证据，不给正文或翻页信息。已确认的同一版本仍能重读。
+- 录制器保留精确答复时，后台状态来自同一轮归档。有活动工作时继续等待，归档确认结束后再回送正文，后台失联仍标未知。
+- 迟到的任务状态落盘后，正在等待的父运行直接核对结果。未发出的通知若从待核对变为已完成，更新同一条通知，保持原引用。已发出的通知不重发。
+
+- 用 `host-process-delegation.test.ts` 从父运行经 MCP 读取任务，核对返回正文与助手实际回复完全相同。用 `session-delegation-model-archive-path.test.ts` 覆盖内联和外置回复、跨页字符、损坏或越界引用，以及按运行归属读取的旧归档。只看到完成回执时不能声称已取得正文。
+
 - 单测：`npx vitest run src/renderer/collaboration-model.test.ts src/renderer/components/SidebarProjects.collaboration.test.tsx src/renderer/session-messaging-header.test.tsx src/daemon/session-messaging.test.ts src/daemon/local-ops/session-messaging.test.ts src/daemon/session-messaging-admin.test.ts src/daemon/mcp/session-approval.test.ts src/renderer/hooks/host-queue-identity.test.ts src/daemon/session-delegation.test.ts src/daemon/session-delegation-settlement.test.ts src/daemon/session-delegation-model-result.test.ts src/daemon/session-delegation-flow.test.ts src/daemon/session-delegation-delivery.test.ts src/daemon/session-delegation-delivery-recovery.test.ts src/daemon/session-delegation-grant-revocation.test.ts src/daemon/session-delegation-stop-boundary.test.ts src/daemon/session-delegation-wake-coverage.test.ts src/daemon/mcp/groups/session-delegation.test.ts src/daemon/host-process-delegation.test.ts src/daemon/orchestration-trust-gate.test.ts src/host-runtime/orchestration/migrations-v30-grant-revocation-source.test.ts`
 - 受控 daemon 集成：上述 `session-delegation*.test.ts`、`host-process-delegation.test.ts` 和 `mcp/session-approval.test.ts` 走真实 MCP 入口、EventSink、对话 JSON 落盘和 outbox，不调用真实 Provider；覆盖普通发送自动授权与旧请求处理、建档幂等、首轮只带 task、trust gate、重启恢复、权限不越级、自动/显式撤销与 V30 迁移。
 - `host-process-mcp-injection.test.ts` 核对目标原生会话实际收到消息。自动准入或处理遗留审批时，新的运行必须和仓库信任快照一起落盘。写入失败时不得派发或留下半条运行，已有回执不能用新配置补授权。

@@ -192,6 +192,7 @@ let fleetEntrySeq = 0
 let historySeq: Record<string, number> = {}
 let storeGeneration = 0
 const pendingStops = new Map<string, string>()
+const pendingManualRuns = new Map<string, { sameHost: () => boolean; result: Promise<FleetManualRunResult> }>()
 
 function set(next: Partial<FleetState>): void {
   state = { ...state, ...next }
@@ -250,6 +251,7 @@ export function fleetSessionsSnapshot(): FleetState['sessions'] {
 export function resetFleetStore(): void {
   storeGeneration += 1
   pendingStops.clear()
+  pendingManualRuns.clear()
   schedulesSeq += 1
   // A reply issued before reset must never match a new request.
   sessionsSeq += 1
@@ -578,37 +580,49 @@ function scheduleActionScope() {
   return { sameHost, samePage: () => sameHost() && page === historySeq }
 }
 
-export async function runFleetScheduleNow(scheduleId: string): Promise<FleetManualRunResult> {
+export function runFleetScheduleNow(scheduleId: string): Promise<FleetManualRunResult> {
   const key = fleetBusyKeys.run(scheduleId)
+  const pending = pendingManualRuns.get(key)
+  if (pending?.sameHost()) return pending.result
+  const { sameHost, samePage } = scheduleActionScope()
+  // Reserve before notifying store subscribers. A second activation shares
+  // the receipt, including an unknown outcome, instead of submitting again.
+  let start!: (request: Promise<FleetManualRunResult>) => void
+  const result = new Promise<FleetManualRunResult>(resolve => { start = resolve })
+  pendingManualRuns.set(key, { sameHost, result })
+  start(launchManualRun(scheduleId, samePage).finally(() => {
+    if (pendingManualRuns.get(key)?.result !== result) return
+    pendingManualRuns.delete(key)
+    if (sameHost()) setBusy(key, false)
+  }))
+  return result
+}
+
+async function launchManualRun(scheduleId: string, samePage: () => boolean): Promise<FleetManualRunResult> {
   const intent = { scheduleId, clientRequestId: newClientRequestId('run') }
   const initial = { ...intent, result: null }
-  const { sameHost, samePage } = scheduleActionScope()
   trackManualRun(initial, true)
-  setBusy(key, true)
+  setBusy(fleetBusyKeys.run(scheduleId), true)
+  let run: ScheduleRun | undefined
+  let failure: FleetFailure = { ok: false, error: '' }
   try {
-    let run: ScheduleRun | undefined
-    let failure: FleetFailure = { ok: false, error: '' }
-    try {
-      run = (await request({ op: 'schedule.run', ...intent })).run
-    } catch (cause) {
-      failure = fleetFailure(cause)
-    }
-    const foreground = state.manualRun?.scheduleId === scheduleId
-    const tracked = foreground ? state.manualRun : state.histories[scheduleId]?.manualRun
-    const current = tracked?.clientRequestId === intent.clientRequestId
-    const { attempt } = observeManualRun(current ? tracked : initial, run ? [run] : [])
-    const result = attempt.result ?? failure
-    if (!samePage() || (tracked && !current)) return { ...intent, ...result }
-    trackManualRun({ ...intent, result }, foreground)
-    if (!result.ok && result.code === 'model_permission_unsupported') return { ...intent, ...result }
-    if (foreground && result.ok) await refreshFleetSchedules()
-    if (samePage() && state.histories[scheduleId]?.manualRun?.clientRequestId === intent.clientRequestId) {
-      await refreshFleetHistory(scheduleId)
-    }
-    return { ...intent, ...result }
-  } finally {
-    if (sameHost()) setBusy(key, false)
+    run = (await request({ op: 'schedule.run', ...intent })).run
+  } catch (cause) {
+    failure = fleetFailure(cause)
   }
+  const foreground = state.manualRun?.scheduleId === scheduleId
+  const tracked = foreground ? state.manualRun : state.histories[scheduleId]?.manualRun
+  const current = tracked?.clientRequestId === intent.clientRequestId
+  const { attempt } = observeManualRun(current ? tracked : initial, run ? [run] : [])
+  const result = attempt.result ?? failure
+  if (!samePage() || (tracked && !current)) return { ...intent, ...result }
+  trackManualRun({ ...intent, result }, foreground)
+  if (!result.ok && result.code === 'model_permission_unsupported') return { ...intent, ...result }
+  if (foreground && result.ok) await refreshFleetSchedules()
+  if (samePage() && state.histories[scheduleId]?.manualRun?.clientRequestId === intent.clientRequestId) {
+    await refreshFleetHistory(scheduleId)
+  }
+  return { ...intent, ...result }
 }
 
 export async function stopFleetRun(scheduleId: string, runId: string): Promise<FleetActionResult<ScheduleRun> | null> {

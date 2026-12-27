@@ -15,7 +15,7 @@ export function createConversationTurnLoader({
     runIds: readonly string[]) => Promise<TraceArchiveTurn[]>
 }): (conversation: Conversation, turns: readonly ConversationTurn[]) => Promise<Map<string, LoadedSessionTurn>> {
   return async (conversation, turns) => {
-    const groups = new Map<string, { sessionId: string; providerId: ProviderId; runIds: string[] }>()
+    const groups = new Map<string, { sessionId: string; binding: Conversation['bindings'][number]; runIds: string[] }>()
     for (const turn of turns) {
       if (!turn.archive) continue
       const binding = conversation.bindings.find((candidate) => candidate.id === turn.bindingId)
@@ -23,11 +23,12 @@ export function createConversationTurnLoader({
       const key = `${binding.id}\0${turn.archive.sessionId}`
       const group = groups.get(key)
       if (group) group.runIds.push(turn.runId)
-      else groups.set(key, { sessionId: turn.archive.sessionId, providerId: binding.providerId, runIds: [turn.runId] })
+      else groups.set(key, { sessionId: turn.archive.sessionId, binding, runIds: [turn.runId] })
     }
     const loaded = new Map<string, LoadedSessionTurn>()
     await Promise.all([...groups.values()].map(async (group) => {
-      const args = { cwd: conversation.cwd, sessionId: group.sessionId, userDataDir, providerId: group.providerId }
+      const { providerId, agentProfileId } = group.binding
+      const args = { cwd: conversation.cwd, sessionId: group.sessionId, userDataDir, providerId }
       let archiveTurns: TraceArchiveTurn[]
       try {
         archiveTurns = await readTurns(args, group.runIds)
@@ -35,18 +36,13 @@ export function createConversationTurnLoader({
         return
       }
       const context = { userDataDir }
-      const binding = conversation.bindings.find((candidate) => candidate.id === turns
-        .find((turn) => turn.archive?.sessionId === group.sessionId)?.bindingId)
-      const status = group.providerId === 'pi' || group.providerId === 'rotom'
-        ? await readPiTaskStatus({
-          userDataDir, providerId: group.providerId, agentProfileId: binding?.agentProfileId,
-          cwd: conversation.cwd, sessionId: group.sessionId
-        })
+      const status = providerId === 'pi' || providerId === 'rotom'
+        ? await readPiTaskStatus({ ...args, agentProfileId })
         : null
       for (const archiveTurn of archiveTurns) {
         applyPiTaskStatusToTurns([archiveTurn], status)
         const projected = mergeSessionTurns([], {
-          version: 3, cwd: conversation.cwd, sessionId: group.sessionId, providerId: group.providerId,
+          version: 3, cwd: conversation.cwd, sessionId: group.sessionId, providerId,
           turns: [archiveTurn]
         }, context)[0]
         if (projected) loaded.set(archiveTurn.runId, projected)

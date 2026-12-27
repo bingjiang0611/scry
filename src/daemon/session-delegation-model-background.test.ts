@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
 import { inspectTask, runRowById } from './session-delegation-model'
+import { QoderBackgroundTasks } from '../main/providers/qoder-messages'
+import { observeQoderBackground } from '../main/providers/qoder-background-wake'
 import { restartBackgroundNoteKey, storeRestartBackgroundNotes, takeRestartBackgroundNote } from './restart-background-note'
 
 const AT = 1_700_000_000_000
@@ -51,12 +53,12 @@ function effect(sink: EventSink, runId: string, step: string, extra: Record<stri
   } as never)
 }
 
-function world(): { sink: EventSink; userData: string } {
+function world(provider = 'claude'): { sink: EventSink; userData: string } {
   const userData = mkdtempSync(join(tmpdir(), 'scry-delegation-background-'))
   dirs.push(userData)
   const sink = EventSink.open({ userDataDir: userData, authorizedActors: [PEER] })
   expect(exec(sink, 'session.create', 'sess-a', { sessionKey: CALLER_SESSION, provider: 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
-  expect(exec(sink, 'session.create', 'sess-b', { sessionKey: TARGET_SESSION, provider: 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
+  expect(exec(sink, 'session.create', 'sess-b', { sessionKey: TARGET_SESSION, provider, profile: null, cwd: '/w' }).kind).toBe('accepted')
   expect(exec(sink, 'run.submit', 'submit-parent', {
     runId: CALLER_RUN,
     sessionKey: CALLER_SESSION,
@@ -75,11 +77,11 @@ function world(): { sink: EventSink; userData: string } {
   return { sink, userData }
 }
 
-function submitTask(sink: EventSink, runId: string): void {
+function submitTask(sink: EventSink, runId: string, provider = 'claude'): void {
   const payload = {
     runId,
     sessionKey: TARGET_SESSION,
-    provider: 'claude',
+    provider,
     profile: null,
     cwd: '/w',
     promptPreview: `task ${runId}`,
@@ -132,6 +134,40 @@ const unresolvedItem = {
 }
 
 describe('delegation background-loss evidence', () => {
+  it('keeps the Qoder answer when its session reader receives a later background completion', () => {
+    const { sink, userData } = world('qoder')
+    try {
+      const runId = 'task-1'
+      submitTask(sink, runId, 'qoder')
+      const tasks = new QoderBackgroundTasks()
+      tasks.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'bash', name: 'Bash', input: {} }] } })
+      tasks.observe({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'bash' }] },
+        tool_use_result: { kind: 'backgrounded', taskId: 'bg-1' } })
+      expect(tasks.pending).toBe(true)
+      let receive: (message: Record<string, unknown>) => void = () => {}
+      const wakes: string[][] = []
+      const watch = observeQoderBackground({
+        tasks, taskIds: ['bg-1'], onWake: item => wakes.push(item.taskIds),
+        subscribe: listener => { receive = listener; return () => { receive = () => {} } }
+      })
+      settleWithArchive(sink, userData, runId, [
+        { runId, stage: 'text', text: 'answer' },
+        { runId, stage: 'runtime:background_followup', runtimeMetadata: { source: 'qoder_answer_settled', pendingTaskIds: ['bg-1'] } },
+        { runId, stage: 'runtime:background_work', backgroundWork: { ...activeBackgroundWork, phase: 'inactive',
+          tasks: tasks.tasks.map(task => ({ ...task, status: 'unconfirmed' })) } }
+      ])
+      receive({ type: 'system', subtype: 'task_notification', task_id: 'bg-1', status: 'completed' })
+      expect(wakes).toEqual([['bg-1']])
+      watch.stop()
+      const snapshot = inspectTask(sink, runRowById(sink, runId)!, { includeText: true })
+      expect(snapshot.backgroundLost).toBe(false)
+      expect(snapshot.view).toMatchObject({ status: 'completed', result: { outcome: 'completed', text: 'answer' } })
+      expect(snapshot.result?.unavailableReason).toBeUndefined()
+    } finally {
+      sink.close()
+    }
+  })
+
   it('reports unresolved background work as unknown from the run archive alone', () => {
     const { sink, userData } = world()
     try {

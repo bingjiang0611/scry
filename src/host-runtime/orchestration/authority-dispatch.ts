@@ -73,11 +73,20 @@ export function buildSubmitCommandForAuthority(options: {
   const routing = parseIntentRouting(fallbackRunId, input.detail)
   const runId = input.runId ?? routing.canonicalRunId
   const preparedRealCwd = tryRealpath(routing.cwd)
-  const ordinal = sessionKey
-    ? (routing.ordinal ??
-      (routing.isConversationRun ? resolveTurnOrdinal?.(sessionKey, runId) : undefined) ??
-      sink.getNextTurnOrdinal(sessionKey))
-    : undefined
+  let ordinal: number | undefined
+  if (sessionKey) {
+    const next = sink.getNextTurnOrdinal(sessionKey)
+    ordinal = routing.ordinal
+    if (routing.isConversationRun && (ordinal === undefined || ordinal < next)) {
+      // A queued wake can consume a ledger slot without starting an App turn. Only
+      // move a live request forward when its own persisted turn proves the ordinal.
+      const stored = resolveTurnOrdinal?.(sessionKey, runId)
+      ordinal ??= stored
+      if (stored !== undefined && stored === ordinal && routing.canonicalRunId === runId &&
+          routing.sessionKey === sessionKey && !routing.queueBehindRunId) ordinal = Math.max(next, stored)
+    }
+    ordinal ??= next
+  }
   const detailBytes = input.detail ? Buffer.byteLength(input.detail, 'utf8') : 0
   let claimMode = input.claimMode ?? ('immediate' as const)
   let dispatchImmediately = false

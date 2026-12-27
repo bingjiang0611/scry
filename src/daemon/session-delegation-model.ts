@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync } from 'node:fs'
+import { lstatSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
@@ -7,7 +7,7 @@ import { grantExplicitlyRevoked } from '../host-runtime/orchestration/event-sink
 import { deliveryGateReads } from '../host-runtime/orchestration/session-messaging-gate'
 import { isTerminalRunLifecycle, TERMINAL_LIFECYCLE_SQL } from '../host-runtime/orchestration/run-transitions'
 import { DELEGATION_WAKE_COMMAND_PREFIX } from '../host-runtime/orchestration/run-metadata'
-import { DELEGATION_WAKE_REF_LIMIT, type RunLifecycleState, type RunProjectionRow } from '../host-runtime/orchestration/types'
+import { DELEGATION_WAKE_REF_LIMIT, type PreparedBody, type RunLifecycleState, type RunProjectionRow } from '../host-runtime/orchestration/types'
 import {
   backgroundWorkForRun,
   isActiveBackgroundTask,
@@ -22,7 +22,8 @@ import type {
   DelegationTaskStatus,
   DelegationTaskView
 } from '../shared/session-delegation-delivery'
-import { trustedOwnedParent } from '../main/transcript-archive-paths'
+import { traceArchiveTurnPath, trustedOwnedParent, type TraceArchive } from '../main/transcript-archive-paths'
+import { projectPiRunStatus } from '../main/pi-task-status-store'
 
 export const DELEGATION_WAKE_PREFIX = DELEGATION_WAKE_COMMAND_PREFIX
 export const DELEGATION_WAKE_REF_PREFIX = 'delegation:'
@@ -323,12 +324,13 @@ export function wakeRunsForParent(sink: EventSink, parentRunId: string): Delegat
     .all(parentRunId, `${DELEGATION_WAKE_PREFIX}%`) as DelegationRunRow[]
 }
 
-function wakeStoredBody(value: unknown): { storage: 'inline' | 'external'; sha256: string; bytes: number; inline?: string } | undefined {
+function storedBody(value: unknown, maxBytes: number): PreparedBody | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const raw = value as Record<string, unknown>
   if (raw.storage !== 'inline' && raw.storage !== 'external') return undefined
-  if (typeof raw.sha256 !== 'string' || typeof raw.bytes !== 'number' || raw.bytes < 0 || raw.bytes > WAKE_PROMPT_BODY_LIMIT) return undefined
-  if (raw.inline !== undefined && typeof raw.inline !== 'string') return undefined
+  if (typeof raw.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(raw.sha256)) return undefined
+  if (typeof raw.bytes !== 'number' || !Number.isSafeInteger(raw.bytes) || raw.bytes < 0 || raw.bytes > maxBytes) return undefined
+  if (raw.inline !== undefined && (raw.storage !== 'inline' || typeof raw.inline !== 'string')) return undefined
   return {
     storage: raw.storage,
     sha256: raw.sha256,
@@ -337,17 +339,19 @@ function wakeStoredBody(value: unknown): { storage: 'inline' | 'external'; sha25
   }
 }
 
-function readWakeStoredBody(sink: EventSink, value: unknown): string | undefined {
-  const body = wakeStoredBody(value)
+function readStoredBody(sink: EventSink, value: unknown, maxBytes: number): string | undefined {
+  const body = storedBody(value, maxBytes)
   if (!body) return undefined
-  if (body.storage === 'inline') {
-    if (typeof body.inline !== 'string') return undefined
-    const content = Buffer.from(body.inline, 'utf8')
-    if (content.byteLength !== body.bytes || sha256Hex(content) !== body.sha256) return undefined
-    return body.inline
-  }
-  if (!sink.bodyStore.hasExternalBody(body.sha256)) return undefined
   try {
+    if (body.storage === 'inline') {
+      if (body.inline === undefined || body.inline.length > body.bytes) return undefined
+    } else {
+      const path = sink.bodyStore.externalPath(body.sha256)
+      trustedOwnedParent(dirname(sink.handle.orchestrationDir), path, false)
+      const stat = lstatSync(path)
+      if (!stat.isFile() || stat.size !== body.bytes) return undefined
+    }
+    // The body store verifies both the digest and UTF-8 byte length.
     return sink.bodyStore.readBody(body).toString('utf8')
   } catch {
     return undefined
@@ -364,7 +368,7 @@ function readWakeSubmitBody(sink: EventSink, runId: string): string | undefined 
   if (!row?.payload) return undefined
   try {
     const payload = JSON.parse(row.payload) as { body?: unknown }
-    return readWakeStoredBody(sink, payload.body)
+    return readStoredBody(sink, payload.body, WAKE_PROMPT_BODY_LIMIT)
   } catch {
     return undefined
   }
@@ -380,11 +384,11 @@ function parseWakeRoute(text: string): Record<string, unknown> & { prompt: strin
 
 /** The projection can contain a newer body than the claimed start after the final ref check. */
 export function readWakeRoute(sink: EventSink, run: RunProjectionRow) {
-  const body = wakeStoredBody(run.body)
+  const body = storedBody(run.body, WAKE_PROMPT_BODY_LIMIT)
   if (!body) return undefined
   const text = body.storage === 'inline' && body.inline === undefined
     ? readWakeSubmitBody(sink, run.runId)
-    : readWakeStoredBody(sink, body)
+    : readStoredBody(sink, body, WAKE_PROMPT_BODY_LIMIT)
   if (!text || Buffer.byteLength(text) !== body.bytes || sha256Hex(text) !== body.sha256) return undefined
   return parseWakeRoute(text)
 }
@@ -395,7 +399,7 @@ function wakeEventText(
   type: string,
   payload: Record<string, unknown>
 ): { text: string; complete: boolean } | undefined {
-  const stored = readWakeStoredBody(sink, payload.body)
+  const stored = readStoredBody(sink, payload.body, WAKE_PROMPT_BODY_LIMIT)
     ?? (type === 'run.intent_recorded' ? readWakeSubmitBody(sink, runId) : undefined)
   if (stored) return { text: parseWakeRoute(stored)?.prompt ?? stored, complete: true }
   for (const field of ['userTextPreview', 'promptPreview']) {
@@ -894,72 +898,90 @@ export interface ResultContentRead {
   nextTextOffset?: number | null
 }
 
+function readArchiveResult(
+  sink: EventSink,
+  runId: string,
+  ref: string,
+  includeText: boolean,
+  ledgerRunId = runId
+): ResultContentRead {
+  const unavailable = { backgroundActive: 0, backgroundUnresolved: false, unavailableReason: 'result_body_unavailable' }
+  const path = insideUserData(dirname(sink.handle.orchestrationDir), ref)
+  if (!path) return { ...unavailable, unavailableReason: 'result_body_path_rejected' }
+  try {
+    const stat = lstatSync(path)
+    if (!stat.isFile() || stat.size > ARCHIVE_MAX_BYTES) return unavailable
+    const archive = JSON.parse(readFileSync(path, 'utf8')) as Partial<TraceArchive> | null
+    if (!Array.isArray(archive?.turns)) return unavailable
+    const turn = archive.turns.find(candidate => candidate?.runId === runId)
+    if (!turn || !Array.isArray(turn.items)) return unavailable
+    const items = ownedTurnItems({ items: turn.items }, runId)
+    if (items.length === 0 && turn.items.length > 0) return unavailable
+    const latest = latestBackgroundWork(items as Array<{ backgroundWork?: BackgroundWork }>)
+    let scoped = latest && backgroundWorkForRun(latest, runId)
+    if (scoped && (scoped.providerId === 'pi' || scoped.providerId === 'rotom')) {
+      const run = sink.getRun(ledgerRunId)
+      const { providerId, sessionId, cwd } = archive
+      const userDataDir = dirname(sink.handle.orchestrationDir)
+      if (run && providerId === scoped.providerId && providerId === run.provider && cwd && cwd === run.cwd &&
+          sessionId && (!archive.externalSessionId || archive.externalSessionId === sessionId) &&
+          (turn.agentProfileId ?? null) === run.profile &&
+          path === traceArchiveTurnPath(userDataDir, cwd, sessionId, providerId, turn)) {
+        scoped = projectPiRunStatus({ userDataDir, providerId, cwd, sessionId, agentProfileId: run.profile }, runId, scoped)
+      }
+    }
+    const backgroundActive = scoped?.tasks.filter(isActiveBackgroundTask).length ?? 0
+    // Qoder marks the foreground monitor's rows unconfirmed even when the
+    // session keeps watching. Only its explicit loss event proves a disconnect.
+    const lost = !backgroundActive && (scoped?.providerId === 'pi' || scoped?.providerId === 'rotom') && scoped.tasks.some(task =>
+      task.state === 'lost' || task.state === 'unknown' || task.status === 'unconfirmed')
+    return {
+      backgroundActive,
+      backgroundUnresolved: Boolean(lost) || items.some(item => item.stage === 'runtime:background_unresolved'),
+      ...(includeText ? { text: traceItemsText(items) } : {})
+    }
+  } catch {
+    return unavailable
+  }
+}
+
+function resultForRun(sink: EventSink, runId: string, includeText: boolean): ResultContentRead {
+  const contentRef = sink.getTurnByRunId(runId)?.contentRef
+  const unavailable = { backgroundActive: 0, backgroundUnresolved: false, unavailableReason: 'result_body_unavailable' }
+  if (!contentRef) return unavailable
+  if (!contentRef.trimStart().startsWith('{')) return readArchiveResult(sink, runId, contentRef, includeText)
+
+  // The recorder keeps the exact reply in the body store. A linked archive
+  // contributes live background status only, never a replacement answer.
+  let background: ResultContentRead = { backgroundActive: 0, backgroundUnresolved: false }
+  try {
+    const body = JSON.parse(contentRef) as { backgroundArchive?: { path?: unknown; runId?: unknown } }
+    const ref = body.backgroundArchive
+    if (ref !== undefined) {
+      if (typeof ref?.path !== 'string' || typeof ref.runId !== 'string' || !ref.runId ||
+          (ref.runId !== runId && ref.runId !== sink.getRun(runId)?.appRunId)) {
+        return { ...unavailable, backgroundUnresolved: true }
+      }
+      background = readArchiveResult(sink, ref.runId, ref.path, false, runId)
+      if (background.unavailableReason) return { ...background, backgroundUnresolved: true }
+    }
+    if (!includeText) return background
+    const text = readStoredBody(sink, body, ARCHIVE_MAX_BYTES)
+    return text === undefined ? { ...unavailable, ...background } : { ...background, text }
+  } catch {
+    return unavailable
+  }
+}
+
 export function readResultContent(
   sink: EventSink,
   runId: string,
   opts: { includeText?: boolean; maxChars?: number; textOffset?: number } = {}
 ): ResultContentRead {
-  const turn = sink.getTurnByRunId(runId)
-  const contentRef = turn?.contentRef ?? undefined
-  let backgroundActive = 0
-  let backgroundUnresolved = false
-  let rawText: string | undefined
-  let unavailableReason: string | undefined
-  if (!contentRef) {
-    unavailableReason = 'result_body_unavailable'
-  } else {
-    const userDataDir = dirname(sink.handle.orchestrationDir)
-    const filePath = insideUserData(userDataDir, contentRef)
-    if (!filePath) {
-      unavailableReason = 'result_body_path_rejected'
-    } else if (!existsSync(filePath)) {
-      unavailableReason = 'result_body_unavailable'
-    } else {
-      try {
-        const stat = lstatSync(filePath)
-        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > ARCHIVE_MAX_BYTES) {
-          unavailableReason = 'result_body_unavailable'
-        } else {
-          const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            const record = parsed as Record<string, unknown>
-            // Only the turn that names this run is authoritative; a missing match is unavailable evidence.
-            const turnRecord = Array.isArray(record.turns)
-              ? (record.turns as unknown[]).find((candidate): candidate is Record<string, unknown> =>
-                  Boolean(candidate) && typeof candidate === 'object' && !Array.isArray(candidate) &&
-                  (candidate as Record<string, unknown>).runId === runId
-                )
-              : undefined
-            if (turnRecord) {
-              const items = ownedTurnItems(turnRecord, runId)
-              backgroundUnresolved = items.some((item) => item.stage === 'runtime:background_unresolved')
-              const latest = latestBackgroundWork(items as Array<{ backgroundWork?: BackgroundWork }>)
-              if (latest) {
-                const scoped = backgroundWorkForRun(latest, runId)
-                backgroundActive = scoped.tasks.filter(isActiveBackgroundTask).length
-              }
-              // A matched turn whose items all belong to other runs, or whose items field is missing or
-              // malformed, is unavailable evidence; only an explicit empty array is an empty body.
-              const rawItems = turnRecord.items
-              if (Array.isArray(rawItems) && (items.length > 0 || rawItems.length === 0)) {
-                if (opts.includeText === false) return { backgroundActive, backgroundUnresolved }
-                rawText = traceItemsText(items)
-              }
-            }
-          }
-          if (rawText === undefined) unavailableReason = 'result_body_unavailable'
-        }
-      } catch {
-        rawText = undefined
-        backgroundActive = 0
-        backgroundUnresolved = false
-        unavailableReason = 'result_body_unavailable'
-      }
-    }
-  }
-  if (rawText === undefined) {
-    return { unavailableReason, backgroundActive, backgroundUnresolved }
-  }
+  const content = resultForRun(sink, runId, opts.includeText !== false)
+  if (content.text === undefined) return content
+  const { backgroundActive, backgroundUnresolved } = content
+  let rawText = content.text
   const sourceTruncated = rawText.length > RESULT_BODY_LIMIT
   if (sourceTruncated) {
     let limit = RESULT_BODY_LIMIT
@@ -1099,6 +1121,9 @@ export function inspectTask(
     resultRow = ownRow
     resultVersion = terminal?.seq ?? ownRow.rev_seq
   }
+  const claimedResultKey = resultRow ? resultRefKey(row.run_id, resultVersion) : undefined
+  const resultClaimed = Boolean(claimedResultKey && claimReceipt(sink, claimedResultKey))
+  const withheld = !resultClaimed && (revoked || Boolean(takeover))
   let backgroundActive = 0
   let backgroundLost = false
   let resultText: string | undefined
@@ -1107,7 +1132,7 @@ export function inspectTask(
   let nextTextOffset: number | null = null
   if (resultRow) {
     const content = readResultContent(sink, resultRow.run_id, {
-      includeText: opts.includeText === true,
+      includeText: opts.includeText === true && !withheld,
       maxChars: opts.maxChars ?? 8000,
       textOffset: opts.textOffset ?? 0
     })
@@ -1121,12 +1146,9 @@ export function inspectTask(
     if (content.unavailableReason) resultUnavailable = content.unavailableReason
     if (backgroundLost) resultUnavailable = 'background_unresolved'
   }
-  const claimedResultKey = resultRow ? resultRefKey(row.run_id, resultVersion) : undefined
-  const resultClaimed = Boolean(claimedResultKey && claimReceipt(sink, claimedResultKey))
   let status: DelegationTaskStatus
   let waitingFor: DelegationTaskView['waitingFor'] = 'none'
-  if (revoked && !resultClaimed) status = 'revoked'
-  else if (takeover && !resultClaimed) status = 'taken_over'
+  if (withheld) status = revoked ? 'revoked' : 'taken_over'
   else if (blockers.length > 0) status = 'blocked'
   else if (activeWork.length > 0) {
     status = 'waiting'

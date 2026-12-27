@@ -22,6 +22,11 @@
 
 ## 怎么验证
 
+- 用 `orchestration-authority-delegation.test.ts` 保持 Pi 和 Rotom 原归档不变，让完成或失联状态晚到。核对后台任务所属的 Provider、配置、目录、会话、发起运行与尝试。完成时只排一次回报，失联时明确标为未知。
+- `pi-task-status-store.test.ts` 覆盖同一原生会话号在不同 Profile 间复用。带 Profile 的读取只返回该 Profile 的任务，后一次写入不改变其他运行的归属。
+- 用 `conversation-turn-history.test.ts` 在同一页读取旧 Pi 和新 Rotom 两轮。即使复用原生会话号，迟到的结果也只更新相应绑定的任务。
+- Qoder 把后台任务交给会话继续监听时，前台快照也会出现 `unconfirmed`。用 `session-delegation-model-background.test.ts` 区分正常交接和明确的 `runtime:background_unresolved`，核对迟到的完成通知只唤醒一次。
+
 - 核对紧凑卡片的浅色和深色模式。分别在默认与系统减少动态效果时检查，等卡片继承的颜色过渡结束，再读背景、前景、键盘焦点与窄窗溢出。
 
 - 单测：`npx vitest run src/renderer/components/BackgroundWorkPanel.rotom.test.tsx src/renderer/components/background-work.test.tsx src/renderer/background-notices.test.ts src/renderer/components/BackgroundNotices.test.tsx src/renderer/constants/ipc-error-copy.test.ts src/renderer/hooks/useBackgroundServiceNotice.test.ts src/main/background-task-control.test.ts src/daemon/agent-wake-background.test.ts src/main/providers/pi-background-wake.integration.test.ts src/main/providers/pi-run-diagnostics.integration.test.ts src/main/providers/pi-task-private-notify.test.ts src/main/providers/pi-task-state.test.ts src/main/providers/pi-session-observer.test.ts src/main/providers/pi-session-tracking.test.ts src/main/providers/pi-task-clock.test.ts`；跨仓协议设置 `ROTOM_PROTOCOL_FIXTURES` 后跑 `src/main/providers/pi-rotom-dual.integration.test.ts`，须确认实际执行而非 skip。

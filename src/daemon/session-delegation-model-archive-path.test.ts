@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
+import { createRecorderEvidenceFinder } from '../host-runtime/orchestration/recorder-evidence'
 import { inspectTask, readResultContent, runRowById } from './session-delegation-model'
 
 const AT = 1_700_000_000_000
@@ -132,6 +133,107 @@ const activeBackgroundWork = {
   coverage: 'partial',
   taskStop: 'unavailable'
 }
+
+describe('delegation replies stored as recorder bodies', () => {
+  it.each(['active', 'unresolved', 'foreign'] as const)('checks background evidence alongside an exact assistant reply (%s)', status => {
+    const { sink, userData } = world()
+    try {
+      const runId = 'task-with-background'
+      submitTask(sink, runId)
+      const file = join(userData, 'trace-archive-turns-v1', 'claude', 'cwd-' + sha256Hex('/w'),
+        'sid-' + sha256Hex('example'), 'turn-' + sha256Hex('run\0' + runId) + '.json')
+      const itemOwner = status === 'foreign' ? 'other-run' : runId
+      const publish = (items: unknown[]) => writeArchive(file, JSON.stringify({ turns: [{
+        runId, done: true, items, turnEvidence: { assistant: {
+          status: 'available', quality: 'exact', value: { text: 'exact reply' }
+        } }
+      }] }))
+      publish([
+        { runId, kind: 'model', stage: 'text', text: 'intermediate' },
+        { runId: itemOwner, stage: 'runtime:background_work', backgroundWork: activeBackgroundWork },
+        ...(status === 'active' ? [] : [{ runId: itemOwner, stage: 'runtime:background_unresolved' }])
+      ])
+      const evidence = createRecorderEvidenceFinder(userData, sink)(runId)
+      expect(evidence?.contentRef).toBeTruthy()
+      settleWithContentRef(sink, runId, evidence!.contentRef!)
+      const inspect = (includeText: boolean) => inspectTask(sink, runRowById(sink, runId)!, { includeText }).view
+      for (const includeText of [false, true]) {
+        const view = inspect(includeText)
+        if (status === 'active') {
+          expect(view).toMatchObject({ status: 'waiting', waitingFor: 'background', backgroundActive: 1 })
+          expect(view.result).toBeUndefined()
+        } else if (status === 'unresolved') {
+          expect(view).toMatchObject({ status: 'unknown', result: { outcome: 'unknown', unavailableReason: 'background_unresolved' } })
+        } else {
+          expect(view).toMatchObject({ status: 'completed', backgroundActive: 0 })
+        }
+        expect(view.result?.text).toBe(includeText && status !== 'active' ? 'exact reply' : undefined)
+      }
+      if (status === 'active') {
+        rmSync(file)
+        expect(inspect(true)).toMatchObject({ status: 'unknown', result: { unavailableReason: 'background_unresolved' } })
+        publish([{ runId, stage: 'runtime:background_work', backgroundWork: { ...activeBackgroundWork, tasks: [] } }])
+        expect(inspect(true)).toMatchObject({ status: 'completed', result: { text: 'exact reply' } })
+      }
+    } finally {
+      sink.close()
+    }
+  })
+
+  it.each(['inline', 'external'])('reads a verified %s reply by run and pages without splitting a character', storage => {
+    const { sink } = world()
+    try {
+      const answer = 'a😀' + '界'.repeat(storage === 'external' ? 25000 : 3)
+      const body = sink.bodyStore.prepareBody(answer)
+      expect(body.storage).toBe(storage)
+      submitTask(sink, 'task-1')
+      settleWithContentRef(sink, 'task-1', JSON.stringify(body))
+      const first = readResultContent(sink, 'task-1', { maxChars: 2 })
+      expect(first).toMatchObject({ text: 'a', nextTextOffset: 1, textTruncated: true })
+      const next = readResultContent(sink, 'task-1', { textOffset: first.nextTextOffset!, maxChars: 1 })
+      expect(next).toMatchObject({ text: '😀', nextTextOffset: 3 })
+      const rest = readResultContent(sink, 'task-1', { textOffset: next.nextTextOffset! })
+      expect(first.text! + next.text! + rest.text!).toBe(answer)
+      expect(rest.nextTextOffset).toBeNull()
+      expect(readResultContent(sink, 'task-1', { includeText: false }).text).toBeUndefined()
+      expect(readResultContent(sink, 'unrelated').text).toBeUndefined()
+    } finally {
+      sink.close()
+    }
+  })
+
+  it('does not turn missing, damaged or redirected references into delegated answers', () => {
+    const { sink, root } = world()
+    try {
+      const valid = sink.bodyStore.prepareBody('EXACT')
+      const external = sink.bodyStore.prepareBody('OTHER', true)
+      const outside = join(root, 'outside')
+      writeFileSync(outside, 'OTHER')
+      const leaf = sink.bodyStore.externalPath(external.sha256)
+      rmSync(leaf)
+      symlinkSync(outside, leaf)
+      const bad = [
+        { ...valid, bytes: valid.bytes + 1 },
+        { ...valid, inline: 'WRONG' },
+        { ...valid, storage: 'unknown' },
+        { storage: 'inline', sha256: valid.sha256, bytes: valid.bytes },
+        { storage: 'external', sha256: valid.sha256, bytes: valid.bytes },
+        { ...external, inline: 'OTHER' },
+        external
+      ]
+      for (const [i, value] of bad.entries()) {
+        const runId = 'task-bad-' + i
+        submitTask(sink, runId)
+        settleWithContentRef(sink, runId, JSON.stringify(value))
+        const response = readResultContent(sink, runId)
+        expect(response.text).toBeUndefined()
+        expect(response.unavailableReason).toBeDefined()
+      }
+    } finally {
+      sink.close()
+    }
+  })
+})
 
 describe('delegation result archive path boundary', () => {
   it('reads a nested archive inside canonical userData', () => {

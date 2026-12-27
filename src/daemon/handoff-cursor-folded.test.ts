@@ -100,6 +100,36 @@ function rewinding(sink: EventSink): ReturnType<typeof createCheckpointService> 
 }
 
 describe('F: checkpoint and rewind cursor correction resolves a folded legacy binding', () => {
+  it.each(['unknown', 'provider', 'profile', 'native session'] as const)(
+    'does not advance the retained cursor over a turn with different delivery evidence (%s)', mismatch => {
+      const { sink } = open()
+      try {
+        const binding = { provider: 'codex', profile: '', nativeSessionId: 'kept', cwd }
+        const sessionKey = 'conversation'
+        setupFoldedConversation(sink, { conversation: sessionKey, ...binding, bindingProfile: '' })
+        const runId = 'other'
+        expect(sink.execute(command('run.submit', 'other-submit', {
+          runId, sessionKey, cwd, provider: mismatch === 'provider' ? 'qoder' : binding.provider,
+          profile: mismatch === 'profile' ? 'other-profile' : '', claimMode: 'immediate'
+        })).kind).toBe('accepted')
+        expect(sink.execute(command('run.effect_result', 'dispatch-other', { runId, step: 'admitted_and_dispatched' })).kind)
+          .toBe('accepted')
+        if (mismatch === 'native session') {
+          expect(sink.execute(command('run.effect_result', 'bind-other', {
+            runId, step: 'session_bound', nativeSessionId: 'other-native'
+          })).kind).toBe('accepted')
+        }
+        expect(sink.execute(command('run.effect_result', 'settle-other', {
+          runId, step: 'settled', delivery: mismatch === 'unknown' ? 'unknown' : 'accepted'
+        })).kind).toBe('accepted')
+        expect(sink.getTurnByRunId(runId)?.ordinal).toBe(3)
+        correctHandoffSynced(sink.handle.db, { ...binding, sessionKey, syncedThroughOrdinal: 4 })
+        correctSessionHandoffCursor(sink, sessionKey, { discardFromOrdinal: 4 })
+        expect(readHandoffSynced(sink.handle.db, binding)).toBe(2)
+      } finally { sink.close() }
+    }
+  )
+
   it('moves the cursor back after a file rollback and keeps it after restart', async () => {
     const { sink, userData } = open()
     try {

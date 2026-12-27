@@ -725,6 +725,28 @@ describe('fleet schedule actions', () => {
     expect(fleetSnapshot().histories.sch_1.runs).toEqual([])
   })
 
+  it('shares one launch receipt across overlapping actions on the same plan and admits a later retry', async () => {
+    const inFlight = deferred()
+    request.mockReturnValueOnce(inFlight.promise)
+    const first = runFleetScheduleNow('sch_1')
+    const second = runFleetScheduleNow('sch_1')
+    const sent = payloads('schedule.run')
+    const original = sent[0].clientRequestId
+    expect(fleetSnapshot().busy['run:sch_1']).toBe(true)
+    inFlight.reject(new Error('lost reply'))
+    const [a, b] = await Promise.all([first, second])
+    expect(sent).toHaveLength(1)
+    expect(a).toMatchObject({ ok: false, clientRequestId: original, error: 'lost reply' })
+    expect(b).toEqual(a)
+    expect(fleetSnapshot().manualRun?.clientRequestId).toBe(original)
+    expect(fleetSnapshot().busy['run:sch_1']).toBeUndefined()
+
+    request.mockRejectedValueOnce(new Error('later attempt'))
+    const later = await runFleetScheduleNow('sch_1')
+    expect(later.clientRequestId).not.toBe(original)
+    expect(payloads('schedule.run')).toHaveLength(2)
+  })
+
   it('does not refresh a new host or release its busy button when an older launch settles', async () => {
     const previous = deferred()
     request.mockReturnValueOnce(previous.promise)

@@ -34,6 +34,7 @@
 - 用隔离模拟器跑 `ComposerDeadEndUITests`、`ContinuityUITests` 和 `ConversationUITests` 的输入场景。核对打开目录后能看到下一层，选模型保留正文，离线状态只提示未连接，发送按钮不可用。
 - `testKeyboardAndModelControlsPreserveDraft` 在点击收起后等待系统键盘消失，限定 1 秒。收起后和选完模型后都要核对两行草稿全文，选择模型不能让键盘重新出现。
 - `testHistoryIsCompleteByScrollingWithoutDisclosure` 只在文字进入会话滚动区后检查可点击性。24 次滑动内必须看到全部 8 个标记，并比对整条长输入。
+- `testMarkdownTableInLiveOutputAndHistory` 在实时和历史页各左滑一次。应用空闲时表格可能仍在减速，最多等 2 秒核对首列确实左移、末列标题和正文均可点击。只右滑一次并核对首列恢复，不重复手势。
 - 在新会话输入一段草稿，收起键盘再打开侧栏。辅助功能只能访问前台控件。点「新建会话」后，搜索框应退出，键盘回到原草稿。拖动侧栏时不能误触创建。
 - `ReaderPositionUITests` 覆盖辅助字号下的当前会话和历史页、长回复续发和长历史末尾。向上阅读时展开思考过程不能把位置抢回底部，主动续发后应看见新回复。`HomeUITests` 手动下拉使用调试夹具暂停本机目录缓存写入，放行前不能显示成功，放行后核对提示出现并消失。
 - 同一个 Profile 从项目 A 切到 B，分别在 B 读取完成前后返回 A。项目列表命中缓存时也应只看到 A 的斜杠命令，核实放回后可以向 A 续发。 检查切换目录、移除 Profile、迟到的命令读取和错误。命令、加载状态与错误只能出现在匹配的目录、Provider 和 Profile。
