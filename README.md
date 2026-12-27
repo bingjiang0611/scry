@@ -11,8 +11,16 @@ Scry 是一个本地优先的 AI coding agent 观测与治理桌面应用。它�
 - 在本机托管会话的右侧面板中打开 **＋ → Artifacts**，查看设计画板、交互网页、Markdown 和图片。
 - 汇总 token、cost、duration、tool/MCP 调用与文件读写足迹。
 - 提供对话、会话纵览、账单卫士、MCP 信任、跨会话分析和诊断视图。
-- 通过 Provider adapter 接入 Claude、Codex、Qoder、OpenCode 和 Pi；各 Provider 的可用能力取决于本机 CLI/SDK 与登录状态。
+- 通过 Provider adapter 接入 Claude、Codex、Qoder、OpenCode、Pi、Rotom 和 Antigravity。可用能力取决于本机安装与登录状态。
 - 独立的 `scry-turn-recorder` CLI 已迁至独立仓库 [`bingjiang0611/scry-turn-recorder`](https://github.com/bingjiang0611/scry-turn-recorder)；它和 App 互不依赖。
+
+## 在项目里安排工作
+
+点项目名，回到这个项目的**主对话**。箭头只展开或收起会话列表，`+` 仍用来开普通会话。点已有会话可直接续聊。主对话和普通会话分别保存草稿，打开项目不会启动模型。
+
+在主对话里可以说「请分别排查 iOS 滚动、定时任务和 Rotom 的问题。能独立验证的分开做，遇到需要我决定的事告诉我。」有会话工具权限的 Agent 可以直接回答或分派工作。任务列表优先显示需要处理的事项。点进去可查看执行对话、直接追问或处理提问。批准仍针对具体操作。
+
+桌面端和配对的 iPhone 连接同一台执行机、打开同一个项目时，共用这段对话。执行机需要保持在线。当前 Claude 适配器不接入 Scry 会话工具。需要分派时，选择已配置且支持会话工具的 Agent，例如 Codex。旧主机不支持时，请先更新主机。
 
 ## 定时任务（Fleet）
 
