@@ -1,12 +1,63 @@
 import { describe, expect, it } from 'vitest'
 import type { ConversationPage } from '@shared/conversation-api'
 import type { ActiveRun } from '@shared/trace'
-import { missingConversationTurns, projectConversationTurns } from './conversation-turn-projection'
+import {
+  conversationTraceRunId, conversationLiveRun, canAnswerConversationQuestion,
+  missingConversationTurns, projectConversationTurns
+} from './conversation-turn-projection'
 
 const pageTurn = (runId: string, extra: Partial<ConversationPage['turns'][number]> = {}): ConversationPage['turns'][number] => ({
   ordinal: 1, runId, bindingId: 'binding', providerId: 'codex', commandId: `command-${runId}`,
   delivery: { status: 'pending' }, ...extra
 }) as ConversationPage['turns'][number]
+
+describe('live ownership of a promoted or delegated conversation turn', () => {
+  const owner = { id: 'child', cwd: '/repo' }
+  const page: ConversationPage = {
+    summary: { ...owner, activeRunId: 'ledger', title: 'child', revision: 1, turnCount: 1 },
+    bindings: [], projection: { sessionKey: owner.id, revSeq: 2 },
+    turns: [pageTurn('app', { commandId: 'ledger', submittedPrompt: 'work' })]
+  }
+  const question = { runId: 'app', questionId: 'q', questions: [] }
+  const run: ActiveRun = { runId: 'app', conversationId: owner.id, cwd: owner.cwd, userText: 'work', items: [], done: false,
+    pendingQuestions: [question] }
+
+  it('subscribes and renders by App run ID while preserving the ledger ID for host actions', () => {
+    const id = conversationTraceRunId(page, owner)
+    expect(id).toBe('app')
+    expect(page.summary.activeRunId).toBe('ledger')
+    const live = conversationLiveRun(owner, id, run)
+    expect(live?.pendingQuestions).toEqual([question])
+    expect(canAnswerConversationQuestion(live, question)).toBe(true)
+    expect(projectConversationTurns({ pageTurns: page.turns, activeRunId: id, live, cwd: owner.cwd }))
+      .toMatchObject([{ runId: 'app', userText: 'work', done: false }])
+    expect(missingConversationTurns(page.turns, id, live)).toEqual([])
+    expect(conversationTraceRunId({ ...page, summary: { ...page.summary, activeRunId: 'app' } }, owner)).toBe('app')
+    expect(conversationLiveRun(owner, id, { ...run, cwd: undefined })).toBeDefined()
+  })
+
+  it('never chooses an unrelated or ambiguous pending turn or a settled command', () => {
+    expect(conversationTraceRunId(page, { ...owner, id: 'parent' })).toBeUndefined()
+    expect(conversationTraceRunId(page, { ...owner, cwd: '/other' })).toBeUndefined()
+    expect(conversationTraceRunId({ ...page, projection: { sessionKey: 'other', revSeq: 1 } }, owner)).toBeUndefined()
+    expect(conversationTraceRunId({ ...page, turns: [pageTurn('other')] }, owner)).toBeUndefined()
+    expect(conversationTraceRunId({ ...page, turns: [...page.turns, pageTurn('ledger')] }, owner)).toBeUndefined()
+    expect(conversationTraceRunId({ ...page, turns: [pageTurn('app', {
+      commandId: 'ledger', delivery: { status: 'unknown', reason: 'lost' }
+    })] }, owner)).toBeUndefined()
+  })
+
+  it('rejects stale questions and foreign or unowned snapshots, even with the same question ID', () => {
+    for (const other of [{ runId: 'old' }, { conversationId: 'sibling' }, { conversationId: undefined }, { cwd: '/other' }]) {
+      expect(conversationLiveRun(owner, 'app', { ...run, ...other })).toBeUndefined()
+    }
+    expect(conversationLiveRun(owner, undefined, run)).toBeUndefined()
+    expect(canAnswerConversationQuestion(run, { ...question, runId: 'ledger' })).toBe(false)
+    expect(canAnswerConversationQuestion({ ...run, done: true }, question)).toBe(false)
+    expect(canAnswerConversationQuestion({ ...run, pendingQuestions: [] }, question)).toBe(false)
+    expect(canAnswerConversationQuestion({ ...run, pendingQuestions: [{ ...question, runId: 'other' }] }, question)).toBe(false)
+  })
+})
 
 describe('conversation timeline projection', () => {
   it('shows a running turn whose live stream has not answered as running, with the submitted prompt', () => {

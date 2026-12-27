@@ -47,6 +47,7 @@ export function isProjectChatHistoryQuery(value: unknown): value is ProjectChatH
 export interface ProjectChatTask {
   taskId: string
   parentRunId: string
+  historyRevision?: number
   title: string
   status: DelegationTaskView['status'] | 'pending'
   conversationId?: string
@@ -61,6 +62,7 @@ export interface ProjectChatTask {
 export interface ProjectChatSnapshot {
   cwd: string
   rootId: string
+  historyRevision?: number
   delegationDisabled?: true
   providerId?: ProviderId
   agentProfileId?: string

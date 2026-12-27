@@ -188,6 +188,7 @@ describe('a daemon conversation delegates through its injected MCP session tools
       expect(JSON.stringify(remote)).not.toContain(PARENT_SECRET)
       expect(JSON.stringify(remote)).not.toContain('schedules-check')
       const detail = await peer({ op: 'projectHistory', cwd, rootId, conversationId: schedules.sessionKey })
+      expect(remote.tasks.find(task => task.taskId === schedules.taskId)?.historyRevision).toBeGreaterThan(0)
       expect(detail.page).toMatchObject({ turns: [{ items: [{ kind: 'output', text: 'codex side chat reply: schedules-check' }] }] })
       expect(JSON.stringify(detail)).not.toContain(PARENT_SECRET)
       const blocker = await callMcp(endpoint, 'scry_session_wait', { taskId: ios.taskId, timeoutMs: 10_000 })

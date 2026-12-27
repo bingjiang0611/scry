@@ -1,6 +1,35 @@
-import type { ConversationPage } from '@shared/conversation-api'
+import type { ConversationPage, ConversationSummary } from '@shared/conversation-api'
 import type { ActiveRun } from '@shared/trace'
 import type { Turn } from './format'
+
+type ConversationOwner = Pick<ConversationSummary, 'id' | 'cwd'>
+
+/** A promoted or delegated command carries the host's ledger ID. Only the
+ * matching pending turn on this page can name its App trace and questions. */
+export function conversationTraceRunId(page: ConversationPage | undefined, owner: ConversationOwner): string | undefined {
+  if (!page || page.summary.id !== owner.id || page.summary.cwd !== owner.cwd ||
+      (page.projection && page.projection.sessionKey !== owner.id) || page.summary.archivedAt || page.summary.deletion) return
+  const active = page.summary.activeRunId
+  if (!active) return
+  const matches = page.turns.filter(turn => turn.delivery.status === 'pending' &&
+    (turn.runId === active || turn.commandId === active))
+  return matches.length === 1 ? matches[0].runId : undefined
+}
+
+export function conversationLiveRun(
+  owner: ConversationOwner, traceRunId: string | undefined, run: ActiveRun | undefined
+): ActiveRun | undefined {
+  if (!traceRunId || !run || run.runId !== traceRunId || run.conversationId !== owner.id ||
+      (run.cwd !== undefined && run.cwd !== owner.cwd)) return
+  return run
+}
+
+export function canAnswerConversationQuestion(
+  live: ActiveRun | undefined, response: { runId: string; questionId: string }
+): boolean {
+  return Boolean(live && !live.done && !live.providerSettled && live.runId === response.runId &&
+    live.pendingQuestions?.some(question => question.runId === response.runId && question.questionId === response.questionId))
+}
 
 export function unconfirmedDeliveryReason(turn: ConversationPage['turns'][number]): string | undefined {
   if (turn.delivery.status === 'unknown') return turn.delivery.reason

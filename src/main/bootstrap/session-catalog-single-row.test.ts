@@ -1,10 +1,14 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createOrchestrationCatalogAccess } from '../../daemon/orchestration-catalog-access'
+import { canonicalJson, sha256Hex } from '../../host-runtime/orchestration/canonical-json'
+import { EventSink } from '../../host-runtime/orchestration/event-sink'
 import type { AgentDataUpdated, AgentStartRequest } from '../../shared/runtime'
 import type { ManagedConversationStart } from '../conversation-service'
+import { createDelegatedConversation } from '../conversation-lifecycle'
 import type { ProviderRegistry } from '../providers/registry'
 import { createProjectStore, createRecentFoldersStore } from '../app-store'
 import { createSessionCatalog } from './session-catalog'
@@ -23,7 +27,8 @@ async function fixture() {
   receipts.userData = userData
   const projectStore = createProjectStore(userData)
   projectStore.remember(cwd)
-  const catalog = createSessionCatalog({
+  const makeCatalog = (projection?: Parameters<typeof createSessionCatalog>[0]['projection']) => createSessionCatalog({
+    projection,
     recentStore: () => createRecentFoldersStore(userData),
     projectStore: () => projectStore,
     userDataDir: userData,
@@ -47,13 +52,63 @@ async function fixture() {
     homeDir: root,
     resolveKnownProjectDirectory: (input) => input
   })
-  return { root, userData, cwd, catalog }
+  return { root, userData, cwd, catalog: makeCatalog(), makeCatalog }
 }
 
 describe('new managed conversations show as one sidebar row', () => {
   let current: Awaited<ReturnType<typeof fixture>>
   beforeEach(async () => { current = await fixture() })
   afterEach(async () => { await rm(current.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) })
+
+  it.each(['main', 'delegated'])('hides the %s project alias when a queued intent replaces the last run', async role => {
+    const { cwd, userData, makeCatalog } = current
+    const sink = EventSink.open({ userDataDir: userData, fullfsync: false })
+    try {
+      const projection = createOrchestrationCatalogAccess(() => sink)
+      const catalog = makeCatalog(projection)
+      const store = catalog.conversationStore()
+      const main = await store.openProjectMain(cwd)
+      const ordinary = await store.create(cwd)
+      const runId = randomUUID()
+      const owner = role === 'main' ? main : (await createDelegatedConversation(store, {
+        id: randomUUID(), cwd, title: 'same title',
+        delegation: {
+          taskId: runId, parentSessionKey: main.id, parentRunId: randomUUID(), commandId: randomUUID(),
+          intentHash: hash('delegated request'), providerId: 'codex', agentProfileId: null, permissionMode: 'default'
+        }
+      })).conversation
+      await store.begin(owner.id, {
+        expectedRevision: 0, commandId: 'command-project', runId,
+        target: { providerId: 'codex', continuationKey: 'identity-a' },
+        payloadHash: hash('same title'), items: [], selectedItems: [], firstQuestion: 'same title'
+      })
+      const submit = (id: string, claimMode: 'immediate' | 'queued') => {
+        const payload = { runId: id, sessionKey: owner.id, cwd, provider: 'codex', profile: null, claimMode,
+          dispatchImmediately: claimMode === 'immediate', isConversationRun: true }
+        expect(sink.execute({
+          type: 'run.submit', commandId: 'submit-' + id, actor: 'system', scope: 'local', at: Date.now(),
+          payload, payloadSha256: sha256Hex(canonicalJson(payload))
+        }).kind).toBe('accepted')
+      }
+      submit(runId, 'immediate')
+      const base = { cwd, providerId: 'codex' as const, runtimeProvider: 'codex_cli' as const, prompt: 'same title' }
+      catalog.appSessionStore().record({ ...base, runId, externalSessionId: 'native-project' })
+      catalog.appSessionStore().record({ ...base, runId: 'other-run', externalSessionId: 'unrelated' })
+      const expected = [{ cwd, sessions: [{ sessionId: 'unrelated' }], conversations: [{ id: ordinary.id }] }]
+      expect(await catalog.listProjectCatalog()).toMatchObject(expected)
+      const approval = { runId, step: 'question_opened' as const, questionId: 'permission', questionKind: 'approval' }
+      expect(sink.execute({
+        type: 'run.effect_result', commandId: 'approval', actor: 'system', scope: 'system', at: Date.now(),
+        payload: approval, payloadSha256: sha256Hex(canonicalJson(approval))
+      }).kind).toBe('accepted')
+      submit('project-queued', 'queued')
+      expect((await store.required(owner.id)).bindings[0].nativeSessionId).toBeUndefined()
+      expect(projection.read()).toContainEqual(expect.objectContaining({ sessionId: 'native-project', runId: 'project-queued' }))
+      expect(await catalog.listProjectCatalog()).toMatchObject(expected)
+      expect(sink.getSession(owner.id)).toMatchObject({ activeRunId: runId, lastRunId: 'project-queued', pendingQuestions: 1 })
+      expect(sink.getInteraction(runId, 'permission')).toMatchObject({ kind: 'approval', state: 'open' })
+    } finally { sink.close() }
+  })
 
   it('hides a legacy app-session alias of the managed turn and survives a fresh catalog read', async () => {
     const service = current.catalog.conversationService()

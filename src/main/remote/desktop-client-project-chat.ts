@@ -4,11 +4,16 @@ import type { RemoteHistoryTurn, RemoteHistoryTurnsPage } from '../../shared/rem
 import { fail, record, text, validRunId } from './desktop-client-validation'
 
 function runInfo(value: Record<string, unknown>) {
-  const { providerId, agentProfileId, activeRunId } = value
+  const { providerId, agentProfileId, activeRunId, historyRevision } = value
+  if (historyRevision !== undefined && (typeof historyRevision !== 'number' || !Number.isSafeInteger(historyRevision) ||
+      historyRevision < 0)) fail('invalid_project_chat_response')
   if ((providerId !== undefined && !isProviderId(providerId)) ||
       (agentProfileId !== undefined && !text(agentProfileId, 256)) ||
       (activeRunId !== undefined && !validRunId(activeRunId))) fail('invalid_project_chat_response')
-  return { ...(providerId ? { providerId } : {}), ...(agentProfileId ? { agentProfileId } : {}), ...(activeRunId ? { activeRunId } : {}) }
+  return {
+    ...(providerId ? { providerId } : {}), ...(agentProfileId ? { agentProfileId } : {}),
+    ...(activeRunId ? { activeRunId } : {}), ...(historyRevision !== undefined ? { historyRevision } : {})
+  }
 }
 
 function task(value: unknown): ProjectChatTask {

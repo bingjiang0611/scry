@@ -81,12 +81,26 @@ export function createProjectChat(deps: Dependencies) {
     const { cwd } = value
     ensureRoot(deps, cwd)
     const rootId = value.rootId ?? (await catalog.conversationService().openProjectMain(cwd)).id
+    const owners = await catalog.conversationStore().loadOwnership()
     const { root, main } = await resolve(cwd, { rootId, conversationId: rootId })
+    const progress = projectChatTasks(sink, rootId, cwd)
+    for (const task of progress.tasks) {
+      if (!task.conversationId) continue
+      const child = owners.get(task.conversationId)
+      const origin = child?.delegation
+      if (child && child.cwd === cwd && !child.deletion && !child.archivedAt &&
+          origin?.parentSessionKey === rootId && origin.parentRunId === task.parentRunId && origin.taskId === task.taskId) {
+        task.historyRevision = child.revision
+      } else {
+        delete task.conversationId
+        delete task.activeRunId
+      }
+    }
     return {
-      cwd, rootId, ...lastTarget(root),
+      cwd, rootId, historyRevision: root.revision, ...lastTarget(root),
       ...(!messagingEnabled(sink, rootId) ? { delegationDisabled: true } : {}),
       ...(main.activeRunId ? { activeRunId: main.activeRunId } : {}),
-      ...projectChatTasks(sink, rootId, cwd)
+      ...progress
     }
   }
 

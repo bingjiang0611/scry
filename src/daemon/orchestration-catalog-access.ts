@@ -364,10 +364,12 @@ export function createOrchestrationCatalogAccess(getSink: () => EventSink | unde
       return executeSessionDelete(sink, { sessionKey, cwd }, actor ?? 'system')
     },
 
-    read(): AppSession[] | undefined {
+    read(excludeConversation?: (id: string, cwd: string) => boolean): AppSession[] | undefined {
       const sink = getSink()
       if (!sink) return undefined
-      return readCatalogProjectionRows(sink).map(({ appRunId, ...row }) => projectAppSession(row, appRunId))
+      return readCatalogProjectionRows(sink)
+        .filter(row => !(row.conversationId && row.cwd !== null && excludeConversation?.(row.conversationId, row.cwd)))
+        .map(({ appRunId, ...row }) => projectAppSession(row, appRunId))
         .filter((row): row is AppSession => row !== undefined)
     },
 

@@ -183,6 +183,11 @@ describe('paired project conversations', () => {
 
   it('rejects foreign snapshots and non-public or non-advancing history', () => {
     const query = { cwd, ...target, before: 2 }
+    const versions = { ...snapshot, historyRevision: 5, tasks: [{ ...snapshot.tasks[0], historyRevision: 3 }] }
+    expect(projectSnapshot(versions, query)).toEqual(versions)
+    expect(() => projectSnapshot({ ...snapshot, historyRevision: -1 }, query)).toThrow('invalid_project_chat_response')
+    expect(() => projectSnapshot({ ...snapshot, tasks: [{ ...snapshot.tasks[0], historyRevision: 0.2 }] }, query))
+      .toThrow('invalid_project_chat_response')
     expect(() => projectSnapshot({ ...snapshot, cwd: '/different' }, query)).toThrow('invalid_project_chat_response')
     expect(() => projectSnapshot({ ...snapshot, rootId: randomUUID() }, query)).toThrow('invalid_project_chat_response')
     expect(() => projectHistoryPage({ ...page, source: 'trace_archive' }, query)).toThrow('invalid_history_response')

@@ -24,7 +24,8 @@ describe('project conversation through the daemon', () => {
       const cwd = daemon.workspace
       const inputs = join(daemon.root, 'project-inputs')
       vi.stubEnv('SCRY_ELECTRON_SMOKE_INPUTS', inputs)
-      const { rootId } = (await peer({ op: 'projectChat', cwd })).projectChat as ProjectChatSnapshot
+      const { rootId, historyRevision } = (await peer({ op: 'projectChat', cwd })).projectChat as ProjectChatSnapshot
+      expect(historyRevision).toBe(0)
       const projectChat = { rootId, conversationId: rootId }
       const target = { providerId: 'codex', permissionMode: 'default' }
       const prompt = 'side chat report from-phone'
@@ -40,6 +41,7 @@ describe('project conversation through the daemon', () => {
       expect(sink.getRun(first.runId)?.sessionKey).toBe(rootId)
       const status = (await open(daemon)).result
       expect(status).toMatchObject({ rootId, providerId: 'codex', tasks: [] })
+      expect(status.historyRevision).toBeGreaterThan(0)
       const preview = (await daemon.localOp('conversation', 'preview', [rootId, target])).result
       const next = await daemon.localOp('conversation', 'send', [{
         ...target, conversationId: rootId, commandId: randomUUID(), prompt: 'side chat report from-desktop',
@@ -48,6 +50,9 @@ describe('project conversation through the daemon', () => {
       expect(next.result).toMatchObject({ status: 'accepted' })
       await expect.poll(() => sink.getSession(rootId)?.activeRunId, { timeout: 15_000 }).toBeNull()
       const history = await peer({ op: 'projectHistory', cwd, ...projectChat })
+      const after = (await peer({ op: 'projectChat', cwd, rootId })).projectChat
+      expect(after.historyRevision).toBeGreaterThan(status.historyRevision)
+      expect(after.activeRunId).toBeUndefined()
       expect(history.page).toMatchObject({
         totalTurns: 2, hasOlder: false,
         turns: [
