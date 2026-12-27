@@ -166,7 +166,8 @@ describe('preload IPC boundary', () => {
   })
 
   it('exposes read-only workspace selection routes without arbitrary Git execution', async () => {
-    expect(Object.keys(api.workspaceSelection).sort()).toEqual(['cancelStart', 'inspectStart', 'prepare', 'read', 'validateBranch'])
+    expect(Object.keys(api.workspaceSelection).sort()).toEqual(['cancelStart', 'inspectStart', 'prepare', 'read', 'tools', 'validateBranch'])
+    expect(Object.keys(api.workspaceSelection.tools!).sort()).toEqual(['configure', 'read', 'snapshot'])
     const request = { cwd: '/workspace', kind: 'branches' as const, query: 'topic' }
     await api.workspaceSelection.read(request)
     expect(electron.invoke).toHaveBeenLastCalledWith('workspaceSelection:read', request)
@@ -181,6 +182,15 @@ describe('preload IPC boundary', () => {
     expect(electron.invoke).toHaveBeenLastCalledWith('workspaceSelection:inspectStart', pending)
     await api.workspaceSelection.cancelStart(pending)
     expect(electron.invoke).toHaveBeenLastCalledWith('workspaceSelection:cancelStart', pending)
+    const ref = { repositoryId: name.repositoryId }
+    await api.workspaceSelection.tools!.read(ref)
+    expect(electron.invoke).toHaveBeenLastCalledWith('workspaceSelection:tools', ref)
+    const setting = { ...ref, action: 'reuse' as const, enabled: false }
+    await api.workspaceSelection.tools!.configure(setting)
+    expect(electron.invoke).toHaveBeenLastCalledWith('workspaceSelection:configure', setting)
+    const save = { ...pending, action: 'save' as const, expectedRevision: 'b'.repeat(64) }
+    await api.workspaceSelection.tools!.snapshot(save)
+    expect(electron.invoke).toHaveBeenLastCalledWith('workspaceSelection:snapshot', save)
   })
 
   it('exposes only enumerated desktop business operations, never arbitrary transport IPC', async () => {

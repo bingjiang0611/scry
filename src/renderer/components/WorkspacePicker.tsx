@@ -4,6 +4,8 @@ import type { WorkspaceSelectionController } from '../hooks/useWorkspaceSelectio
 import { useFixedVirtualRows } from '../hooks/useFixedVirtualRows'
 import { useOverlayPosition } from '../hooks/useOverlayPosition'
 import { workspaceCopy as copy } from '../constants/workspace-copy'
+import { dependencySummary, worktreeCopy } from '../constants/worktree-copy'
+import { DependencyPreference } from './DependencyReuse'
 import { Icon, type IconName } from './primitives/Icon'
 import { TurningIcon } from './primitives/TurningIcon'
 import { EmptyState } from './primitives/EmptyState'
@@ -141,6 +143,9 @@ function WorkspacePicker({ controller, anchor, id }: {
         <Icon name="branch" /><span>{copy.newWorktree}</span>{mode === 'newWorktree' && <Icon name="check" />}
       </button>
     </div>}
+    {workspaceMenu && choices && controller.dependencyTools && choices.dependencyReuse !== undefined &&
+      <DependencyPreference key={choices.repositoryId} repositoryId={choices.repositoryId} enabled={choices.dependencyReuse}
+        disabled={loading || validating} configure={controller.dependencyTools.configure} refresh={controller.dependencyTools.refresh} />}
     {(!workspaceMenu || editor.query || (choices?.page.items.length ?? 0) > 6 || editor.cursor || choices?.nextCursor) &&
       <div className="workspace-ref-search">
         <Icon name="search" />
@@ -279,6 +284,10 @@ export function WorkspaceContext({ controller, cwd, isWorktree = false }: {
         aria-label={`${copy.branch}：${branch}`}>
         <Icon name="branch" /><span>{branch}</span>{editable && mode !== 'existingWorktree' && <Icon name="chevronDown" />}
       </button>
+      {!editable && metadata?.dependencies &&
+        <span className="workspace-reuse-result" title={dependencySummary(metadata.dependencies)}>
+          {worktreeCopy.badge(metadata.dependencies)}
+        </span>}
     </div>
     {controller.open && anchor && <WorkspacePicker key={controller.editor.menu} controller={controller} anchor={anchor} id={id} />}
   </div>

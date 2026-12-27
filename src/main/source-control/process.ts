@@ -24,18 +24,33 @@ export class ScCommandError extends Error {
   }
 }
 
-/**
- * Cleanup of a cancelled Git write deletes files and refs it started. That may only happen once the
- * child reported `close`, or when the command never spawned one.
- */
-export function childClosedOrNotSpawned(error: unknown): boolean {
-  return error instanceof ScCommandError && (error.childClosed || error.message === CANCELLED_BEFORE_START)
+/** No child means there is nothing to clean up. Unknown liveness forbids cleanup. */
+export function failedGitChild(error: unknown): 'notStarted' | 'interrupted' | 'running' {
+  if (!(error instanceof ScCommandError)) return 'running'
+  if (error.interrupted && !error.childClosed && error.message === CANCELLED_BEFORE_START) return 'notStarted'
+  return error.childClosed ? 'interrupted' : 'running'
 }
 
 export interface ScProcessRuntime {
   spawnProcess: typeof spawn
   signalProcess(child: ChildProcess, signal: NodeJS.Signals): void
   processGroupAlive(child: ChildProcess): boolean
+}
+
+interface ScProcessOptions {
+  timeout?: number
+  maxBytes?: number
+  input?: string
+  /** Only git update-ref --stdin -z. A rejected check aborts the prepared transaction. */
+  beforeRefCommit?: () => Promise<void>
+  /** Host-owned temporary index for checkout attribute validation; never renderer input. */
+  gitIndexFile?: string
+  /** A person's cancel. Stops only this registered child's own group, like a timeout. */
+  signal?: AbortSignal
+  /** Host-only stderr chunk observer for real Git progress streaming. */
+  onStderrChunk?: (chunk: string) => void
+  /** Host-only opt-in to report Git checkout progress immediately without the default 2s delay. */
+  progressDelayZero?: boolean
 }
 
 const defaultRuntime: ScProcessRuntime = {
@@ -76,20 +91,29 @@ export class ScProcess {
     command: 'git' | 'gh',
     args: string[],
     cwd: string,
-    options: {
-      timeout?: number
-      maxBytes?: number
-      input?: string
-      /** Host-owned temporary index for checkout attribute validation; never renderer input. */
-      gitIndexFile?: string
-      /** A person's cancel. Stops only this registered child's own group, like a timeout. */
-      signal?: AbortSignal
-      /** Host-only stderr chunk observer for real Git progress streaming. */
-      onStderrChunk?: (chunk: string) => void
-      /** Host-only opt-in to report Git checkout progress immediately without the default 2s delay. */
-      progressDelayZero?: boolean
-    } = {}
+    options: ScProcessOptions = {}
   ): Promise<string> {
+    const output = await this.runBytes(command, args, cwd, options)
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(output)
+    } catch {
+      throw new Error('Git/CLI 输出不是有效 UTF-8；拒绝将损坏的路径或文本用于后续写入')
+    }
+  }
+
+  /** Raw Git objects only. No paths, revision expressions, filters or replacement objects. */
+  async readGitBlobs(cwd: string, ids: readonly string[]): Promise<Buffer> {
+    if (!ids.length || ids.length > 256 || ids.some(id => !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id)))
+      throw new Error('无效 Git 对象清单')
+    return this.runBytes('git', [
+      '--no-pager', '--no-replace-objects', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null',
+      'cat-file', '--batch'
+    ], cwd, { input: ids.join('\n') + '\n', maxBytes: 32 * 1024 * 1024 + 96 * ids.length })
+  }
+
+  private async runBytes(
+    command: 'git' | 'gh', args: string[], cwd: string, options: ScProcessOptions
+  ): Promise<Buffer> {
     if (this.closed) throw new Error('源代码管理已关闭')
     if (options.signal?.aborted) throw new ScCommandError(CANCELLED_BEFORE_START, null, true)
     const inherited = this.environment()
@@ -134,7 +158,8 @@ export class ScProcess {
         detached: process.platform !== 'win32',
         stdio: ['pipe', 'pipe', 'pipe']
       })
-      let stdout = Buffer.alloc(0)
+      const stdout: Buffer[] = []
+      let stdoutBytes = 0
       let stderr = Buffer.alloc(0)
       let interruption: string | undefined
       let spawnError: Error | undefined
@@ -166,16 +191,34 @@ export class ScProcess {
         }
       }
       this.children.set(child, stop)
-      const timer = setTimeout(() => stop('命令超时，执行结果需要核查'), options.timeout ?? 15_000)
+      const timer = setTimeout(() => stop('命令超时，执行结果需要核查', !!options.beforeRefCommit), options.timeout ?? 15_000)
       const onAbort = (): void => {
         clearTimeout(timer)
         stop(CANCELLED_WHILE_RUNNING, true)
       }
       options.signal?.addEventListener('abort', onAbort, { once: true })
+      let transaction: 'waiting' | 'checking' | 'committing' = 'waiting'
+      let transactionError: Error | undefined
       child.stdout.on('data', (chunk: Buffer) => {
-        if (stdout.length + chunk.length > (options.maxBytes ?? 8 * 1024 * 1024))
+        if (interruption) return
+        stdoutBytes += chunk.length
+        if (stdoutBytes > (options.maxBytes ?? 8 * 1024 * 1024))
           stop('命令输出超过上限，不能将部分数据视为完整结果')
-        else stdout = Buffer.concat([stdout, chunk])
+        else {
+          stdout.push(chunk)
+          const check = options.beforeRefCommit
+          if (check && transaction === 'waiting' && Buffer.concat(stdout).toString() === 'start: ok\nprepare: ok\n') {
+            transaction = 'checking'
+            void check().then(() => {
+              if (interruption || childClosed) return
+              transaction = 'committing'
+              child.stdin.end('commit\0')
+            }, error => {
+              transactionError = new Error(scMessage(error))
+              if (!childClosed) child.stdin.end('abort\0')
+            })
+          }
+        }
       })
       child.stderr.on('data', (chunk: Buffer) => {
         stderr = Buffer.concat([stderr, chunk]).subarray(-16 * 1024)
@@ -193,6 +236,7 @@ export class ScProcess {
         options.signal?.removeEventListener('abort', onAbort)
         this.children.delete(child)
         if (spawnError) reject(spawnError)
+        else if (transactionError) reject(transactionError)
         else if (interruption || code !== 0)
           reject(
             new ScCommandError(
@@ -202,18 +246,16 @@ export class ScProcess {
               true
             )
           )
-        else {
-          try {
-            resolve(new TextDecoder('utf-8', { fatal: true }).decode(stdout))
-          } catch {
-            reject(new Error('Git/CLI 输出不是有效 UTF-8；拒绝将损坏的路径或文本用于后续写入'))
-          }
-        }
+        else if (options.beforeRefCommit && (transaction !== 'committing' ||
+          Buffer.concat(stdout).toString() !== 'start: ok\nprepare: ok\ncommit: ok\n'))
+          reject(new Error('Git 未确认分支清理事务，请核查工作树'))
+        else resolve(Buffer.concat(stdout, stdoutBytes))
       })
       child.stdin.on('error', () => {
         /* EPIPE is settled by the child's authoritative close result. */
       })
-      child.stdin.end(options.input)
+      if (options.beforeRefCommit) child.stdin.write(options.input ?? '')
+      else child.stdin.end(options.input)
     })
   }
 

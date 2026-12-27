@@ -12,6 +12,16 @@ const targetWorkOperations = new Set(['executionTargetWork'])
 // Short and idempotent: on the control lane, and replayable because it changes nothing twice.
 const idempotentControlOperations = new Set(['attentionViewed'])
 const bulkDesktopKinds = new Set(['history', 'trace', 'trace_delta', 'image_chunk'])
+const workspaceWrites = new Set(['prepare', 'configure', 'snapshot'])
+
+// Both first-send and explicit preparation can copy a whole dependency tree.
+// This only selects a lane. The host still validates the entire selection.
+function createsWorktree(request: unknown): boolean {
+  const { detail } = request as { detail?: unknown }
+  if (typeof detail !== 'string' || !detail.includes('"workspace"')) return false
+  try { return JSON.parse(detail)?.workspace?.intent?.kind === 'newWorktree' }
+  catch { return false }
+}
 
 // `desktopWorkbench` carries its own method: file writes, Git/PR mutations, drafts and
 // PTY input are writes like the ones above, whichever device or App sends them. They take
@@ -44,6 +54,12 @@ export function laneForRequest(request: unknown, transport: 'local' | 'network' 
   // short control lane while the snapshot holds `long`.
   if (op === 'mcp') return (request as { method?: unknown }).method === 'cancelMcpSnapshot' ? 'control' : 'long'
   if (op === 'billing' && (request as { method?: unknown }).method === 'syncBillingAdmin') return 'long'
+  if (op === 'submit' && createsWorktree(request)) return 'long'
+  if (op === 'workspaceSelection') {
+    const { method } = request as { method?: unknown }
+    if (method === 'cancelStart') return 'control'
+    if (typeof method === 'string' && workspaceWrites.has(method)) return 'long'
+  }
   if (transport === 'local' && op === 'usage' && (request as { method?: unknown }).method === 'quotas') return 'status'
   // The App's own workspace read rescans a worktree; on the bulk lane a switch waits
   // behind it. It keeps bulk's timeout and cancellation on a lane of its own, so a slow
@@ -69,6 +85,10 @@ export function laneForRequest(request: unknown, transport: 'local' | 'network' 
 
 export function replayableRequest(request: unknown): boolean {
   const op = request && typeof request === 'object' ? (request as { op?: unknown }).op : undefined
+  if (op === 'workspaceSelection') {
+    const { method } = request as { method?: unknown }
+    return method === 'read' || method === 'tools' || method === 'validateBranch'
+  }
   // Aborting an already-aborted check changes nothing, so a lost reply may be asked again.
   if (op === 'mcp') {
     const method = (request as { method?: unknown }).method

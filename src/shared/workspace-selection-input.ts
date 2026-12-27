@@ -1,5 +1,6 @@
 import type { WorkspaceCheckoutProgress, WorkspacePrepareProgress, WorkspacePrepareStage } from './workspace-selection.js'
 import type { WorkspaceBranchRef, WorkspaceIntent, WorkspaceStartSelection } from './workspace-selection.js'
+import { parseWorkspaceDependencyResult } from './workspace-dependencies.js'
 
 export const workspaceOperationIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
@@ -55,7 +56,7 @@ export function parseWorkspaceStartSelection(value: unknown): WorkspaceStartSele
 
 
 const STAGES: ReadonlySet<string> = new Set([
-  'preparing', 'checking_out', 'verifying', 'cancelling', 'cancelled', 'completed', 'failed'
+  'preparing', 'checking_out', 'verifying', 'dependencies', 'cancelling', 'cancelled', 'completed', 'failed'
 ])
 const HASH = /^[a-f0-9]{64}$/
 
@@ -84,6 +85,7 @@ export function parseWorkspacePrepareProgress(value: unknown): WorkspacePrepareP
     ) return undefined
     checkout = { completed, total, percent }
   }
+  const dependencies = parseWorkspaceDependencyResult(value.dependencies)
   const details: string[] = []
   if (Array.isArray(value.details)) {
     for (const entry of value.details.slice(-40)) {
@@ -95,6 +97,7 @@ export function parseWorkspacePrepareProgress(value: unknown): WorkspacePrepareP
     repositoryId: value.repositoryId,
     stage: value.stage as WorkspacePrepareStage,
     workspacePrepared: value.workspacePrepared,
+    ...(dependencies ? { dependencies } : {}),
     ...(checkout ? { checkout } : {}),
     cancellable: value.cancellable,
     details,

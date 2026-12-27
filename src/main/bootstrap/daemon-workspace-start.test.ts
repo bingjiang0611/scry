@@ -47,7 +47,8 @@ describe('daemon workspace start', () => {
   it('answers the registered workspace from the daemon journal and follows the run there', async () => {
     const { source } = project()
     const prepared = { operationId: selection.operationId, repositoryId: 'a'.repeat(64), cwd: '/managed/worktree',
-      worktreeId: 'd'.repeat(24), branchRef: 'refs/heads/topic', head: 'c'.repeat(40) }
+      worktreeId: 'd'.repeat(24), branchRef: 'refs/heads/topic', head: 'c'.repeat(40),
+      dependencies: { status: 'reused', source: 'project', files: 2, bytes: 1234 } }
     const localOp = vi.fn(async () => ({ status: 'available', data: { phase: 'registered', runId: 'remote-run-1', commandId: 'ledger', workspace: prepared } }))
     const runtime = {
       start: vi.fn(async (input: { intentId: string }) => ({ intentId: input.intentId, runId: 'remote-run-1', bound: true })),

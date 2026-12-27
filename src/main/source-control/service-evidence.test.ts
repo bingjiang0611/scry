@@ -447,6 +447,15 @@ describe('source control real temporary Git', { timeout: 15_000 }, () => {
   })
 })
 
+it('finishes journal initialization before reporting an immediate shutdown', async () => {
+  let ready = false
+  const initialized = service.store.ready.then(() => { ready = true })
+  await service.dispose()
+  const settledAtShutdown = ready
+  await initialized
+  expect(settledAtShutdown).toBe(true)
+})
+
 it('parses NUL paths and rename sources, not whitespace-split filenames', () => {
   const state = parseGitStatus(
     '# branch.oid (initial)\0# branch.head feature\0? a\nb.txt\x002 R. N... 100644 100644 100644 abc def R100 new name.txt\0old name.txt\0'

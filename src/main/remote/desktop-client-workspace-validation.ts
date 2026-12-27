@@ -1,4 +1,5 @@
 import type { ScRead } from '../../shared/source-control'
+import { parseWorkspaceDependencyResult } from '../../shared/workspace-dependencies'
 import type {
   WorkspaceBranchChoice,
   WorkspaceBranchRef,
@@ -59,6 +60,9 @@ export function workspaceChoicesRead(value: unknown): ScRead<WorkspaceChoices> {
       typeof data.commonDirBusy !== 'boolean' || typeof data.observedAt !== 'number' || !Number.isFinite(data.observedAt) || data.observedAt < 0 ||
       !record(data.page) || (data.page.kind !== 'branches' && data.page.kind !== 'worktrees') || !Array.isArray(data.page.items) ||
       data.page.items.length > MAX_ITEMS || typeof data.limited !== 'boolean') fail('invalid_workspace_choices_response')
+  const dependencies = parseWorkspaceDependencyResult(data.dependencies)
+  if ((data.dependencies !== undefined && !dependencies) ||
+      (data.dependencyReuse !== undefined && typeof data.dependencyReuse !== 'boolean')) fail('invalid_workspace_choices_response')
   let nextCursor: WorkspaceChoicesRequest['cursor'] | null = null
   if (data.nextCursor !== null) {
     if (!record(data.nextCursor) || !text(data.nextCursor.revision, 24) || !/^[a-f0-9]{24}$/.test(data.nextCursor.revision) ||
@@ -69,6 +73,8 @@ export function workspaceChoicesRead(value: unknown): ScRead<WorkspaceChoices> {
     repositoryId: data.repositoryId as string, root: data.root as string, revision: data.revision as string,
     branch: data.branch as string | null, head: data.head == null ? null : String(data.head), dirty: data.dirty,
     writeBlocker: data.writeBlocker as string | null, commonDirBusy: data.commonDirBusy, observedAt: data.observedAt,
+    ...(dependencies ? { dependencies } : {}),
+    ...(data.dependencyReuse === undefined ? {} : { dependencyReuse: data.dependencyReuse }),
     ...(data.defaultBase === undefined ? {} : { defaultBase: branchRef(data.defaultBase) }),
     ...(data.selectedWorktree === undefined ? {} : { selectedWorktree: worktreeChoice(data.selectedWorktree) }),
     page: data.page.kind === 'branches'

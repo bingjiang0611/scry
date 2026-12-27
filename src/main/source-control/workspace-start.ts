@@ -4,16 +4,24 @@ import {
   WORKSPACE_START_CANCELLED_CODE,
   type PreparedWorkspace,
   type WorkspacePrepareProgress,
-  type WorkspaceStartSelection,
-  type WorkspaceStartStatus
+  type WorkspaceStartSelection
 } from '../../shared/workspace-selection'
+import type { WorktreeSnapshot } from '../../shared/worktree-snapshot'
 import type { GitIdentity, ScGit } from './git'
-import { childClosedOrNotSpawned, scMessage } from './process'
-import type { ScStore, StoredOperation } from './store'
+import { failedGitChild, scMessage } from './process'
+import type { ScStore } from './store'
 import { assertWorkspaceJournal, type WorkspaceJournal } from './workspace-journal'
 import { planWorkspace, verifyWorkspaceIntent, verifyWorkspacePlan } from './workspace-plan'
-import { cleanupAbortedWorkspaceWorktree, createWorkspaceWorktree, switchWorkspaceBranch } from './workspace-git'
+import { createWorkspaceWorktree, switchWorkspaceBranch } from './workspace-git'
 import { createWorkspaceProgressReporter } from './workspace-progress'
+import { applyWorktreeSnapshot, verifyWorktreeSnapshot } from './worktree-snapshots'
+import { prepareWorktreeDependencies, verifyDependencyPublication } from './workspace-dependencies'
+import {
+  cancelWorkspaceCreation, cleanupWorkspaceCreation, inspectWorkspaceStart, JournalPersistenceError,
+  savePreparedWorkspace, saveWorkspaceJournal as save, type CreationPhase
+} from './workspace-start-recovery'
+
+export { inspectWorkspaceStart }
 
 export class WorkspaceStartCancelledError extends Error {
   readonly code = WORKSPACE_START_CANCELLED_CODE
@@ -23,6 +31,7 @@ export class WorkspaceStartCancelledError extends Error {
 }
 
 export interface WorkspaceStartOptions {
+  snapshot?: WorktreeSnapshot
   signal?: AbortSignal
   onProgress?: (progress: WorkspacePrepareProgress) => void
   onCancellableChange?: (cancellable: boolean) => void
@@ -70,57 +79,6 @@ export interface WorkspaceStartDependencies {
 }
 
 const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-class JournalPersistenceError extends Error {}
-
-async function save(store: ScStore, record: StoredOperation): Promise<void> {
-  try {
-    await store.save(record)
-  } catch (error) {
-    // Do not repeat an uncertain journal write or dispatch the next business step.
-    throw new JournalPersistenceError(`准备日志未能确认保存；请只读核查，不重复发送：${scMessage(error)}`)
-  }
-}
-
-export function workspaceStartStatus(record: StoredOperation): WorkspaceStartStatus {
-  const journal = record.intent.workspace
-  assertWorkspaceJournal(journal)
-  return {
-    operation: { ...record.operation, acknowledged: record.acknowledged },
-    phase: journal.phase,
-    ...(journal.prepared ? { workspace: journal.prepared } : {}),
-    ...(journal.launch ? { runId: journal.launch.runId, commandId: journal.launch.commandId } : {})
-  }
-}
-
-/** Read-only Git/registry reconciliation. Never invokes the start callback or a Git write. */
-export async function inspectWorkspaceStart(
-  identity: GitIdentity, record: StoredOperation, deps: WorkspaceStartDependencies
-): Promise<WorkspaceStartStatus> {
-  const journal = record.intent.workspace
-  assertWorkspaceJournal(journal)
-  if (record.commonDir !== identity.commonDir || record.operation.repositoryId !== identity.id ||
-    record.operation.action !== 'prepareWorkspace') throw new Error('准备操作不属于此仓库')
-  if (journal.phase === 'git_requested') {
-    try {
-      journal.prepared = await verifyWorkspacePlan(deps.git, identity, journal.plan, record.operation.id)
-    } catch (error) {
-      return { ...workspaceStartStatus(record), operation: {
-        ...record.operation, status: 'unknown', message: `目标尚未确认，不能重复创建或切换：${scMessage(error)}`
-      } }
-    }
-    journal.phase = 'prepared'
-    record.operation.status = 'failed'
-    record.operation.message = '只读核查已确认工作区准备完成；Provider 尚未启动，再次发送只复用此目标'
-    await save(deps.store, record)
-  } else if (journal.phase === 'start_requested' && journal.prepared && journal.launch &&
-    deps.registeredRun(journal.launch.runId, journal.prepared.cwd)) {
-    journal.phase = 'registered'
-    record.operation.status = 'succeeded'
-    record.operation.message = '只读核查确认原 run 已登记；不会再启动一轮'
-    await save(deps.store, record)
-  }
-  return workspaceStartStatus(record)
-}
 
 /** The caller owns SourceControlService.exclusive for the entire awaited function. */
 async function runWorkspace(
@@ -129,6 +87,9 @@ async function runWorkspace(
   options: WorkspaceStartOptions, prepareOnly: boolean
 ): Promise<WorkspaceRunOutcome> {
   const { workspace: selection } = request
+  const { snapshot } = options
+  if (snapshot && (!prepareOnly || selection.intent.kind !== 'newWorktree'))
+    throw new Error('快照只能用于新建 worktree')
   const progress = createWorkspaceProgressReporter(identity, selection, options.onProgress)
   if (options.signal?.aborted) {
     progress.stage('cancelled', { cancellable: false, message: '已取消创建 worktree' }, '在执行前已取消')
@@ -136,7 +97,7 @@ async function runWorkspace(
   }
   const launchRequest = request as WorkspaceStartRequest
   const requestHash = prepareOnly
-    ? digest({ selection, cwd: request.cwd, prepareOnly: true })
+    ? digest({ selection, cwd: request.cwd, prepareOnly: true, snapshotId: snapshot?.id })
     : digest({ selection, cwd: request.cwd, providerId: launchRequest.providerId, agentProfileId: launchRequest.agentProfileId })
   // Hash the normalized, bounded payload once; do not persist prompt/attachment bodies in the Git journal.
   const launchHash = prepareOnly ? '' : digest({ ...launchRequest, commandId: undefined })
@@ -148,7 +109,10 @@ async function runWorkspace(
     throw new Error('同一仓库有未确认操作，请先只读核查')
   if (record) {
     assertWorkspaceJournal(record.intent.workspace)
-    await verifyWorkspaceIntent(identity, request.cwd, selection, record.intent.workspace.plan, deps.userData)
+    if (record.intent.workspace.cancelled) throw new Error(record.operation.message)
+    if (record.acknowledged && record.operation.status === 'unknown')
+      throw new Error('此操作已人工核查，不会重新派发。请重新选择工作区。')
+    await verifyWorkspaceIntent(identity, request.cwd, selection, record.intent.workspace.plan, deps.userData, snapshot)
     await inspectWorkspaceStart(identity, record, deps)
     const prior = record.intent.workspace!
     if (prior.phase === 'registered') {
@@ -164,7 +128,7 @@ async function runWorkspace(
       ? `准备分支 ${selection.intent.newBranch}（基准 ${selection.intent.base.name.replace(/^refs\/(heads|remotes)\//, '')}）`
       : undefined)
   if (!record || record.intent.workspace?.phase === 'planned') {
-    const plan = await planWorkspace(deps.git, identity, request.cwd, selection, deps.userData)
+    const plan = await planWorkspace(deps.git, identity, request.cwd, selection, deps.userData, snapshot)
     record = {
       version: 1, commonDir: identity.commonDir, requestHash, acknowledged: false,
       operation: {
@@ -179,8 +143,7 @@ async function runWorkspace(
   let registered = false
   let registrationDispatched = false
   let admissionCalled = false
-  let createdThisCall = false
-  let createCleanupSafe = false
+  let creation: CreationPhase = 'none'
   let preparedThisCall: PreparedWorkspace | undefined
   try {
     if (options.signal?.aborted) throw new WorkspaceStartCancelledError()
@@ -197,10 +160,11 @@ async function runWorkspace(
     if (journal.phase === 'planned') {
       if (journal.plan.write !== 'none') {
         journal.phase = 'git_requested'
+        if (journal.plan.write === 'create') journal.creationPending = true
         record.operation.message = 'Git 准备已派发；结果未知时不重试'
         await save(deps.store, record)
         if (journal.plan.write === 'create') {
-          createdThisCall = true
+          creation = 'running'
           progress.detail(`目标目录 ${journal.plan.cwd}`)
           try {
             await createWorkspaceWorktree(deps.git, identity, journal.plan.cwd,
@@ -212,9 +176,9 @@ async function runWorkspace(
                 onCheckoutProgress: (checkout) => progress.checkout(checkout),
                 onDetail: (line) => progress.detail(line)
               })
-            createCleanupSafe = true
+            creation = 'checkedOut'
           } catch (error) {
-            createCleanupSafe = childClosedOrNotSpawned(error)
+            creation = failedGitChild(error)
             throw error
           }
         } else {
@@ -225,31 +189,78 @@ async function runWorkspace(
       }
       if (options.signal?.aborted) throw new WorkspaceStartCancelledError()
       progress.stage('verifying', { workspacePrepared: true, cancellable: true }, '正在校验 worktree 与目标分支')
-      preparedThisCall = await verifyWorkspacePlan(deps.git, identity, journal.plan, selection.operationId)
+      const { target, prepared } = await verifyWorkspacePlan(deps.git, identity, journal.plan, selection.operationId)
+      preparedThisCall = prepared
+      if (creation === 'checkedOut') {
+        if (snapshot) {
+          if (options.signal?.aborted) throw new WorkspaceStartCancelledError()
+          if (deps.authorize(identity.root) !== identity.root) throw new Error('源项目授权已变化')
+          options.onCancellableChange?.(false)
+          progress.stage('verifying', { cancellable: false }, '正在写入快照')
+          await applyWorktreeSnapshot(deps.git, identity, deps.userData, snapshot.id, target)
+          creation = 'snapshotApplied'
+          const applied = await verifyWorkspacePlan(deps.git, identity, journal.plan, selection.operationId)
+          if (target.id !== applied.target.id) throw new Error('应用快照后目标 worktree 身份已变化')
+        }
+        progress.stage('dependencies', { cancellable: !snapshot }, '正在检查可复用的依赖')
+        if (options.signal?.aborted) throw new WorkspaceStartCancelledError()
+        if (deps.authorize(identity.root) !== identity.root) throw new Error('源项目授权已变化')
+        const dependencies = await prepareWorktreeDependencies({
+          git: deps.git, userData: deps.userData, source: identity, target, signal: options.signal, authorize: deps.authorize,
+          parentId: deps.store.creation(identity.id, identity.root)?.sourceId,
+          beforePublish: () => {
+            options.onCancellableChange?.(false)
+            progress.stage('dependencies', { cancellable: false }, '副本已核对，正在写入工作树')
+          }
+        })
+        if (options.signal?.aborted) throw new WorkspaceStartCancelledError()
+        progress.stage('verifying', dependencies.status === 'skipped' ? { dependencies } : {}, '正在复核工作区')
+        const verified = await verifyWorkspacePlan(deps.git, identity, journal.plan, selection.operationId)
+        if (target.id !== verified.target.id || deps.authorize(identity.root) !== identity.root)
+          throw new Error('工作区身份或源项目授权已变化')
+        if (snapshot) await verifyWorktreeSnapshot(deps.git, identity, deps.userData, snapshot.id, verified.target)
+        if (dependencies.status === 'reused') {
+          await verifyDependencyPublication(deps.git, deps.userData, verified.target)
+          if (deps.authorize(identity.root) !== identity.root) throw new Error('源项目授权已变化')
+        }
+        preparedThisCall = verified.prepared
+        preparedThisCall.dependencies = dependencies
+      }
       if (options.signal?.aborted) throw new WorkspaceStartCancelledError()
+      if (journal.creationPending) {
+        // Persist the end of the cancellation window before a recoverable
+        // completion. An interrupted cancellation must not look like success.
+        options.onCancellableChange?.(false)
+        delete journal.creationPending
+        await save(deps.store, record)
+      }
       journal.prepared = preparedThisCall
       journal.phase = 'prepared'
-      record.operation.message = '工作区已确认；正在重验 authority、trust 与基线，Provider 尚未启动'
-      await save(deps.store, record)
+      if (!prepareOnly) {
+        record.operation.message = '工作区已确认；正在重验 authority、trust 与基线，Provider 尚未启动'
+        await savePreparedWorkspace(identity, deps, record)
+      }
     }
     if (options.signal?.aborted) throw new WorkspaceStartCancelledError()
-    // 刚刚在本调用内验证过的结果直接复用：中间只有日志写入与 Provider 启动，没有 Git 写入；
-    // 登记前仍会在 admit 里重验一次，所以并没有放宽最后一道检查。
-    const target = preparedThisCall ?? await verifyWorkspacePlan(deps.git, identity, journal.plan, selection.operationId)
+    // A replay must re-read the plan. Registration still rechecks it in admit.
+    const target = preparedThisCall ?? (await verifyWorkspacePlan(deps.git, identity, journal.plan, selection.operationId)).prepared
+    if (journal.prepared?.dependencies) target.dependencies = journal.prepared.dependencies
     if (options.signal?.aborted) throw new WorkspaceStartCancelledError()
     if (prepareOnly) {
       options.onCancellableChange?.(false)
       journal.phase = 'prepared'
       delete journal.launch
       record.operation.status = 'succeeded'
-      record.operation.message = '工作区已准备；发送将继续'
-      await save(deps.store, record)
-      progress.stage('completed', { workspacePrepared: true, cancellable: false })
+      record.operation.message = snapshot ? '已从快照创建 worktree' : '工作区已准备；发送将继续'
+      await savePreparedWorkspace(identity, deps, record)
+      progress.stage('completed', { workspacePrepared: true, cancellable: false, dependencies: target.dependencies })
       return { kind: 'prepared', workspace: target }
     }
     if (!start) throw new Error('工作区启动缺少启动回调')
     options.onCancellableChange?.(false)
-    progress.stage('verifying', { workspacePrepared: true, cancellable: false }, '工作区已就绪，正在启动会话')
+    // Do not notify observers between the final dependency check and handoff.
+    if (target.dependencies?.status !== 'reused')
+      progress.stage('verifying', { workspacePrepared: true, cancellable: false, dependencies: target.dependencies }, '工作区已就绪，正在启动会话')
     const runId = requestedRunId ?? `run-workspace-${randomUUID()}`
     const result = await start(target, runId, async register => {
       if (admissionCalled) throw new Error('工作区预留只能登记一个 run')
@@ -282,36 +293,20 @@ async function runWorkspace(
       // this bookkeeping write without replaying Git or Provider work.
       console.warn('[scry] workspace registration journal remains recoverable:', error.message)
     }
-    progress.stage('completed', { workspacePrepared: true, cancellable: false })
+    progress.stage('completed', { workspacePrepared: true, cancellable: false, dependencies: target.dependencies })
     return { kind: 'started', result: { ...result, workspace: target } }
   } catch (error) {
     if (error instanceof JournalPersistenceError) throw error
     if (options.signal?.aborted && !registrationDispatched && journal.phase !== 'start_requested') {
       options.onCancellableChange?.(false)
-      if (createdThisCall && journal.plan.write === 'create' && journal.plan.branchRef && journal.plan.head) {
+      if (creation !== 'none' && journal.plan.write === 'create' && journal.plan.branchRef && journal.plan.head) {
         progress.stage('cancelling', { cancellable: false }, '正在中止并清理未完成的 worktree…')
-        // Cleanup deletes a directory, a branch and that branch's exact ref lock, so it may only run
-        // once the Git child that owns them has closed, or was never spawned.
-        const cleanup = createCleanupSafe
-          ? await cleanupAbortedWorkspaceWorktree(
-            deps.git, identity, journal.plan.cwd, journal.plan.branchRef, journal.plan.head, deps.userData
-          )
-          : { cleaned: false as const, reason: '取消发生在 Git 子进程 close 之前；不会清理 worktree、分支或 ref lock' }
+        const cleanup = await cancelWorkspaceCreation(identity, deps, record, creation)
         if (cleanup.cleaned) {
-          journal.phase = 'planned'
-          delete journal.prepared
-          record.operation.status = 'failed'
-          record.operation.message = '已取消创建 worktree；未留残留目录或分支'
-          await save(deps.store, record)
-          progress.stage('cancelled', { cancellable: false, message: record.operation.message }, '已清理未完成的 worktree 与新建分支')
+          progress.stage('cancelled', { cancellable: false, message: record.operation.message }, record.operation.message)
           throw new WorkspaceStartCancelledError()
         }
-        journal.phase = 'git_requested'
-        delete journal.prepared
-        record.operation.status = 'unknown'
-        record.operation.message = `已中止创建 worktree，但未能确认清理干净（${cleanup.reason}）；请先只读核查`
-        await save(deps.store, record)
-        progress.stage('failed', { cancellable: false, message: record.operation.message }, cleanup.reason)
+        progress.stage('cancelled', { cancellable: false, message: record.operation.message }, cleanup.reason)
         throw new Error(record.operation.message)
       }
       record.operation.status = 'failed'
@@ -320,9 +315,15 @@ async function runWorkspace(
       progress.stage('cancelled', { cancellable: false, message: record.operation.message })
       throw new WorkspaceStartCancelledError()
     }
+    options.onCancellableChange?.(false)
+    delete journal.creationPending
     if (!registrationDispatched && journal.phase === 'start_requested') {
       journal.phase = 'prepared'
       delete journal.launch
+    }
+    if (snapshot && creation === 'checkedOut' && preparedThisCall && journal.phase === 'git_requested' &&
+      (await cleanupWorkspaceCreation(identity, deps, journal.plan, selection.operationId, true)).cleaned) {
+      journal.phase = 'planned'
     }
     record.operation.status = registrationDispatched || journal.phase === 'git_requested' ? 'unknown' : 'failed'
     record.operation.message = `${scMessage(error)}${journal.phase === 'prepared' ? '；已准备的工作区保留，再次发送将复用它' : ''}`

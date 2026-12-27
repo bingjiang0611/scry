@@ -1,4 +1,5 @@
 import type { ScExpected, ScOperation, ScRead, ScRef } from './source-control.js'
+import type { WorkspaceDependencyResult } from './workspace-dependencies.js'
 
 export interface WorkspaceBranchRef {
   name: string
@@ -46,6 +47,8 @@ export interface WorkspaceChoices {
   writeBlocker: string | null
   commonDirBusy: boolean
   observedAt: number
+  dependencies?: WorkspaceDependencyResult
+  dependencyReuse?: boolean
   defaultBase?: WorkspaceBranchRef
   selectedWorktree?: WorkspaceWorktreeChoice
   page:
@@ -62,6 +65,7 @@ export interface WorkspaceStartSelection {
 
 export interface PreparedWorkspace {
   operationId: string
+  dependencies?: WorkspaceDependencyResult
   repositoryId: string
   cwd: string
   worktreeId: string
@@ -74,6 +78,7 @@ export const WORKSPACE_START_CANCELLED_CODE = 'workspace_start_cancelled'
 export type WorkspacePrepareStage =
   | 'preparing'
   | 'checking_out'
+  | 'dependencies'
   | 'verifying'
   | 'cancelling'
   | 'cancelled'
@@ -91,6 +96,7 @@ export interface WorkspacePrepareProgress {
   repositoryId: string
   stage: WorkspacePrepareStage
   workspacePrepared: boolean
+  dependencies?: WorkspaceDependencyResult
   checkout?: WorkspaceCheckoutProgress
   cancellable: boolean
   details: string[]
@@ -111,6 +117,7 @@ export function isWorkspaceStartCancelledError(error: unknown): boolean {
 export interface WorkspaceStartStatus {
   operation: ScOperation
   phase: 'planned' | 'git_requested' | 'prepared' | 'start_requested' | 'registered'
+  cancelled?: true
   workspace?: PreparedWorkspace
   commandId?: string
   runId?: string
@@ -122,6 +129,7 @@ export interface WorkspacePrepareRequest {
 }
 
 export interface WorkspaceSelectionApi {
+  tools?: import('./worktree-tools.js').WorktreeToolsApi
   read: (request: WorkspaceChoicesRequest) => Promise<ScRead<WorkspaceChoices>>
   prepare: (request: WorkspacePrepareRequest) => Promise<PreparedWorkspace>
   validateBranch: (request: { repositoryId: string; name: string }) => Promise<ScRead<{ name: string }>>

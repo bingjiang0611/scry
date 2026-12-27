@@ -16,7 +16,8 @@ describe('daemon IPC routing matrix', () => {
     // Seven snapshot operations and three editor operations are served only by the desktop window.
     // Remote project actions add desktopRemote:projectAction; archived conversation listing
     // Qoder auth access/settings channels and DingTalk channels bring the count to 231; the DingTalk inbox adds five read channels (236).
-    expect(matrix.channels).toBe(236)
+    // Worktree tools, dependency configuration and snapshots add three local channels.
+    expect(matrix.channels).toBe(239)
     expect(matrix.defects).toEqual([])
     expect(matrix.rows.filter((row) => row.route === 'main').length).toBeGreaterThan(0)
     expect(matrix.rows.filter((row) => row.route === 'forward').length).toBeGreaterThan(0)
@@ -62,19 +63,22 @@ describe('daemon IPC routing matrix', () => {
 
   it('fails when the preload invokes a channel the registration scan did not find', () => {
     const invoked = preloadChannels()
-    expect(invoked.size).toBe(236)
+    expect(invoked.size).toBe(239)
     const missed = buildMatrix(routing, undefined, new Set([...invoked, 'agent:registeredSomeNewWay']))
     expect(missed.defects).toEqual([{ channel: 'agent:registeredSomeNewWay', problem: expect.stringContaining('registration scan did not find it') }])
   })
 
   it('reads its own inputs instead of trusting an empty scan', () => {
     const channels = collectChannels().map((entry) => entry.channel)
-    expect(channels.length).toBe(236)
+    expect(channels.length).toBe(239)
     // Registered through a handler table and through the `handle(` parameter name; both
     // were missing from the first scan, which only matched handleTrusted('literal').
     expect(channels).toContain('sourceControl:read')
     expect(channels).toContain('sourceControl:loadDraft')
     expect(channels).toContain('workspaceSelection:validateBranch')
+    expect(channels).toContain('workspaceSelection:tools')
+    expect(channels).toContain('workspaceSelection:configure')
+    expect(channels).toContain('workspaceSelection:snapshot')
     // The git diff registrar names its parameter `register`, the desktop client
     // `registerTrusted` with a method table; the first daemon-mode run refused both.
     expect(channels).toContain('agent:gitDiff')
@@ -93,7 +97,7 @@ describe('daemon IPC routing matrix', () => {
     // entry registers none of them in process: each must be a channel the daemon answers
     // (the gate's local-op or forward tables), or a channel the App keeps (route main).
     const gate = gateTableChannels()
-    expect(gate.size).toBe(134)
+    expect(gate.size).toBe(137)
     const kept = new Set(routing.channels.filter((row: { route: string }) => row.route === 'main').map((row: { channel: string }) => row.channel))
     const mainSources = (directory: string): string[] => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
       const path = join(directory, entry.name)
