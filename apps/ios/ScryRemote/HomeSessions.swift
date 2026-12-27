@@ -6,7 +6,7 @@ extension ExecutionTargetCoordinator.HomeSession {
   // the external session id and an unscoped local owner; transitions must match
   // that actual destination, not substitute the catalog key.
   var openedSession: OpenedSession? {
-    guard let external = session.externalSessionId, !external.isEmpty else { return nil }
+    guard session.projectMain != true, let external = session.externalSessionId, !external.isEmpty else { return nil }
     return OpenedSession(providerId: session.providerId, agentProfileId: session.agentProfileId,
       cwd: session.cwd, externalSessionId: external, label: session.label,
       isActive: session.isActive == true, scope: scope.isLocal ? nil : scope)
@@ -26,11 +26,20 @@ enum HomeTab: String, CaseIterable, Identifiable {
 struct HomeSessionCatalog: Equatable {
   typealias Row = ExecutionTargetCoordinator.HomeSession
   enum Activity { case waiting, running, completed }
-  struct Project: Identifiable, Equatable {
+  struct Root: Identifiable, Equatable {
     let scope: ExecutionTargetScope
     let cwd: String
-    let sessions: [Row]
+    let label: String
+    var target: G0Transport.ProjectChatTarget? = nil
     var id: String { scope.id + "\u{1f}" + cwd }
+  }
+  struct Project: Identifiable, Equatable {
+    let root: Root
+    let sessions: [Row]
+    var id: String { root.id }
+    var scope: ExecutionTargetScope { root.scope }
+    var cwd: String { root.cwd }
+    var label: String { root.label }
   }
   let rows: [Row]
   let waiting: [Row]
@@ -39,42 +48,64 @@ struct HomeSessionCatalog: Equatable {
   let pinned: [Row]
   let projects: [Project]
 
-  init(rows: [Row], query: String, activity: (Row) -> Activity?) {
+  init(rows: [Row], query: String, roots: [Root] = [], activity: (Row) -> Activity?) {
     let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    self.rows = rows.filter {
-      needle.isEmpty || [$0.session.label, $0.session.cwd, $0.session.providerId, $0.scope.label]
-        .contains { $0.lowercased().contains(needle) }
+    let authorized = Dictionary(roots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    func matches(_ root: Root) -> Bool {
+      needle.isEmpty || [root.label, root.cwd, root.scope.label].contains { $0.lowercased().contains(needle) }
     }
+    var order: [Root] = []
+    var buckets: [String: [Row]] = [:]
+    var visible: [Row] = []
     var waiting: [Row] = []
     var running: [Row] = []
     var completed: [Row] = []
-    for row in self.rows {
+    for row in rows {
+      let session = row.session
+      let cwd = session.projectCwd ?? session.cwd
+      let source = Root(scope: row.scope, cwd: cwd, label: cwd.split(separator: "/").last.map(String.init) ?? cwd)
+      let root = authorized[source.id] ?? source
+      guard matches(root) || [session.label, session.cwd, session.providerId].contains(where: {
+        $0.lowercased().contains(needle)
+      }) else { continue }
+      if buckets[root.id] == nil { order.append(root); buckets[root.id] = [] }
+      // The project name replaces its main thread only in Projects. A live
+      // question still belongs in Activity, even if this is the only session.
       switch activity(row) {
       case .waiting: waiting.append(row)
       case .running: running.append(row)
       case .completed: completed.append(row)
       case nil: break
       }
+      guard session.projectMain != true else { continue }
+      visible.append(row)
+      if session.pinnedAt == nil { buckets[root.id]?.append(row) }
     }
+    for root in roots where buckets[root.id] == nil && matches(root) {
+      order.append(root)
+      buckets[root.id] = []
+    }
+    self.rows = visible
+    projects = order.map { Project(root: $0, sessions: buckets[$0.id] ?? []) }
     self.waiting = waiting
     self.running = running
     self.completed = completed
     pinned = self.rows.filter { $0.session.pinnedAt != nil }
       .sorted { ($0.session.pinnedAt ?? 0) > ($1.session.pinnedAt ?? 0) }
-    var order: [String] = []
-    var buckets: [String: [Row]] = [:]
-    for row in self.rows where row.session.pinnedAt == nil {
-      let key = row.scope.id + "\u{1f}" + row.session.cwd
-      if buckets[key] == nil { order.append(key) }
-      buckets[key, default: []].append(row)
-    }
-    projects = order.compactMap { key in
-      guard let sessions = buckets[key], let first = sessions.first else { return nil }
-      return Project(scope: first.scope, cwd: first.session.cwd, sessions: sessions)
-    }
   }
 
+  var hasSessions: Bool { !rows.isEmpty || !waiting.isEmpty || !running.isEmpty || !completed.isEmpty }
   var defaultTab: HomeTab { waiting.isEmpty && running.isEmpty ? .projects : .activity }
+
+  func activityRoot(_ row: Row) -> Root? {
+    let session = row.session
+    guard session.projectMain == true, let id = session.conversationId, id == session.sessionId else { return nil }
+    let target = G0Transport.ProjectChatTarget(rootId: id, conversationId: id)
+    guard target.isValid, let project = projects.first(where: {
+      $0.scope == row.scope && $0.cwd.utf8.elementsEqual(session.cwd.utf8)
+    }) else { return nil }
+    return Root(scope: row.scope, cwd: session.cwd, label: project.label, target: target)
+  }
 }
 
 struct HomeSessions: View {
@@ -84,7 +115,9 @@ struct HomeSessions: View {
   @Binding var expandedProjects: Set<String>
   let touching: Bool
   let canShowEmpty: Bool
+  let drawerOpen: Bool
   let onOpen: (HomeSessionCatalog.Row) -> Void
+  let onOpenProject: (HomeSessionCatalog.Root) -> Void
   let onNewTask: (ExecutionTargetScope, String?) -> Void
   let onRowAction: (HomeSessionCatalog.Row, SessionRowAction) -> Void
   let onOpenTool: (ToolKind) -> Void
@@ -99,12 +132,17 @@ struct HomeSessions: View {
   @State private var initialEntranceFinished = false
 
   private var candidate: HomeSessionCatalog {
-    HomeSessionCatalog(rows: targets.homeSessions, query: model.query) { row in
+    let roots = targets.visibleScopes.flatMap { scope -> [HomeSessionCatalog.Root] in
+      guard case let .loaded(projects) = targets.store(for: scope).projects else { return [] }
+      return projects.map { .init(scope: scope, cwd: $0.path, label: $0.label) }
+    }
+    return HomeSessionCatalog(rows: targets.homeSessions, query: model.query, roots: roots) { row in
       let store = targets.store(for: row.scope)
       // A live run outranks any earlier ending: the same session must not sit in
       // 进行中 and 已完成 at once.
-      if let live = store.liveRun(providerId: row.session.providerId, cwd: row.session.cwd,
-        externalSessionId: row.session.externalSessionId, agentProfileId: row.session.agentProfileId) {
+      if let native = row.session.externalSessionId, !native.isEmpty,
+         let live = store.liveRun(providerId: row.session.providerId, cwd: row.session.cwd,
+          externalSessionId: native, agentProfileId: row.session.agentProfileId) {
         return store.openLiveQuestion(live) != nil ? .waiting : .running
       }
       return row.session.turnOutcome == .completed ? .completed : nil
@@ -131,10 +169,20 @@ struct HomeSessions: View {
       displayed = candidate
       if selectedTab.isEmpty && model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         defaultTab = candidate.defaultTab
-        defaultResolved = !candidate.rows.isEmpty
+        defaultResolved = candidate.hasSessions
       }
     }
     .task { initialEntranceFinished = true }
+    .task(id: drawerOpen && tab == .projects ? targets.visibleScopes : []) {
+      guard drawerOpen, tab == .projects else { return }
+      for scope in targets.visibleScopes {
+        guard !Task.isCancelled else { return }
+        let store = targets.store(for: scope)
+        guard store.hasConnection, scope.isLocal || store.executionTargetAvailable else { continue }
+        store.loadProjects()
+        await store.projectsTask?.value
+      }
+    }
     .onChange(of: candidate) { _, next in
       if !touching { displayed = next; resolveDefault(next) }
     }
@@ -146,7 +194,7 @@ struct HomeSessions: View {
   private func resolveDefault(_ next: HomeSessionCatalog) {
     // The first catalog may arrive after the view. Resolve once, never switch
     // tabs on later run-state changes, a search edit, or while a finger is down.
-    guard selectedTab.isEmpty, !defaultResolved, !next.rows.isEmpty,
+    guard selectedTab.isEmpty, !defaultResolved, next.hasSessions,
           model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     defaultTab = next.defaultTab
     defaultResolved = true
@@ -196,9 +244,9 @@ struct HomeSessions: View {
                    symbol: hasSearch ? nil : "checkmark", size: .card, action: clearSearch, announce: hasSearch)
           .padding(.vertical, 8)
       }
-      activitySection(ConnectionCopy.homeNeedsReply, rows: catalog.waiting)
-      activitySection(ConnectionCopy.sectionRunning, rows: catalog.running)
-      activitySection(ConnectionCopy.sectionCompleted, rows: catalog.completed, completed: true)
+      activitySection(ConnectionCopy.homeNeedsReply, rows: catalog.waiting, state: .waiting)
+      activitySection(ConnectionCopy.sectionRunning, rows: catalog.running, state: .running)
+      activitySection(ConnectionCopy.sectionCompleted, rows: catalog.completed, state: .completed)
     }
     .animation(reduceMotion ? nil : Motion.animation(.reorder, reduceMotion: false), value: catalog.waiting.map(\.id))
     .animation(reduceMotion ? nil : Motion.animation(.reorder, reduceMotion: false), value: catalog.running.map(\.id))
@@ -207,18 +255,51 @@ struct HomeSessions: View {
                      reduceMotion: reduceMotion)
   }
 
-  @ViewBuilder private func activitySection(_ title: String, rows: [HomeSessionCatalog.Row], completed: Bool = false) -> some View {
+  @ViewBuilder private func activitySection(_ title: String, rows: [HomeSessionCatalog.Row], state: HomeSessionCatalog.Activity) -> some View {
     if !rows.isEmpty {
-      section(title, directory: completed)
+      section(title, directory: state == .completed)
       ForEach(Array(rows.prefix(40).enumerated()), id: \.element.id) { index, row in
-        sessionRow(row, index: index, activity: !completed, completed: completed)
-          .matchedGeometryEffect(id: row.id, in: activityRows, properties: reduceMotion ? [] : .position)
+        Group {
+          if row.session.projectMain == true {
+            mainActivityRow(row, state: state)
+          } else {
+            sessionRow(row, index: index, activity: state != .completed, completed: state == .completed)
+          }
+        }.matchedGeometryEffect(id: row.id, in: activityRows, properties: reduceMotion ? [] : .position)
       }
       if rows.count > 40 {
         Text(ConnectionCopy.activityOverflow(rows.count - 40)).font(Typography.meta).foregroundStyle(Palette.dim)
           .padding(.vertical, 8)
       }
     }
+  }
+
+  private func mainActivityRow(_ row: HomeSessionCatalog.Row, state: HomeSessionCatalog.Activity) -> some View {
+    let root = catalog.activityRoot(row)
+    let name = root?.label ?? projectName(row.session.cwd)
+    let status = state == .waiting ? ConnectionCopy.homeWaiting :
+      state == .running ? ConnectionCopy.sectionRunning : ConnectionCopy.sectionCompleted
+    return Button {
+      if let root { onOpenProject(root) }
+    } label: {
+      HStack(spacing: 10) {
+        Image(systemName: Symbol.folder).foregroundStyle(Palette.dim2)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(row.session.label.isEmpty ? name : row.session.label)
+            .font(Typography.rowTitle).foregroundStyle(state == .completed ? Palette.dim : Palette.fg).lineLimit(1)
+          Text(ConnectionCopy.activityProject(name, host: row.scope.label))
+            .font(Typography.meta).foregroundStyle(Palette.dim2).lineLimit(1)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        if state == .running { RunningRing() }
+        else if state == .waiting {
+          Text(status).font(Typography.meta.weight(.semibold)).foregroundStyle(Palette.warnText)
+        }
+      }.frame(minHeight: 48).contentShape(Rectangle())
+    }
+    .buttonStyle(HomeRowButtonStyle())
+    .disabled(root == nil)
+    .accessibilityValue(status)
+    .accessibilityHint(root == nil ? ConnectionCopy.noHostSession : ConnectionCopy.openProjectChat(name, host: row.scope.label))
   }
 
   private var projects: some View {
@@ -230,7 +311,7 @@ struct HomeSessions: View {
         }
       }
       section(ConnectionCopy.tabProjects, directory: true)
-      if canShowEmpty && catalog.rows.isEmpty {
+      if canShowEmpty && catalog.rows.isEmpty && catalog.projects.isEmpty {
         EmptyState(title: hasSearch ? ConnectionCopy.noSessionMatches(model.query) : ConnectionCopy.noRecent,
                    symbol: hasSearch ? nil : Symbol.bubble, size: .card,
                    action: clearSearch ?? .init(label: ConnectionCopy.newSession, perform: { onNewTask(targets.newTaskScope, nil) }),
@@ -258,7 +339,7 @@ struct HomeSessions: View {
   }
 
   private func projectSection(_ project: HomeSessionCatalog.Project) -> some View {
-    let expanded = expandedProjects.contains(project.id)
+    let expanded = !project.sessions.isEmpty && expandedProjects.contains(project.id)
     return VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 0) {
         Button {
@@ -266,12 +347,20 @@ struct HomeSessions: View {
             if expanded { expandedProjects.remove(project.id) } else { expandedProjects.insert(project.id) }
           }
         } label: {
+          Image(systemName: Symbol.chevron).font(Typography.meta)
+            .rotationEffect(.degrees(expanded ? 90 : 0))
+            .animation(reduceMotion ? nil : Motion.animation(.chevron, reduceMotion: false), value: expanded)
+            .foregroundStyle(Palette.dim2).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(HomeRowButtonStyle())
+        .disabled(project.sessions.isEmpty)
+        .accessibilityLabel(ConnectionCopy.projectDisclosure(project.label))
+        .accessibilityValue(expanded ? ConnectionCopy.expanded : ConnectionCopy.collapsed)
+        .accessibilityIdentifier("home-project-\(projectName(project.cwd))")
+        Button { onOpenProject(project.root) } label: {
           HStack(spacing: 8) {
-            Image(systemName: Symbol.chevron).font(Typography.meta)
-              .rotationEffect(.degrees(expanded ? 90 : 0))
-              .animation(reduceMotion ? nil : Motion.animation(.chevron, reduceMotion: false), value: expanded)
             Image(systemName: Symbol.folder).font(Typography.rowTitle)
-            Text(projectName(project.cwd)).font(Typography.headerTitle).foregroundStyle(Palette.fg).lineLimit(1)
+            Text(project.label).font(Typography.headerTitle).foregroundStyle(Palette.fg).lineLimit(1)
             if targets.aggregatesHosts {
               Text(project.scope.label).font(Typography.meta).foregroundStyle(Palette.dim2).lineLimit(1)
             }
@@ -280,12 +369,13 @@ struct HomeSessions: View {
           }
           .foregroundStyle(Palette.dim2).frame(minHeight: 44).contentShape(Rectangle())
         }
-        .buttonStyle(HomeRowButtonStyle()).accessibilityValue(expanded ? ConnectionCopy.expanded : ConnectionCopy.collapsed)
-        .accessibilityIdentifier("home-project-\(projectName(project.cwd))")
+        .buttonStyle(HomeRowButtonStyle())
+        .accessibilityLabel(ConnectionCopy.openProjectChat(project.label, host: project.scope.label))
+        .accessibilityIdentifier("home-project-main-\(projectName(project.cwd))")
         Button { onNewTask(project.scope, project.cwd) } label: {
           Image(systemName: Symbol.plus).font(Typography.rowTitle).foregroundStyle(Palette.dim)
             .frame(width: 44, height: 44)
-        }.buttonStyle(HomeRowButtonStyle()).accessibilityLabel(ConnectionCopy.newTaskInProject(projectName(project.cwd)))
+        }.buttonStyle(HomeRowButtonStyle()).accessibilityLabel(ConnectionCopy.newTaskInProject(project.label))
       }
       if expanded {
         ForEach(project.sessions) { row in projectSessionRow(row, indent: 18) }

@@ -87,7 +87,13 @@ extension RemoteRunStore {
     guard !historyOnly else { return false }
     let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return false }
-    guard let resume = target.externalSessionId, !resume.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+    let resume = target.externalSessionId
+    if target.projectChat != nil {
+      guard ownsProjectConversation(target), target == activeSessionIdentity else {
+        submitError = ConnectionCopy.sessionContextMismatch
+        return false
+      }
+    } else if resume?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
       submitError = "缺少原会话标识，已阻止切换会话继续"
       return false
     }
@@ -118,9 +124,10 @@ extension RemoteRunStore {
     // D2: the same conversation's run is live on the host, so this message becomes a queue claim
     // behind it. An undelivered message or another session's run is not that: it waits for its own
     // receipt, because queueing behind a run the user cannot see would reorder their own list.
-    let queueBehind = Self.queueClaimFor(hasUnresolvedRun: hasUnresolvedRun,
-                                        canQueueBehindLiveRun: canQueueBehindLiveRun, liveHostRunId: liveHostRunId)
-    if hasUnresolvedRun, queueBehind == nil {
+    let projectQueue = target.projectChat != nil && hasUnresolvedRun && canQueueBehindLiveRun
+    let queueBehind = target.projectChat == nil ? Self.queueClaimFor(hasUnresolvedRun: hasUnresolvedRun,
+      canQueueBehindLiveRun: canQueueBehindLiveRun, liveHostRunId: liveHostRunId) : nil
+    if hasUnresolvedRun, queueBehind == nil, !projectQueue {
       submitError = "当前任务仍在发送或运行中，请先返回该任务"
       return false
     }
@@ -128,9 +135,9 @@ extension RemoteRunStore {
                                           agentProfileId: target.agentProfileId, prompt: trimmed,
                                           modelId: modelId, modelProviderId: modelProviderId,
                                           effort: effort, permissionMode: permission,
-                                          resume: resume, queueBehindRunId: queueBehind,
+                                          resume: resume, queueBehindRunId: queueBehind, projectChat: target.projectChat,
                                           attachments: attachments)
-    if queueBehind != nil { return sendQueued(routing: routing, identity: identity) }
+    if projectQueue || queueBehind != nil { return sendQueued(routing: routing, identity: identity) }
     return sendFocused(PendingSubmission(intentId: UUID().uuidString.lowercased(), routing: routing, identity: identity))
   }
 }

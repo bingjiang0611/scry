@@ -134,13 +134,33 @@ final class HomeUITests: XCTestCase {
     XCTAssertTrue(app.buttons["项目文件与 Diff"].waitForExistence(timeout: 5))
   }
 
+  func testProjectNameUsesSeparateMainRouteAndNeverSubstitutesANewSession() {
+    launchHome()
+    tab("projects")
+    let disclosure = app.buttons["home-project-scry"]
+    let main = app.buttons["home-project-main-scry"]
+    let plus = app.buttons["在 scry 中新建任务"]
+    XCTAssertTrue(main.waitForExistence(timeout: 5))
+    XCTAssertTrue(disclosure.isHittable && main.isHittable && plus.isHittable)
+    XCTAssertLessThanOrEqual(disclosure.frame.maxX, main.frame.minX + 1)
+    XCTAssertLessThanOrEqual(main.frame.maxX, plus.frame.minX + 1)
+    main.tap()
+    // Preview mode has no transport. It must not invent an assigned conversation.
+    XCTAssertTrue(app.buttons["project-chat-refresh"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["未连接到 Mac，请先配对。"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.descendants(matching: .any)["message-input"].exists)
+    app.buttons["返回"].tap()
+    XCTAssertTrue(main.waitForExistence(timeout: 5))
+    XCTAssertEqual(disclosure.value as? String, "已收起")
+  }
+
   // The 已完成 section exists only because the Mac persisted the end of the last
   // turn (`lastRunOutcome`). A session whose recorded ending was interrupted must
   // not land there, and a live run still outranks any earlier ending.
   func testActivityCompletedSectionUsesHostOutcome() {
     launchHome()
     tab("activity")
-    XCTAssertTrue(app.staticTexts["已完成"].exists)
+    XCTAssertTrue(app.staticTexts["已完成"].waitForExistence(timeout: 5))
     XCTAssertTrue(row("完成 iOS 工作目录选择器").exists)
     XCTAssertTrue(row("修复手机续聊").exists)
     XCTAssertFalse(row("优化首页滚动性能").exists)

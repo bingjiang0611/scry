@@ -17,16 +17,26 @@ parser.add_argument('--copy-source', type=Path, default=root / 'apps/ios/ScryRem
 args = parser.parse_args()
 source = args.source.read_text()
 projection = source[source.index('struct HomeSessionCatalog:'):source.index('struct HomeSessions:')]
+wire = (root / 'experiments/remote-g0/swift/Sources/RemoteTransport/TransportProjectChat.swift').read_text()
+# Compile the same project identifier validation used by the app, without
+# launching the transport or compiling the Swift package.
+target = wire[wire.index('extension G0Transport {'):wire.index('  public struct ProjectChatTask:')] + '}\n'
 copy = args.copy_source.read_text()
 fixture = r'''
 import Foundation
 
 enum ConnectionCopy {}
+enum G0Transport {}
 enum HomeTab { case projects, activity }
 struct ExecutionTargetScope: Equatable { let id: String; let label: String }
 struct Session: Equatable {
   let label: String; let cwd: String; let providerId: String
   let ts: Double; let pinnedAt: Double?; let isActive: Bool
+  var projectCwd: String? = nil
+  var projectMain: Bool? = nil
+  var sessionId: String = ""
+  var conversationId: String? = nil
+  var externalSessionId: String? = nil
 }
 enum ExecutionTargetCoordinator {
   struct HomeSession: Equatable, Identifiable {
@@ -37,8 +47,12 @@ enum ExecutionTargetCoordinator {
 checks = r'''
 typealias Row = ExecutionTargetCoordinator.HomeSession
 func row(_ id: String, host: String = "host-a", label: String = "Task", cwd: String = "/repo",
-         provider: String = "codex", pin: Double? = nil, active: Bool = false, ts: Double = 1) -> Row {
-  Row(id: id, session: Session(label: label, cwd: cwd, providerId: provider, ts: ts, pinnedAt: pin, isActive: active),
+         provider: String = "codex", pin: Double? = nil, active: Bool = false, ts: Double = 1,
+         project: String? = nil, main: Bool = false, key: String? = nil, conversation: String? = nil,
+         native: String? = nil) -> Row {
+  Row(id: id, session: Session(label: label, cwd: cwd, providerId: provider, ts: ts, pinnedAt: pin, isActive: active,
+                              projectCwd: project, projectMain: main, sessionId: key ?? id,
+                              conversationId: conversation, externalSessionId: native),
       scope: .init(id: host, label: "Mac \(host)"))
 }
 var count = 0
@@ -75,6 +89,58 @@ let searchCompleted = HomeSessionCatalog(rows: searchRows, query: "NEEDLE", acti
 check(searchCompleted.completed.map(\.id) == searchCompleted.rows.map(\.id), "search filters the completed section too")
 let large = HomeSessionCatalog(rows: (0..<45).map { row("\($0)") }, query: "", activity: { _ in .waiting })
 check(large.waiting.count == 45, "projection retains overflow for explicit UI count")
+let scope = ExecutionTargetScope(id: "host-a", label: "Mac host-a")
+let roots = [HomeSessionCatalog.Root(scope: scope, cwd: "/repo", label: "Source"),
+             HomeSessionCatalog.Root(scope: scope, cwd: "/empty", label: "Fresh")]
+let withRoots = HomeSessionCatalog(rows: [
+  row("main", pin: 9, main: true), row("pinned-only", cwd: "/pinned", pin: 3),
+  row("checkout", cwd: "/sandbox/checkout", project: "/repo"),
+  row("other", host: "host-b", main: true)
+], query: "", roots: roots) { _ in nil }
+check(withRoots.projects.count == 4, "empty, pinned-only and other-host projects stay accessible")
+check(withRoots.rows.map(\.id) == ["pinned-only", "checkout"], "project main does not appear as a duplicate session")
+check(withRoots.pinned.map(\.id) == ["pinned-only"], "ordinary pinned rows still open directly")
+let mainID = "6542728e-d179-4604-a918-e3d3407ec551"
+let otherID = "34ebed2a-300b-42bc-811c-4b03de9abe69"
+let liveMains = HomeSessionCatalog(rows: [
+  row("ask", pin: 9, main: true, key: mainID, conversation: mainID, native: "provider-A"),
+  row("processing", host: "host-b", main: true, key: otherID, conversation: otherID, native: "provider-B")
+], query: "", roots: roots) { $0.id == "ask" ? .waiting : .running }
+check(liveMains.waiting.map(\.id) == ["ask"], "project main waiting for an answer remains in Activity")
+check(liveMains.running.map(\.id) == ["processing"], "another machine's project main remains in Running")
+check(liveMains.defaultTab == .activity, "only project-main activity still chooses Activity")
+check(liveMains.hasSessions, "a late first catalog of only active mains resolves the default tab")
+let opened = liveMains.activityRoot(liveMains.waiting[0])
+check(opened?.scope == scope && opened?.label == "Source" && opened?.cwd == "/repo" &&
+      opened?.target == G0Transport.ProjectChatTarget(rootId: mainID, conversationId: mainID),
+      "pending question opens the original project identity, not the Provider session")
+let forwarded = liveMains.activityRoot(liveMains.running[0])
+check(forwarded?.scope.id == "host-b" && forwarded?.cwd == "/repo" &&
+      forwarded?.target == G0Transport.ProjectChatTarget(rootId: otherID, conversationId: otherID),
+      "same-path running row stays on its execution host")
+check(liveMains.projects.allSatisfy { $0.root.target == nil }, "explicit project names still resolve their own current main")
+let completedMain = row("completed-main", main: true, key: mainID, conversation: mainID)
+let completedOnly = HomeSessionCatalog(rows: [completedMain], query: "") { _ in .completed }
+check(completedOnly.completed == [completedMain] && completedOnly.defaultTab == .projects &&
+      completedOnly.activityRoot(completedMain)?.target?.rootId == mainID,
+      "completed main opens by its proven project ID without borrowing a native ID")
+check(liveMains.activityRoot(row("native-only", main: true, native: mainID)) == nil &&
+      liveMains.activityRoot(row("bad", main: true, key: mainID, conversation: otherID)) == nil &&
+      liveMains.activityRoot(row("bad-id", main: true, conversation: "bad-id")) == nil &&
+      liveMains.activityRoot(row("ordinary", key: mainID, conversation: mainID)) == nil,
+      "unverified and ordinary rows never manufacture a project destination")
+check(liveMains.rows.isEmpty && liveMains.pinned.isEmpty && liveMains.projects.allSatisfy { $0.sessions.isEmpty },
+      "live project mains are not ordinary or pinned threads")
+let filteredMains = HomeSessionCatalog(rows: liveMains.waiting + liveMains.running, query: "host-b") { _ in .running }
+check(filteredMains.running.map(\.id) == ["processing"], "host search filters activity for identical project paths")
+let idleMain = HomeSessionCatalog(rows: [row("idle-main", active: true, main: true)], query: "") { _ in nil }
+check(idleMain.waiting.isEmpty && idleMain.running.isEmpty && idleMain.defaultTab == .projects,
+      "a project catalog flag alone never proves a live run")
+let repo = withRoots.projects.first { $0.cwd == "/repo" && $0.scope == scope }
+check(repo?.label == "Source" && repo?.sessions.first?.session.cwd == "/sandbox/checkout",
+      "the project owns the group without changing its worktree session cwd")
+let empty = HomeSessionCatalog(rows: [], query: "fresh", roots: roots) { _ in nil }
+check(empty.projects.map(\.cwd) == ["/empty"], "authorized projects remain searchable before their first run")
 check(ConnectionCopy.sectionCompleted == "已完成", "completed section title comes from the copy module")
 // Expected values follow Mac relTime: choose the unit before rounding.
 // In particular, 23.6 hours stays 24h, and 6.9 days stays 7d.
@@ -106,7 +172,7 @@ assert '.waiting : .running' in candidate[live_probe:ending_probe], 'a live run 
 with tempfile.TemporaryDirectory(prefix='scry-home-sections-') as tmp:
     tmp = Path(tmp)
     main = tmp / 'main.swift'
-    main.write_text(fixture + projection + copy + checks)
+    main.write_text(fixture + target + projection + copy + checks)
     binary = tmp / 'home-sections'
     subprocess.run(['xcrun', 'swiftc', str(main), '-o', str(binary)], check=True)
     subprocess.run(['codesign', '--force', '--sign', os.environ.get('SCRY_IOS_CHECK_SIGN_IDENTITY', '-'), str(binary)], check=True)

@@ -70,13 +70,13 @@ extension RemoteRunStore {
       guard markDeliveryAttempted(pending) else { return }
     }
     guard let attempted = outbox.first(where: { $0.intentId == pending.intentId }),
-          attempted.uncertainty == nil else { return }
+          attempted.uncertainty == nil, validSubmission(attempted) else { return }
     let requestGeneration = dataGeneration
     let targeted = targetScope?.isLocal == false
     // D2: the claim was decided when the user sent the message and lives in the outbox with it. A
     // retry after a relaunch therefore keeps the same claim instead of re-deciding against a run
     // that may have ended; the host dedupes by intentId, so the two can never disagree.
-    let queueBehindLiveRun = attempted.routing.queueBehindRunId != nil
+    let queueBehindLiveRun = attempted.isQueued
     deliveryTasks[pending.intentId] = Task { [weak self] in
       let result = await Self.deliver(
         submit: { try await client.submit(routing: attempted.routing, intentId: attempted.intentId, queue: queueBehindLiveRun).runId },
@@ -108,7 +108,8 @@ extension RemoteRunStore {
   /// over the focused run: the user keeps watching the run they are waiting on, and the host owns
   /// the order for this one.
   func sendQueued(routing: RemoteRunClient.Routing, identity: SessionIdentity) -> Bool {
-    let pending = PendingSubmission(intentId: UUID().uuidString.lowercased(), routing: routing, identity: identity)
+    let pending = PendingSubmission(intentId: UUID().uuidString.lowercased(), routing: routing, identity: identity,
+                                    projectQueued: routing.projectChat == nil ? nil : true)
     guard persistOutbox(outbox + [pending]) else { return false }
     outbox.append(pending)
     queuedSendNotice = ConversationCopy.queuedForHost
@@ -228,7 +229,7 @@ extension RemoteRunStore {
         // Nobody is looking at this message; keep it visible on the home list.
         remaining[index].failure = code
       }
-      if pending.routing.queueBehindRunId != nil { queuedSendNotice = nil; queuedSendNoticeIdentity = nil }
+      if pending.isQueued { queuedSendNotice = nil; queuedSendNoticeIdentity = nil }
     }
     // A stale file only causes a deduped resend after relaunch; keep going.
     _ = persistOutbox(remaining)
@@ -246,7 +247,14 @@ extension RemoteRunStore {
 
   func backgroundSend(for identity: SessionIdentity?) -> PendingSubmission? {
     guard let identity else { return nil }
-    return backgroundSends.last { $0.failure == nil && ($0.identity == identity || $0.reopenedIdentity == identity) }
+    return backgroundSends.last { pending in
+      guard pending.failure == nil else { return false }
+      if let target = identity.projectChat {
+        return pending.identity.projectChat == target && pending.identity.scope == identity.scope &&
+          pending.identity.cwd.utf8.elementsEqual(identity.cwd.utf8)
+      }
+      return pending.identity == identity || pending.reopenedIdentity == identity
+    }
   }
 
   // Only a host-rejected message can be dismissed; an unanswered one keeps sending.
@@ -297,7 +305,7 @@ extension RemoteRunStore {
       submitError = nil
       _ = saveRecoveryCheckpoint(intentId: pending.intentId, routing: pending.routing,
                                  identity: pending.identity, runId: nil)
-    } else if pending.routing.queueBehindRunId != nil {
+    } else if pending.isQueued {
       queuedSendNotice = ConversationCopy.queuedForHost
       queuedSendNoticeIdentity = pending.identity
     }
@@ -352,7 +360,7 @@ extension RemoteRunStore {
         // reads return. Keep their original context until both are restored.
         if !contextNeedsRestore { activeRouting = nil }
         liveExternalSessionId = pending.reopenedIdentity?.externalSessionId
-        if liveExternalSessionId == nil {
+        if pending.reopenedIdentity == nil {
           activeSessionIdentity = nil
           modelSelectionSession = nil
         }
@@ -361,7 +369,7 @@ extension RemoteRunStore {
       }
       submitError = nil
     }
-    if pending.routing.queueBehindRunId != nil, queuedSendNoticeIdentity == pending.identity {
+    if pending.isQueued, queuedSendNoticeIdentity == pending.identity {
       queuedSendNotice = nil
       queuedSendNoticeIdentity = nil
     }

@@ -7,6 +7,10 @@ extension RemoteRunStore {
                                        disk: RemoteHistoryCache, scope a: ExecutionTargetScope,
                                        routing: RemoteRunClient.Routing, identity: SessionIdentity,
                                        checks: inout [(String, Bool)]) async throws {
+    await checkProjectConversationHistory(directory: directory.appendingPathComponent("project-history"),
+      connections: connections, disk: disk, scope: a, checks: &checks)
+    try checkProjectConversationDelivery(directory: directory.appendingPathComponent("project-delivery"),
+      connection: connection, connections: connections, disk: disk, scope: a, checks: &checks)
     // D2: only a run the host bound makes the next send a queue claim, and the claim must survive
     // the send becoming focused (the store clears the live run there) and a relaunch (the outbox is
     // reloaded). Both are decided by the persisted routing, not by store state read afterwards.

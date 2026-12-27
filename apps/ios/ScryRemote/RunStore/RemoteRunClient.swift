@@ -67,6 +67,7 @@ struct RemoteRunClient {
     // D2: the hash-free host run this message queues behind. The host resolves the session from it,
     // so a queued claim cannot land in a second copy of the same conversation.
     var queueBehindRunId: String? = nil
+    var projectChat: G0Transport.ProjectChatTarget? = nil
     var attachments: [Attachment] = []
   }
 
@@ -94,6 +95,15 @@ struct RemoteRunClient {
 
   func executionTargets() async throws -> G0Transport.ExecutionTargetCatalog {
     try await G0Transport.relayExecutionTargets(endpoint: endpoint(), identity: try identity())
+  }
+
+  func projectChat(cwd: String, rootId: String? = nil) async throws -> G0Transport.ProjectChatSnapshot {
+    try await G0Transport.relayProjectChat(endpoint: endpoint(), identity: identity(), cwd: cwd, rootId: rootId)
+  }
+
+  func projectHistory(cwd: String, target: G0Transport.ProjectChatTarget,
+                      before: Int? = nil) async throws -> G0Transport.RunHistoryTurnsPage {
+    try await G0Transport.relayProjectHistory(endpoint: endpoint(), identity: identity(), cwd: cwd, target: target, before: before)
   }
 
   // Opens the interactive lane before the user acts (app foreground). Failure
@@ -159,7 +169,7 @@ struct RemoteRunClient {
     encoder.outputFormatting = .sortedKeys
     let detail = String(decoding: try encoder.encode(routing), as: UTF8.self)
     return try await G0Transport.relayRunSubmit(endpoint: endpoint(), identity: try identity(), intentId: intentId,
-                                               detail: detail, mode: queue ? "queue" : nil)
+                                               detail: detail, mode: queue ? "queue" : nil, projectChat: routing.projectChat)
   }
 
   // nil: the host never recorded this intent (safe to resend). Non-nil: it did,

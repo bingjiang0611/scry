@@ -2,6 +2,27 @@ import Foundation
 import RemoteTransport
 
 extension RemoteRunStore {
+  // Earlier clients ignore new Codable fields. Use a new envelope version
+  // whenever a native-only decoder would lose a managed conversation address.
+  private func matchesStoredScope(version: Int, projectGateway: String?, managed: Bool,
+                                  connection: RemoteConnection) -> Bool {
+    if !managed { return version == 1 && projectGateway == nil }
+    return version == 2 && projectGateway == RemoteHistoryCache.catalogKey(connection: connection, target: targetScope)
+  }
+
+  func validSubmission(_ pending: PendingSubmission) -> Bool {
+    guard pending.identity.matchesProjectRouting(pending.routing) else { return false }
+    if pending.identity.projectChat == nil { return pending.projectQueued == nil }
+    return ownsProjectConversation(pending.identity)
+  }
+
+  private func validCheckpoint(_ checkpoint: RecoveryCheckpoint, connection: RemoteConnection) -> Bool {
+    let managed = checkpoint.identity.projectChat != nil
+    return checkpoint.hostId == connection.hostId &&
+      matchesStoredScope(version: checkpoint.version, projectGateway: checkpoint.projectGateway, managed: managed, connection: connection) &&
+      checkpoint.identity.matchesProjectRouting(checkpoint.routing) && (!managed || ownsProjectConversation(checkpoint.identity))
+  }
+
   var recoveryURL: URL? {
     if historyOnly { return nil }
     return stateDirectory?.appendingPathComponent("active-run.json", isDirectory: false)
@@ -14,8 +35,14 @@ extension RemoteRunStore {
       submitError = "无法保存恢复记录：尚未配对或存储目录不可用"
       return false
     }
-    let checkpoint = RecoveryCheckpoint(version: 1, hostId: connection.hostId, intentId: intentId,
-                                        routing: routing, identity: identity, runId: runId)
+    let managed = identity.projectChat != nil
+    let checkpoint = RecoveryCheckpoint(version: managed ? 2 : 1, hostId: connection.hostId, intentId: intentId,
+      routing: routing, identity: identity, runId: runId,
+      projectGateway: managed ? RemoteHistoryCache.catalogKey(connection: connection, target: targetScope) : nil)
+    guard validCheckpoint(checkpoint, connection: connection) else {
+      submitError = ConnectionCopy.sessionContextMismatch
+      return false
+    }
     do {
       try Self.writeProtected(JSONEncoder().encode(checkpoint), to: url)
       return true
@@ -38,6 +65,7 @@ extension RemoteRunStore {
     let version: Int
     let hostId: String
     let items: [PendingSubmission]
+    var projectGateway: String? = nil
   }
 
   var outboxURL: URL? {
@@ -47,6 +75,10 @@ extension RemoteRunStore {
   // Write the outbox before the first send: a message that is not on disk would
   // be forgotten by a killed app even though the host may never have received it.
   func persistOutbox(_ items: [PendingSubmission]) -> Bool {
+    guard items.allSatisfy({ validSubmission($0) }) else {
+      submitError = ConnectionCopy.sessionContextMismatch
+      return false
+    }
     if skipsStateIOUnderTestMode { return true }
     guard let url = outboxURL else {
       submitError = "无法保存待发送消息：存储目录不可用"
@@ -70,7 +102,10 @@ extension RemoteRunStore {
       for index in protectedItems.indices where attemptedDeliveryIntentIds.contains(protectedItems[index].intentId) {
         protectedItems[index].attempted = true
       }
-      try Self.writeProtected(JSONEncoder().encode(OutboxFile(version: 1, hostId: connection.hostId, items: protectedItems)), to: url)
+      let managed = protectedItems.contains { $0.identity.projectChat != nil }
+      let file = OutboxFile(version: managed ? 2 : 1, hostId: connection.hostId, items: protectedItems,
+        projectGateway: managed ? RemoteHistoryCache.catalogKey(connection: connection, target: targetScope) : nil)
+      try Self.writeProtected(JSONEncoder().encode(file), to: url)
       attemptedDeliveryIntentIds.formIntersection(Set(items.map(\.intentId)))
       return true
     } catch {
@@ -83,7 +118,10 @@ extension RemoteRunStore {
     guard let url = outboxURL, FileManager.default.fileExists(atPath: url.path) else { return }
     do {
       let file = try JSONDecoder().decode(OutboxFile.self, from: Data(contentsOf: url))
-      guard file.version == 1, let connection = loadConnection(), file.hostId == connection.hostId else {
+      guard let connection = loadConnection(), file.hostId == connection.hostId,
+            matchesStoredScope(version: file.version, projectGateway: file.projectGateway,
+              managed: file.items.contains { $0.identity.projectChat != nil }, connection: connection),
+            file.items.allSatisfy({ validSubmission($0) }) else {
         submitError = "本地待发送消息不属于当前已配对主机，未发送"
         return
       }
@@ -127,7 +165,7 @@ extension RemoteRunStore {
     let checkpoint = try? JSONDecoder().decode(RecoveryCheckpoint.self, from: data)
     if let checkpoint {
       guard checkpoint.intentId == pending.intentId, checkpoint.runId == nil else { return persistOutbox(remaining) }
-      guard checkpoint.version == 1, checkpoint.hostId == loadConnection()?.hostId else { return false }
+      guard let connection = loadConnection(), validCheckpoint(checkpoint, connection: connection) else { return false }
     }
     // Only the focused item can repair a corrupt checkpoint. Otherwise losing
     // power after the outbox write would leave no usable copy of its input.
@@ -165,7 +203,7 @@ extension RemoteRunStore {
         throw CocoaError(.fileReadCorruptFile)
       }
       let checkpoint = try JSONDecoder().decode(RecoveryCheckpoint.self, from: Data(contentsOf: url))
-      guard checkpoint.version == 1, let connection = loadConnection(), checkpoint.hostId == connection.hostId else {
+      guard let connection = loadConnection(), validCheckpoint(checkpoint, connection: connection) else {
         submitError = "本地恢复记录不属于当前已配对主机"
         return
       }
@@ -202,6 +240,12 @@ extension RemoteRunStore {
         let pending = outbox.first { $0.intentId == intentId }
           ?? PendingSubmission(intentId: intentId, routing: routing, identity: checkpoint.identity,
                                uncertainty: "legacy_delivery_state_unknown", attempted: nil)
+        if pending.identity.projectChat != nil || checkpoint.identity.projectChat != nil {
+          guard pending.identity == checkpoint.identity, pending.routing == routing, !pending.isQueued else {
+            submitError = ConnectionCopy.sessionContextMismatch
+            return
+          }
+        }
         if let index = outbox.firstIndex(where: { $0.intentId == intentId }) {
           outbox[index] = pending
         } else {
