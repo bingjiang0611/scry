@@ -22,6 +22,18 @@ describe('live ownership of a promoted or delegated conversation turn', () => {
   const run: ActiveRun = { runId: 'app', conversationId: owner.id, cwd: owner.cwd, userText: 'work', items: [], done: false,
     pendingQuestions: [question] }
 
+  it('keeps replies but never restores a delegation notice from a live trace or local receipt', () => {
+    const text = '（委派结果通知）ref:result:child@1'
+    const reply = { id: 'reply', runId: 'app', ts: '', kind: 'model' as const, stage: 'text', text: 'Checked' }
+    const live = { ...run, userText: text, items: [reply] }
+    const turn = pageTurn('app', { commandId: 'ledger' })
+    const notice = { ...turn, delegationNotice: true as const }
+    const input = { pageTurns: [notice], activeRunId: 'app', cwd: '/repo', pending: { commandId: 'ledger', prompt: text } }
+    expect(projectConversationTurns({ ...input, live })).toMatchObject([{ userText: '', items: [reply], done: false }])
+    expect(projectConversationTurns({ ...input, live: undefined })).toMatchObject([{ userText: '', done: false }])
+    expect(projectConversationTurns({ ...input, live, pageTurns: [turn] })[0]?.userText).toBe(text)
+  })
+
   it('subscribes and renders by App run ID while preserving the ledger ID for host actions', () => {
     const id = conversationTraceRunId(page, owner)
     expect(id).toBe('app')

@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ConversationService } from '../main/conversation-service'
+import type { ReadConversationProjection } from '../main/conversation-service-deps'
+import { EventSink } from '../host-runtime/orchestration/event-sink'
+import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
+import { submitAgentWake } from './agent-wake'
+import { createConversationProjectionAccess } from './orchestration-conversation-projection'
 import { modelEvent, sendTurn, sideChatFixture, type SideChatFixture } from '../main/conversation-side-chat.fixture'
 import { createConversationTurnLoader } from '../main/conversation-turn-history'
 import { markConversationTurnsDiscarded } from '../main/conversation-turn-discard'
@@ -18,9 +23,10 @@ beforeEach(async () => {
 })
 afterEach(async () => { await fixture.cleanup() })
 
-function reader(bodies?: Map<string, LoadedSessionTurn>) {
+function reader(bodies?: Map<string, LoadedSessionTurn>, readProjection?: ReadConversationProjection) {
   return new ConversationService({
     store: fixture.store,
+    readProjection,
     loadTurns: bodies ? async () => bodies : createConversationTurnLoader({ userDataDir: fixture.userData }),
     supportsHistoricalInput: () => false,
     resolveContinuationKey: async () => { throw new Error('unexpected Provider access') },
@@ -50,6 +56,76 @@ async function seed(count: number) {
 }
 
 describe('managed history for paired devices', () => {
+  it.each(['pending', 'settled', 'other-command', 'other-trace', 'other-session'] as const)(
+    'only hides a verified delegation notice in local and paired history (%s)', async (state) => {
+      const prompt = '（委派结果通知）请按 taskId 读取并核验。ref:question:child@1'
+      await sendTurn(fixture, query.rootId, randomUUID(), 'Keep this title')
+      await sendTurn(fixture, query.rootId, randomUUID(), prompt)
+      const sink = EventSink.open({ userDataDir: fixture.userData, fullfsync: false })
+      try {
+        const projection = createConversationProjectionAccess(() => sink, () => {})
+        projection.recordConversation(await fixture.store.required(query.rootId))
+        const service = reader(undefined, projection.readConversation)
+        const sessionKey = state === 'other-session' ? randomUUID() : query.rootId
+        if (state === 'other-session') {
+          const payload = { sessionKey, provider: 'codex', profile: null, cwd: query.cwd }
+          expect(sink.execute({ type: 'session.create', commandId: 'other', scope: 'system', actor: 'system',
+            at: 1, payload, payloadSha256: sha256Hex(canonicalJson(payload)) }).kind).toBe('accepted')
+        }
+        const notice = submitAgentWake(sink, {
+          taskId: 'delegation:parent:1', parentRunId: 'parent', sessionKey,
+          provider: 'codex', profile: null, cwd: query.cwd, prompt, delegationRefs: ['question:child@1']
+        }, 2)
+        if (!notice.runId) throw new Error('missing delegation run')
+        const ledgerId = notice.runId
+        function progress(step: 'admitted_and_dispatched' | 'session_bound' | 'settled', catalogRunId?: string) {
+          const payload = { runId: ledgerId, step, ...(catalogRunId ? { catalogRunId } : {}) }
+          expect(sink.execute({ type: 'run.effect_result', commandId: 'effect:' + step, at: Date.now(),
+            actor: 'effect:' + ledgerId, scope: 'system', payload,
+            payloadSha256: sha256Hex(canonicalJson(payload)) }).kind).toBe('accepted')
+        }
+        progress('admitted_and_dispatched')
+        fixture.pending = state === 'pending'
+        const commandId = state === 'other-command' ? randomUUID() : ledgerId
+        await sendTurn(fixture, query.rootId, commandId, prompt)
+        const trace = fixture.runs.at(-1)!.managed.runId
+        expect(trace).not.toBe(ledgerId)
+        if (!fixture.pending) {
+          progress('session_bound', state === 'other-trace' ? 'another-trace' : trace)
+          progress('settled')
+        }
+        const local = await service.read(query.rootId)
+        const remote = await readProjectChatHistory(service, query)
+        const expected = state === 'pending' || state === 'settled'
+        expect(local.summary.title).toBe('Keep this title')
+        expect(local.turns[1].history?.userText).toBe(prompt)
+        expect(remote.turns[1].userText).toBe(prompt)
+        expect(local.turns[2]).toMatchObject({ commandId, runId: trace })
+        expect({
+          localPrompt: local.turns[2].submittedPrompt ?? local.turns[2].history?.userText ?? '',
+          remotePrompt: remote.turns[2].userText
+        }).toEqual({ localPrompt: expected ? '' : prompt, remotePrompt: expected ? '' : prompt })
+        expect(local.turns[2].delegationNotice).toBe(expected ? true : undefined)
+        expect(local.turns[2].submittedPrompt).toBeUndefined()
+        expect(remote.totalTurns).toBe(3)
+        expect(remote.offset).toBe(0)
+        if (fixture.pending) {
+          expect(local.summary.activeRunId).toBe(ledgerId)
+          expect(remote.turns[2].items).toEqual([])
+          expect((await fixture.store.required(query.rootId)).turns[2]).toMatchObject({ submittedPrompt: prompt })
+        } else {
+          expect(local.turns[2].history?.userText).toBe(expected ? '' : prompt)
+          expect(remote.turns[2].items).toEqual([{ kind: 'output', text: 'answer: ' + prompt }])
+          expect((await reader().read(query.rootId)).turns[2].history?.userText).toBe(prompt)
+          if (state === 'settled') {
+            await sendTurn(fixture, query.rootId, randomUUID(), 'later')
+            const prior = await readProjectChatHistory(service, { ...query, before: 3 })
+            expect(prior).toMatchObject({ offset: 0, totalTurns: 4, hasOlder: false, turns: remote.turns })
+          }
+        }
+      } finally { sink.close() }
+    })
+
   it('reads only the authorized conversation text from a real archive and masks secrets after assembling deltas', async () => {
     fixture.extraEvents = runId => {
       const event = modelEvent(runId, 'private')

@@ -131,7 +131,7 @@ export async function createLiveRunState(deps: {
     cwd,
     externalSessionId: resume,
     sessionId: resume,
-    userText: displayPrompt,
+    userText: managedConversation?.delegationNotice ? '' : displayPrompt,
     attachments,
     items: [],
     done: false,

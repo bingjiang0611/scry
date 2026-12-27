@@ -9,6 +9,8 @@ import { pairTestOwner, startTestDaemon } from './host-process.harness'
 import type { ProjectChatSnapshot } from '../shared/project-chat'
 import { ProviderRegistry } from '../main/providers/registry'
 import { createAppSessionStore } from '../main/app-store'
+import { ConversationStore } from '../main/conversation-store'
+import { readTraceArchiveTurnForHistory } from '../main/transcript-archive'
 import { generateDesktopDeviceIdentity } from '../main/remote/desktop-transport'
 import { MCP_SERVER_NAME } from './mcp/base-server'
 import { setDaemonInjectionService } from './mcp/injection-service'
@@ -523,9 +525,18 @@ describe('a daemon conversation delegates through its injected MCP session tools
       if (parent.conversationId) {
         const page = (await daemon.localOp('conversation', 'read', [parent.conversationId])).result
         expect(page.turns).toHaveLength(2)
-        expect(page.turns[1]).toMatchObject({
-          commandId: wake!.runId, delivery: { status: 'accepted' }, history: { userText: request.prompt }
+        const stored = (await new ConversationStore(daemon.userDataDir).required(parent.conversationId)).turns[1]!
+        expect(stored.runId).toBe(page.turns[1].runId)
+        expect(stored.archive).toBeDefined()
+        const archive = await readTraceArchiveTurnForHistory({
+          userDataDir: daemon.userDataDir, cwd: daemon.workspace, providerId: 'codex',
+          runId: stored.runId, sessionId: stored.archive!.sessionId, providerTurnId: stored.archive!.providerTurnId
         })
+        expect(archive.turn.userText).toBe(request.prompt)
+        expect(page.turns[1]).toMatchObject({
+          commandId: wake!.runId, delivery: { status: 'accepted' }, delegationNotice: true, history: { userText: '' }
+        })
+        expect(page.turns[1]).not.toHaveProperty('submittedPrompt')
       } else {
         const sessionKey = sink.getRun(parent.parentRunId)?.sessionKey
         expect(sessionKey).toBeTruthy()

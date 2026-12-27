@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
+import { isDelegationNotice } from '../host-runtime/orchestration/run-metadata'
 import type { ConversationService } from '../main/conversation-service'
 import type { ManagedConversationStart } from '../main/conversation-service-deps'
 import type { RemoteIntentRouting } from '../main/remote/host-controller'
@@ -171,7 +172,8 @@ export function messageLaunch(
         claimed = true
         return new Promise((resolve, reject) => {
           accept({
-            request, managedConversation: managed,
+            request,
+            managedConversation: wake && isDelegationNotice(run) ? { ...managed, delegationNotice: true } : managed,
             started: runId => {
               resolve({ runId })
               onStarted?.(conversationId)

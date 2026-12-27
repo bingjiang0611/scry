@@ -18,7 +18,7 @@ function publicTurn(turn: ConversationPage['turns'][number]): { value: RemoteHis
   const { runId, history, delivery } = turn
   if (!runId || runId.length > 256 || runId.includes('\0')) throw new Error('invalid_history_response')
   if (!history || (history.runId !== undefined && history.runId !== runId)) {
-    const prompt = delivery.status === 'pending' ? turn.submittedPrompt : undefined
+    const prompt = delivery.status === 'pending' && !turn.delegationNotice ? turn.submittedPrompt : undefined
     return { value: { runId, userText: maskSecrets(prompt) ?? '', items: [] }, partial: true }
   }
   let partial = delivery.status !== 'accepted' || delivery.outcome !== 'completed' ||
@@ -45,7 +45,7 @@ function publicTurn(turn: ConversationPage['turns'][number]): { value: RemoteHis
   const answer = flattenTraceItems(visible)[0]?.text ?? ''
   // A credential may span multiple adjacent streaming tokens.
   const text = maskSecrets(answer) ?? ''
-  const userText = maskSecrets(history.userText) ?? ''
+  const userText = turn.delegationNotice ? '' : maskSecrets(history.userText) ?? ''
   return {
     value: { runId, userText, items: text ? [{ kind: 'output', text }] : [] },
     partial: partial || text !== answer || userText !== history.userText

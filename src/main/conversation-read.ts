@@ -65,9 +65,11 @@ export async function readConversationPage(
   const history = bodies
   const current = deps.readProjection?.(conversation)
   if (current === null) throw new Error('找不到对话投影')
+  const notices = current?.delegationNoticeIds?.(selected)
   const turns = selected.map((turn: ConversationTurn) => {
     const binding = conversation.bindings.find((candidate) => candidate.id === turn.bindingId)!
     const loaded = history.get(turn.runId)
+    const notice = notices?.has(turn.runId)
     const fallback = findResumeFallbackTurn(conversation, turn)
     return {
       ordinal: ordinals?.get(turn.runId) ?? turn.ordinal,
@@ -75,7 +77,8 @@ export async function readConversationPage(
       bindingId: turn.bindingId,
       providerId: binding.providerId,
       ...(turn.origin === 'dispatch' ? { commandId: turn.commandId } : {}),
-      ...(turn.origin === 'dispatch' && turn.submittedPrompt ? { submittedPrompt: turn.submittedPrompt } : {}),
+      ...(notice ? { delegationNotice: true as const }
+        : turn.origin === 'dispatch' && turn.submittedPrompt ? { submittedPrompt: turn.submittedPrompt } : {}),
       delivery: turn.origin === 'imported' ? { status: 'imported' as const } : turn.delivery,
       ...(turn.origin === 'imported' && turn.uncertainReason !== undefined ? { uncertainReason: turn.uncertainReason } : {}),
       ...(fallback ? {
@@ -85,7 +88,7 @@ export async function readConversationPage(
           delivery: structuredClone(fallback.delivery)
         }
       } : {}),
-      ...(loaded ? { history: loaded } : {}),
+      ...(loaded ? { history: notice ? { ...loaded, userText: '' } : loaded } : {}),
       ...(!loaded ? { unavailableReason: '历史正文需从其权威归档读取' } : {})
     }
   })

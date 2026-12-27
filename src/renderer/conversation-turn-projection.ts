@@ -37,7 +37,10 @@ export function unconfirmedDeliveryReason(turn: ConversationPage['turns'][number
   return turn.uncertainReason
 }
 
-function submittedText(turn: ConversationPage['turns'][number], pending?: { commandId: string; prompt: string }): string {
+function submittedText(turn: ConversationPage['turns'][number], live?: ActiveRun, pending?: { commandId: string; prompt: string }): string {
+  if (turn.delegationNotice) return ''
+  if (live?.userText) return live.userText
+  if (!live && turn.history) return turn.history.userText
   if (turn.submittedPrompt) return turn.submittedPrompt
   if (pending && pending.commandId === turn.commandId) return pending.prompt
   return ''
@@ -68,15 +71,13 @@ export function projectConversationTurns({ pageTurns, activeRunId, live, cwd, pe
     if (history) {
       const reason = unconfirmedDeliveryReason(turn)
       const delivery = reason === undefined ? undefined : { status: 'unknown' as const, reason }
-      const userText = liveHistory && !liveHistory.userText
-        ? submittedText(turn, pending) || liveHistory.userText
-        : history.userText
+      const userText = submittedText(turn, liveHistory, pending)
       return [{ ...history, userText, runId: turn.runId, ordinal: turn.ordinal, done: history.done === true,
         providerId: turn.providerId, cwd, ...(delivery ? { delivery } : {}) }]
     }
     if (!running) return []
     return [{ runId: turn.runId, ordinal: turn.ordinal, providerId: turn.providerId, cwd,
-      userText: submittedText(turn, pending), items: [], done: false }]
+      userText: submittedText(turn, undefined, pending), items: [], done: false }]
   })
 }
 

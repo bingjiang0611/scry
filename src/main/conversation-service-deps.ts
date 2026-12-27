@@ -68,6 +68,7 @@ export interface ConversationTerminal {
 
 export interface ManagedConversationStart {
   conversationId: string
+  delegationNotice?: true
   /** Authoritative turn ordinal allocated by ConversationStore (carried to ledger routing & shadow). */
   ordinal?: number
   /** Attention owner when it is not this conversation (a side chat's source row). */
@@ -154,4 +155,5 @@ export type ReadConversationProjection = (conversation: Conversation) => {
   archivedAt: number | null
   activeRunId: string | null
   turnOrdinals: (runIds: readonly string[]) => ReadonlyMap<string, number>
+  delegationNoticeIds?: (turns: ReadonlyArray<Conversation['turns'][number]>) => ReadonlySet<string>
 } | null | undefined

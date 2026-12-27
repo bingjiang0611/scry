@@ -83,6 +83,7 @@ export interface ConversationPage {
     providerId: ProviderId
     commandId?: string
     submittedPrompt?: string
+    delegationNotice?: true
     delivery: ConversationDelivery | { status: 'imported' }
     uncertainReason?: string
     fallback?: ConversationFallbackOutcome
