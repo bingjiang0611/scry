@@ -1,5 +1,6 @@
 import { dirname } from 'node:path'
-import { canonicalJson, sha256Hex, uuidFromSha256 } from '../host-runtime/orchestration/canonical-json'
+import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
+import { uuidFromSha256 } from '../shared/deterministic-uuid'
 import type { OrchestrationCommand } from '../host-runtime/orchestration/orchestrator-commands'
 import { OrchestrationStoreError, type PreparedBody } from '../host-runtime/orchestration/types'
 import { isRetryableOrchestrationStoreError } from '../host-runtime/orchestration/store-fault'

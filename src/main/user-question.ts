@@ -1,10 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
-import {
-  normalizeAgentQuestionResponse,
-  type AgentIntervention,
-  type AgentQuestionRequest,
-  type AgentQuestionResponse
-} from '../shared/runtime'
+import { normalizeAgentQuestionResponse } from '../shared/runtime-input'
+import type { AgentIntervention, AgentQuestionRequest, AgentQuestionResponse } from '../shared/runtime-types'
 
 export type UserQuestionChange =
   | { kind: 'open'; request: AgentQuestionRequest }

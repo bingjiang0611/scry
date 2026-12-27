@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { uuidFromSha256 } from '../../host-runtime/orchestration/canonical-json'
+import { uuidFromSha256 } from '../../shared/deterministic-uuid'
 import type { DesktopRemoteIntent, DesktopRemoteSubmit } from '../../shared/desktop-remote'
 import { DesktopRemoteClientTrace } from './desktop-client-trace'
 import { canonicalJson, fail, HASH, record, submitFailure, uuid, MAX_RECEIPTS, type EncryptedState } from './desktop-client-validation'

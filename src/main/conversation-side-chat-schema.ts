@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path'
-import { isCommandId, isAgentPermissionMode, isProviderId } from '../shared/runtime'
+import { isCommandId } from '../shared/runtime-input'
+import { isAgentPermissionMode, isProviderId } from '../shared/runtime-types'
 import { isToolContentRef } from '../shared/tool-content'
 import { sideChatSnapshotRunId, type SideChatInitialTarget, type SideChatOrigin, type SideChatSource } from '../shared/conversation'
 import { isManifestRef, type ManifestRef } from '../shared/content-manifest'

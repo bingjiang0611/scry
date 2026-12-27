@@ -21,14 +21,6 @@ export function sha256Hex(input: string | Buffer): string {
   return createHash('sha256').update(input).digest('hex')
 }
 
-export function uuidFromSha256(input: string): string {
-  const bytes = Buffer.from(sha256Hex(input).slice(0, 32), 'hex')
-  bytes[6] = (bytes[6]! & 0x0f) | 0x40
-  bytes[8] = (bytes[8]! & 0x3f) | 0x80
-  const value = bytes.toString('hex')
-  return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20, 32)}`
-}
-
 export function utf8ByteLength(text: string): number {
   return Buffer.byteLength(text, 'utf8')
 }

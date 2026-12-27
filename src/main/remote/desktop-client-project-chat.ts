@@ -1,5 +1,5 @@
 import { isProjectConversationId, type ProjectChatHistoryQuery, type ProjectChatQuery, type ProjectChatSnapshot, type ProjectChatTask } from '../../shared/project-chat'
-import { isProviderId } from '../../shared/provider'
+import { isProviderId } from '../../shared/runtime-types'
 import type { RemoteHistoryTurn, RemoteHistoryTurnsPage } from '../../shared/remote-history-turns'
 import { fail, record, text, validOrchestrationRunId } from './desktop-client-validation'
 

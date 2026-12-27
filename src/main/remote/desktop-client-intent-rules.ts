@@ -1,5 +1,5 @@
 import { createHash, X509Certificate as NodeCertificate } from 'node:crypto'
-import { isAgentPermissionMode } from '../../shared/runtime'
+import { isAgentPermissionMode } from '../../shared/runtime-types'
 import type { DesktopRemoteContext, DesktopRemoteSubmit } from '../../shared/desktop-remote'
 import type { WorkspaceStartSelection } from '../../shared/workspace-selection'
 import { parseWorkspaceStartSelection } from '../../shared/workspace-selection-input'
