@@ -20,6 +20,10 @@
 ## 怎么验证
 
 - iOS 翻页时发出停止请求。旧页晚于停止回执返回时，运行行和通知仍应显示已请求停止，旧页补充的会话链接仍可用。只有主机确认终态后才清除等待标记。`fleet-provider-refresh.py` 包含这个顺序。
+- 用 `python3 -B apps/ios/Checks/fleet-push-isolation.py` 核对 DEBUG 预览和离线自测不会读取推送配置、访问凭据或向主机撤销注册。正常启动和传输探针仍按配对状态处理。此检查使用内存替身，不连接 APNs。
+- 手机暂停计划后丢失回执，在 Mac 恢复计划。手机重试原请求时，只用回执确认操作，重新读取当前筛选列表。核对消息不会误报暂停，重试期间换主机或解除配对也不会污染新列表。用 `fleet-provider-refresh.py` 同时复查已读超过 100 条时的分批确认、空页补读和编辑器预检范围。
+- 用 `python3 -B apps/ios/Checks/fleet-editor.py` 检查单次计划默认一小时后执行。新建或改选已过期的时间会被拦截。已完成的计划保留历史、手动运行和删除，隐藏编辑、暂停和恢复。
+- `FleetScheduleUITests` 使用仅在 DEBUG 预览中启用的内存传输。在模拟器点暂停、重试后应看到 Mac 更新后的任务名称和可暂停状态。已结束的任务不再提供编辑、暂停和恢复。
 
 - 单测（Node 24）：`npx vitest run src/shared/fleet.test.ts src/shared/fleet-clock.test.ts src/daemon/fleet-store.test.ts src/daemon/fleet-service-atomic.test.ts src/daemon/fleet-service-scheduler.test.ts src/daemon/fleet-runtime.test.ts src/daemon/fleet-router.test.ts src/daemon/fleet-transport.test.ts src/daemon/host-process-fleet.test.ts src/daemon/host-process-fleet-real.test.ts src/daemon/host-process-fleet-mcp.test.ts src/daemon/mcp/fleet-injection.test.ts src/daemon/mcp/groups/fleet.test.ts --maxWorkers=1`。默认 Node 22 可能报 `better-sqlite3` ABI 137/127。
 - 桌面 Fleet UI smoke（Node 22）用 `node scripts/fleet-schedule-smoke.mjs --manual`。隔离 Electron 实例创建未来计划、暂停、编辑、恢复、重启回读、删除，核对 `fleet.sqlite` 没有执行。第二个计划手动运行先遇到工作区错误，编辑后再运行，刷新历史并核对仅一次 smoke Provider 调用及助手正文。

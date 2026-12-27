@@ -143,7 +143,17 @@ final class FleetStore {
   private(set) var providers: [String: LoadState<FleetProvidersEnvelope>] = [:]
   private(set) var providersRefreshFailure: [String: FleetFailure] = [:]
   private var providerTokens: [String: Int] = [:]
-  private(set) var placementProbe: LoadState<FleetMachineSelectionResult> = .idle
+  struct PlacementCheck: Equatable {
+    let editorID: UUID
+    let request: FleetRequest
+
+    init(editorID: UUID, draft: ScheduleDraft) {
+      self.editorID = editorID
+      request = .machineSelect(placement: draft.placement, workspace: draft.workspace, models: draft.models)
+    }
+  }
+
+  private var placementProbe: (key: PlacementCheck, result: LoadState<FleetMachineSelectionResult>)?
   private var placementProbeToken = 0
 
   private(set) var history: [String: LoadState<FleetScheduleRunPage>] = [:]
@@ -249,7 +259,7 @@ final class FleetStore {
     providers = [:]
     providersRefreshFailure = [:]
     providerTokens = [:]
-    placementProbe = .idle
+    placementProbe = nil
     history = [:]
     historyNextCursor = [:]
     historyRefreshing = []
@@ -545,23 +555,26 @@ final class FleetStore {
     }
   }
 
-  func probePlacement(placement: SchedulePlacement, workspace: ScheduleWorkspace?,
-                      models: FleetModelPlan?) async {
+  func placementResult(for key: PlacementCheck?) -> LoadState<FleetMachineSelectionResult> {
+    guard let key, let placementProbe, placementProbe.key == key else { return .idle }
+    return placementProbe.result
+  }
+
+  func probePlacement(_ key: PlacementCheck) async {
     guard let client else {
-      placementProbe = .failed(FleetFailure(kind: .unpaired))
+      placementProbe = (key, .failed(FleetFailure(kind: .unpaired)))
       return
     }
-    let previousProbe = placementProbe
+    let previousProbe = placementResult(for: key)
     let scopeID = activeScopeID
     placementProbeToken += 1
     let token = placementProbeToken
-    placementProbe = .loading
+    placementProbe = (key, .loading)
     do {
-      let request = FleetRequest.machineSelect(placement: placement, workspace: workspace, models: models)
-      let data = try await client.fleet(try request.encoded(), write: false)
+      let data = try await client.fleet(try key.request.encoded(), write: false)
       let result = try FleetDecode.selection(data)
       guard token == placementProbeToken, scopeID == activeScopeID else { return }
-      placementProbe = .loaded(result)
+      placementProbe = (key, .loaded(result))
     } catch {
       let action = FleetReadFailureRule.action(error: error, tokenIsCurrent: token == placementProbeToken,
                                                scopeIsActive: scopeID == activeScopeID)
@@ -569,10 +582,10 @@ final class FleetStore {
       case .ignore:
         return
       case .restore:
-        placementProbe = Self.restoredAfterCancellation(previousProbe)
+        placementProbe = (key, Self.restoredAfterCancellation(previousProbe))
       case .report:
         let failure = FleetFailure.classify(error)
-        placementProbe = failure.isUnsupported ? .unsupported(failure) : .failed(failure)
+        placementProbe = (key, failure.isUnsupported ? .unsupported(failure) : .failed(failure))
       }
     }
   }
@@ -1030,15 +1043,23 @@ final class FleetStore {
   }
 
   func markNotificationsRead(ids: [String]) async -> WriteOutcome {
-    guard !ids.isEmpty else { return .succeeded }
     let unique = Array(Set(ids)).sorted()
-    let request = FleetRequest.notificationRead(ids: Array(unique.prefix(FleetLimits.maxNotificationIds)))
-    return await beginWrite(request, clientRequestId: Self.newClientRequestId())
+    let scopeID = activeScopeID
+    let generation = writes.generation
+    let limit = FleetLimits.maxNotificationIds
+    // Keep the user's selection fixed even when a read refills the unread list.
+    for offset in stride(from: 0, to: unique.count, by: limit) {
+      guard activeScopeID == scopeID, writes.generation == generation else { return .unknown(FleetCopy.writeUnknown) }
+      let request = FleetRequest.notificationRead(ids: Array(unique[offset...].prefix(limit)))
+      let outcome = await beginWrite(request, clientRequestId: Self.newClientRequestId())
+      guard outcome == .succeeded else { return outcome }
+    }
+    return .succeeded
   }
 
   func markAllLoadedNotificationsRead() async -> WriteOutcome {
     guard let list = notifications.value else { return .failed(FleetCopy.notificationsEmpty) }
-    let ids = Array(list.filter(\.isUnread).prefix(FleetLimits.maxNotificationIds)).map(\.id)
+    let ids = list.filter(\.isUnread).map(\.id)
     guard !ids.isEmpty else {
       setNotice(.success(FleetCopy.unreadOnlyEmpty), for: activeWriteScope)
       return .succeeded
@@ -1108,6 +1129,7 @@ final class FleetStore {
       setNotice(.failed(failure.message, code: failure.code), for: scopeID)
       return .failed(failure.message)
     }
+    let schedulesAtSend = schedulesToken
     do {
       let data = try await client.fleet(encoded, write: true)
       let result = try Self.decodeWriteResult(pending.request, data: data)
@@ -1133,7 +1155,8 @@ final class FleetStore {
       // Keep the same-host write slot occupied through applyWriteSuccess. A
       // required reload started here must not be invalidated by another write
       // on this host that would then finish without its own reload.
-      let outcome = await applyWriteSuccess(pending, result: result, generation: generation)
+      let outcome = await applyWriteSuccess(pending, result: result, generation: generation,
+                                            reconcileSchedule: retry || schedulesAtSend != schedulesToken)
       guard writes.generation == generation else { return .unknown(FleetCopy.writeUnknown) }
       writes.settle(pending, in: scopeID, as: .succeeded)
       return outcome
@@ -1166,10 +1189,16 @@ final class FleetStore {
 
   private static func decodeWriteResult(_ request: FleetRequest, data: Data) throws -> WriteResult {
     switch request {
-    case .scheduleCreate, .scheduleUpdate:
+    case .scheduleCreate:
       return .schedule(try FleetDecode.schedule(data))
-    case .scheduleDelete:
-      return .deleted(try FleetDecode.deleteResult(data))
+    case let .scheduleUpdate(id, _, _, _):
+      let schedule = try FleetDecode.schedule(data)
+      guard schedule.id == id else { throw FleetDecodeError.invalidReply("unexpected plan update") }
+      return .schedule(schedule)
+    case let .scheduleDelete(id, _, _):
+      let deletion = try FleetDecode.deleteResult(data)
+      guard deletion.scheduleId == id else { throw FleetDecodeError.invalidReply("unexpected plan deletion") }
+      return .deleted(deletion)
     case let .scheduleRun(scheduleId, clientRequestId):
       let run = try FleetDecode.run(data)
       guard run.matchesManualStart(scheduleId: scheduleId, clientRequestId: clientRequestId) else {
@@ -1206,35 +1235,51 @@ final class FleetStore {
     notificationsLoadingMore = false
   }
 
-  private func applyWriteSuccess(_ pending: PendingWrite, result: WriteResult, generation: Int) async -> WriteOutcome {
+  // A replayed receipt proves that the write happened, not that its snapshot
+  // is current. Refresh the active filter, including its count and cursor.
+  private func reconcilePlanReceipt(scopeID: String, generation: Int) async -> WriteOutcome {
+    await loadSchedules(keepVisible: schedules.value?.isEmpty == false)
+    guard writes.generation == generation else { return .unknown(FleetCopy.writeUnknown) }
+    guard activeScopeID == scopeID else {
+      setNotice(nil, for: scopeID)
+      return .succeeded
+    }
+    let unavailable = schedulesRefreshFailure != nil || schedules.failure != nil
+    return succeed(unavailable ? FleetCopy.scheduleRefreshFailed : FleetCopy.scheduleWriteConfirmed, scopeID: scopeID)
+  }
+
+  private func applyWriteSuccess(_ pending: PendingWrite, result: WriteResult, generation: Int,
+                                 reconcileSchedule: Bool) async -> WriteOutcome {
     let scopeID = pending.scopeID
     switch (pending.request, result) {
-    case let (.scheduleCreate, .schedule(schedule)):
-      let needsReload = applySchedule(schedule, created: true)
-      let outcome = succeed("已创建「\(schedule.name)」", scopeID: scopeID)
-      if needsReload { await loadSchedules(keepVisible: schedules.value != nil) }
-      return outcome
-    case let (.scheduleUpdate(_, _, patch, _), .schedule(schedule)):
-      let needsReload = applySchedule(schedule, created: false)
-      let message = patch.isStateOnly
-        ? (schedule.state == .paused ? "已暂停「\(schedule.name)」" : "已恢复「\(schedule.name)」")
-        : "已保存「\(schedule.name)」"
-      let outcome = succeed(message, scopeID: scopeID)
-      if needsReload { await loadSchedules(keepVisible: schedules.value != nil) }
-      return outcome
-    case let (.scheduleDelete, .deleted(deletion)):
-      guard deletion.deleted else {
-        setNotice(.failed("主机未删除该定时任务", code: nil), for: scopeID)
-        return .failed("主机未删除该定时任务")
+    case let (.scheduleCreate, .schedule(schedule)), let (.scheduleUpdate, .schedule(schedule)):
+      let known = schedules.value?.first { $0.id == schedule.id }
+      if reconcileSchedule || known.map({ $0.revision >= schedule.revision }) == true {
+        return await reconcilePlanReceipt(scopeID: scopeID, generation: generation)
       }
-      let needsReload = removeSchedule(deletion.scheduleId)
-      let outcome = succeed("已删除定时任务", scopeID: scopeID)
-      if needsReload { await loadSchedules(keepVisible: schedules.value != nil) }
+      let patch: SchedulePatch?
+      if case let .scheduleUpdate(_, _, change, _) = pending.request { patch = change }
+      else { patch = nil }
+      let needsReload = applySchedule(schedule, created: patch == nil)
+      let outcome = succeed(FleetCopy.confirmedSchedule(schedule, patch: patch), scopeID: scopeID)
+      if needsReload { await loadSchedules(keepVisible: schedules.value?.isEmpty == false) }
+      return outcome
+    case let (.scheduleDelete(id, revision, _), .deleted(deletion)):
+      guard deletion.deleted else {
+        setNotice(.failed(FleetCopy.scheduleNotDeleted, code: nil), for: scopeID)
+        return .failed(FleetCopy.scheduleNotDeleted)
+      }
+      if reconcileSchedule || schedules.value?.contains(where: { $0.id == id && $0.revision > revision }) == true {
+        return await reconcilePlanReceipt(scopeID: scopeID, generation: generation)
+      }
+      let needsReload = removeSchedule(id)
+      let outcome = succeed(FleetCopy.scheduleDeleted, scopeID: scopeID)
+      if needsReload { await loadSchedules(keepVisible: schedules.value?.isEmpty == false) }
       return outcome
     case let (.notificationRead(ids), .notifications(updated)):
       let needsReload = applyNotificationRead(ids: ids, updated: updated)
       if needsReload {
-        await loadNotifications(keepVisible: notifications.value != nil)
+        await loadNotifications(keepVisible: notifications.value?.isEmpty == false)
         // An unpair during the reload cleared this write's slot; the late
         // settlement must not refresh or write an old notice into a new pairing.
         guard writes.generation == generation else { return .unknown(FleetCopy.writeUnknown) }
@@ -1300,7 +1345,7 @@ final class FleetStore {
       updated.remove(at: index)
       schedules = .loaded(updated)
       schedulesTotal = max(0, schedulesTotal + plan.totalDelta)
-      return false
+      return updated.isEmpty && (schedulesTotal > 0 || schedulesNextCursor != nil)
     case .insert:
       schedules = .loaded([schedule] + existing)
       schedulesTotal = max(0, schedulesTotal + plan.totalDelta)
@@ -1330,6 +1375,7 @@ final class FleetStore {
       } else {
         schedulesTotal = max(0, schedulesTotal - 1)
         schedules = .loaded(updated)
+        needsReload = updated.isEmpty && (schedulesTotal > 0 || schedulesNextCursor != nil)
       }
     }
     history[scheduleId] = nil
@@ -1393,6 +1439,8 @@ final class FleetStore {
         unreadOnly: wasUnreadOnly, hasUnknownIDs: appliedUnknownIDs
       ) {
         notificationsTotal = total
+        // New arrivals need not be reflected by the old page count or cursor.
+        if wasUnreadOnly && list.isEmpty { needsReload = true }
       } else {
         needsReload = true
       }
