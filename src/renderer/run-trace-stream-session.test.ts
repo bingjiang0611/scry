@@ -4,6 +4,30 @@ import { TRACE_LIVE_HEALTHY, TRACE_LIVE_UNAVAILABLE } from './hooks/useAgentSess
 import { deferSubscribe, delta, event, healthy, run, sessionFixture, tick } from './run-trace-stream-session.fixtures'
 
 describe('run trace stream session', () => {
+  it.each(['before', 'after'])('recovers when the run arrives %s the missing snapshot response', async timing => {
+    const h = sessionFixture()
+    const ready = h.subscribeResult.value
+    const release = deferSubscribe(h, { status: 'unavailable' })
+    h.session.start()
+    const signal = { kind: 'available' as const, subscriptionId: 'sub-main-1', runId: 'run-main', generation: 0 }
+    h.subscribeResult.value = ready
+    if (timing === 'after') {
+      release()
+      await tick()
+      h.emit({ ...signal, runId: 'foreign' })
+      h.emit({ ...signal, subscriptionId: 'sub-closed' })
+      await tick()
+      expect(h.states.at(-1)?.status).toBe('unavailable')
+    }
+    h.emit(signal)
+    if (timing === 'before') release()
+    await tick()
+    await tick()
+    expect(h.states.at(-1)).toMatchObject({ status: 'live', run: { runId: 'run-main', items: [{ id: 'snapshot-1' }] } })
+    h.session.stop()
+    expect(h.unsubscribeCalls).toEqual(['sub-main-1'])
+  })
+
   it('seeds from the authoritative snapshot and applies deltas on top', async () => {
     const h = sessionFixture()
     h.session.start()

@@ -45,6 +45,7 @@ export interface RunTraceRouterDeps {
 export class RunTraceRouter {
   private readonly subscriptions = new Map<string, Subscription>()
   private readonly byRun = new Map<string, Subscription>()
+  private readonly waiting = new Map<string, string>()
   private legacyRunId: string | null = null
 
   private attached: RunTraceRouterDeps['runs'] | undefined
@@ -53,7 +54,20 @@ export class RunTraceRouter {
 
   attachRuns(source: RunTraceRouterDeps['runs']): () => void {
     this.attached = source
-    return () => { if (this.attached === source) this.attached = undefined }
+    return () => {
+      if (this.attached !== source) return
+      this.attached = undefined
+      this.waiting.clear()
+    }
+  }
+
+  publishAvailable(runId: string): void {
+    if (!this.waiting.size || !this.deps.canSend()) return
+    for (const [subscriptionId, pending] of this.waiting) {
+      if (pending !== runId || !this.runOf(runId)) continue
+      this.waiting.delete(subscriptionId)
+      this.deps.send({ kind: 'available', subscriptionId, runId, generation: 0 })
+    }
   }
 
   private runOf(runId: string): { state: ActiveRun } | undefined {
@@ -74,7 +88,12 @@ export class RunTraceRouter {
     }
     const owner = this.subscriptions.get(subscriptionId)
     if (owner) return { status: 'rejected' }
+    this.waiting.delete(subscriptionId)
     const state = this.runOf(runId)?.state
+    if (!state && this.attached) {
+      if (this.waiting.size >= MAX_SCOPED_RUN_STREAMS) return { status: 'limit' }
+      this.waiting.set(subscriptionId, runId)
+    }
     if (!state) return { status: 'unavailable' }
     if (this.subscriptions.size >= MAX_SCOPED_RUN_STREAMS) return { status: 'limit' }
     const subscription: Subscription = {
@@ -109,6 +128,7 @@ export class RunTraceRouter {
 
   unsubscribe(subscriptionId: unknown): boolean {
     if (typeof subscriptionId !== 'string') return false
+    if (this.waiting.delete(subscriptionId)) return true
     const subscription = this.subscriptions.get(subscriptionId)
     if (!subscription) return false
     this.forget(subscription)
@@ -194,11 +214,13 @@ export class RunTraceRouter {
   }
 
   reset(): void {
+    this.waiting.clear()
     for (const subscription of [...this.subscriptions.values()]) this.forget(subscription)
     if (this.legacyRunId) this.setLegacyDemand(this.legacyRunId, false)
   }
 
   rendererReady(): void {
+    for (const id of this.waiting.values()) this.publishAvailable(id)
     for (const subscription of this.subscriptions.values()) subscription.bridge.rendererReady()
   }
 
