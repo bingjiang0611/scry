@@ -35,7 +35,7 @@ function scriptedChannel(reply: (request: Record<string, unknown>) => string | E
 
 describe('desktop lane routing', () => {
   it('keeps writes on control and moves long reads to their own lanes', () => {
-    for (const op of ['submit', 'stop', 'answerQuestion', 'resolveIntent', 'attachmentChunk', 'sessionAction', 'sessionDelete', 'sessionFork']) {
+    for (const op of ['submit', 'projectSubmit', 'stop', 'answerQuestion', 'resolveIntent', 'attachmentChunk', 'sessionAction', 'sessionDelete', 'sessionFork']) {
       expect(laneForRequest({ op })).toBe('control')
       expect(replayableRequest({ op })).toBe(false)
     }

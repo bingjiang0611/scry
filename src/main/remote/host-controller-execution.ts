@@ -5,13 +5,14 @@ import type { RemoteExecutor, RemoteExecutorInput } from './remote-dispatcher'
 import { RemoteRunPolicy, GatedExecutor } from './remote-run-policy'
 import { readRemoteWorkspace } from './remote-workspace'
 import { createControlEffectExecutor } from './host-controller-effects'
+import { assertProjectAccess } from './host-controller-submit'
 import type { RemoteFileDownloads } from './remote-file-download'
 import type { RemoteInteractionBroker } from './remote-interaction-broker'
 import type { LedgerEvent, SessionLedger } from './session-ledger'
 import type { RunOutputLog } from './run-output-log'
 import type { PairingAuthority } from './pairing'
 import { ProviderOperationGate, providerOperationKey } from '../provider-operation-gate'
-import { parseRouting, HOST_RESTARTED_DETAIL } from './host-controller-routing'
+import { parseRouting, HOST_RESTARTED_DETAIL, SHA256 } from './host-controller-routing'
 import type { HostControllerDependencies, RemoteIntentRouting } from './host-controller-types'
 import type { OrchestrationAuthorityHooks, OrchestrationImmediateDispatchChecks } from './orchestration-seam'
 
@@ -147,6 +148,24 @@ export function createExecution(input: ExecutionDeps): {
         return await deps.runProvider({
           runId: executorInput.runId,
           routing,
+          ...(routing.projectChat ? {
+            verifyProjectChat: async (owner: string) => {
+              // A queued run may have outlived the gateway's transient submitter map.
+              // Only the durable owner can supply the peer, never the routing detail.
+              const peer = owner.startsWith('peer:') ? owner.slice(5) : ''
+              const submittingPeer = gateway.runMeta(executorInput.runId)?.peerCertSHA256
+              if (!SHA256.test(peer) || (submittingPeer && submittingPeer !== peer) ||
+                  (routing.attachmentPeer && routing.attachmentPeer !== peer) || stop.signal.aborted) {
+                throw new Error('invalid_message_target')
+              }
+              await assertProjectAccess({
+                orchestration: deps.orchestration, gateway, immediateDispatch,
+                authorizeDevice: id => {
+                  if (!input.authority.authorizesCertificate(id, 'network')) throw new Error('device_not_authorized')
+                }
+              }, peer, routing)
+            }
+          } : {}),
           progress: executorInput.progress,
           output: executorInput.output,
           accepted: executorInput.accepted,

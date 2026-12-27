@@ -73,6 +73,8 @@ export class DesktopStatusSubscription {
 
   close(): void { this.#stop.abort() }
 
+  get logId(): string | undefined { return this.#cursor?.logId }
+
   get unavailable(): boolean {
     // A cursor reset follows a valid reply. It invalidates the snapshot only.
     return this.#error !== undefined && !(this.#error instanceof Error && this.#error.message === 'remote_subscribe_reset')

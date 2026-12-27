@@ -8,6 +8,8 @@ import type { WorkspaceFilePage, WorkspaceListResult } from './workspace'
 import type { ScRead } from './source-control'
 import type { WorkspaceChoices, WorkspaceChoicesRequest, WorkspacePrepareProgress, WorkspaceStartSelection } from './workspace-selection'
 import type { HostAdminNotice } from './host-admin'
+import type { ProjectChatHistoryQuery, ProjectChatQuery, ProjectChatSnapshot, ProjectChatTarget } from './project-chat'
+import type { RemoteHistoryTurnsPage } from './remote-history-turns'
 
 export interface RemoteProjectRef { path: string; label: string; pinnedAt?: number }
 export interface DesktopDirectoryPage {
@@ -132,6 +134,7 @@ export interface DesktopRemoteContext {
   providerId: string
   agentProfileId?: string
   externalSessionId?: string
+  projectChat?: ProjectChatTarget
 }
 export interface DesktopRemoteAttachmentCapability {
   transport: 'chunked'
@@ -327,6 +330,8 @@ export interface DesktopRemoteAPI {
   deleteSession(connectionId: string, request: DesktopRemoteDeleteSessionRequest): Promise<DeleteSessionResult>
   directories(connectionId: string, path?: string, cursor?: number, snapshot?: string): Promise<DesktopDirectoryPage>
   selectDirectory(connectionId: string, path: string): Promise<RemoteProjectRef>
+  projectChat(connectionId: string, query: ProjectChatQuery): Promise<ProjectChatSnapshot>
+  projectHistory(connectionId: string, query: ProjectChatHistoryQuery): Promise<RemoteHistoryTurnsPage>
   history(connectionId: string, context: DesktopRemoteContext, before?: number, snapshot?: string, detailCursor?: string): Promise<DesktopRemoteHistory>
   trace(connectionId: string, context: DesktopRemoteContext, runId: string, knownAttachmentCount?: number): Promise<ActiveRun | null>
   traceDelta(connectionId: string, context: DesktopRemoteContext, runId: string, after?: DesktopTraceCursor, knownAttachmentCount?: number): Promise<DesktopRemoteTraceRead>

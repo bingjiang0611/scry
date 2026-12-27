@@ -19,7 +19,7 @@ export function sessionQueueRows(rows: Iterable<SubscribeActiveRunRow>, scope: D
     row.cwd === scope.cwd &&
     row.provider === scope.providerId &&
     (row.profile ?? undefined) === scope.agentProfileId &&
-    row.externalSessionId === scope.externalSessionId)
+    (scope.projectChat ? row.sessionKey === scope.projectChat.conversationId : row.externalSessionId === scope.externalSessionId))
   matching.sort((left, right) => (left.intentSeq ?? 0) - (right.intentSeq ?? 0))
   return matching.map(row => ({
     runId: row.runId,
@@ -72,7 +72,7 @@ export class DesktopRemoteClientRun extends DesktopRemoteClientSession {
       if (intent && (state === 'settled' || state === 'failed')) {
         stateData.intents = stateData.intents.filter((item) => item.intentId !== intent.intentId)
         await this.save(stateData)
-      } else if (intent) {
+      } else if (intent && !intent.context.projectChat) {
         let contextChanged = false
         if (!intent.context.externalSessionId && watch.externalSessionId) {
           // Keep the host-confirmed session binding across navigation and restart.
@@ -112,6 +112,7 @@ export class DesktopRemoteClientRun extends DesktopRemoteClientSession {
 
   async queue(connectionIdValue: string, value: DesktopRemoteContext): Promise<DesktopRemoteQueue> {
     const scope = context(value)
+    if (scope.projectChat) this.assertProjectOwner(connectionIdValue, { cwd: scope.cwd, ...scope.projectChat })
     const subscription = await this.statusSubscription(connectionIdValue)
     return { rows: sessionQueueRows(subscription.runs().values(), scope) }
   }

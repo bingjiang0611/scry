@@ -9,12 +9,17 @@ import { randomUUID } from 'node:crypto'
 import { createHostController, type HostControllerBinding } from './host-controller-factory'
 import { deviceKeyAndCSR } from './inner-mtls-lanes.fixtures'
 import { RunOutputFileStore } from './run-output-file'
-import { ProviderOperationGate } from '../provider-operation-gate'
+import { ProviderOperationGate, providerOperationKey } from '../provider-operation-gate'
 import type { IssuedPairingCertificate } from './pairing'
 import type { LlmPerformanceHistory, LlmPerformanceSummary } from '../../shared/llm-performance'
 import type { RemoteIntentRouting } from './host-controller'
 
 import { attachDaemonOrchestrationAuthority } from '../../daemon/orchestration-authority'
+import { messageLaunch, routeMessageStart } from '../../daemon/message-launch'
+import { createConversationProjectionAccess } from '../../daemon/orchestration-conversation-projection'
+import { ConversationService } from '../conversation-service'
+import type { ManagedConversationStart } from '../conversation-service-deps'
+import { createRemoteRunBinding, type RemoteRunInput } from './remote-run-binding'
 import { ConversationStore } from '../conversation-store'
 import { RunRegistry } from '../run-registry'
 
@@ -41,6 +46,7 @@ async function factory(stateDirectory: string, startRun: (i: {
   mkdirSync(workspace, { recursive: true })
   const authorized = realpathSync(workspace)
   const conversationStore = new ConversationStore(stateDirectory)
+  const gate = new ProviderOperationGate()
   const authority = await attachDaemonOrchestrationAuthority({
     userDataDir: stateDirectory,
     env: {},
@@ -61,12 +67,14 @@ async function factory(stateDirectory: string, startRun: (i: {
       authorizeWorkspace: (cwd) => { if (cwd !== authorized) throw new Error('not authorized'); return cwd },
       startRun,
       orchestration: authority.hooks,
-      gate: new ProviderOperationGate(),
+      gate,
       createOutputStore: (directory) => new RunOutputFileStore(directory)
     })
     const result = {
       ...binding,
       authority,
+      gate,
+      conversationStore,
       routing: (over: Partial<RemoteIntentRouting> = {}) =>
         JSON.stringify({ cwd: authorized, providerId: 'claude', ...over }),
       close: async () => { try { await binding.close() } finally { await authority.close() } }
@@ -82,10 +90,109 @@ async function factory(stateDirectory: string, startRun: (i: {
 async function grant(binding: HostControllerBinding) {
   const pair = await binding.controller.authority.begin()
   await binding.controller.authority.prove({ pairingId: pair.pairingId, secret: pair.secret, csrPEM: 'CSR', deviceLabel: 'iPhone' }, KEY)
-  await binding.controller.authority.confirmLocal(pair.pairingId, KEY)
+  return binding.controller.authority.confirmLocal(pair.pairingId, KEY)
 }
 
 describe('createHostController (production persistence binding)', () => {
+  it.each(['valid', 'rotom', 'archived', 'permission', 'revoked', 'trust'] as const)(
+    'rechecks a project submit at managed dispatch (%s)', async scenario => {
+      const dir = mkdtempSync(join(tmpdir(), 'scry-project-submit-'))
+      dirs.push(dir)
+      let dispatch: (input: RemoteRunInput) => Promise<unknown>
+      const binding = await factory(dir, async input => { await dispatch(input) })
+      const device = await grant(binding)
+      const { authority, controller, conversationStore: store } = binding
+      const { sink } = authority
+      const cwd = realpathSync(join(dir, 'workspace'))
+      const conversation = await store.openProjectMain(cwd)
+      const projectChat = { rootId: conversation.id, conversationId: conversation.id }
+      const projection = createConversationProjectionAccess(() => sink, () => {})
+      projection.recordConversation(conversation)
+      const calls: string[] = []
+      if (scenario === 'trust') {
+        mkdirSync(join(cwd, '.codex'))
+        writeFileSync(join(cwd, '.codex/config.toml'), '[mcp_servers.test]\ncommand = "/bin/echo"\nargs = ["before"]\n')
+      }
+      authority.hooks.assertProjectChatTarget = async (directory, target) => {
+        const root = await store.required(target.rootId)
+        if (root.cwd !== directory || !root.projectMain || root.archivedAt || root.id !== target.conversationId) {
+          throw new Error('invalid_project_chat_target')
+        }
+      }
+      const service = new ConversationService({
+        store, supportsHistoricalInput: () => true, readProjection: projection.readConversation,
+        resolveContinuationKey: async () => {
+          if (scenario === 'revoked') await controller.authority.revoke(device.deviceId)
+          return 'test-identity'
+        },
+        startAppRun: routeMessageStart(async () => { throw new Error('unexpected second submit') })
+      })
+      const provider = scenario === 'rotom' ? 'rotom' : 'codex'
+      const profile = scenario === 'rotom' ? 'rotom:default' : undefined
+      const valid = scenario === 'valid' || scenario === 'rotom'
+      dispatch = createRemoteRunBinding<ManagedConversationStart>({
+        messageLaunch: messageLaunch(sink, () => service),
+        startAppRun: async input => {
+          calls.push(input.request.prompt)
+          expect(input.grantScope).toBe('remote')
+          expect(input.managedConversation?.conversationId).toBe(conversation.id)
+          expect(input.request.providerId).toBe(provider)
+          expect(input.request.agentProfileId).toBe(profile)
+          expect(input.permissionModeOverride).toBe(profile ? 'full_access' : 'default')
+          input.onStarted?.(input.runId)
+          await input.managedConversation!.onTerminal({
+            status: 'completed', finalItems: [],
+            receipt: { status: 'accepted', textHash: input.managedConversation!.inputTextHash,
+              nativeSessionId: 'native', source: profile ? 'pi_persisted_session_entry' : 'codex_turn_start_response', contextHash: null }
+          })
+          return { status: 'completed', recording: 'committed' }
+        }
+      })
+      const request = {
+        projectSubmit: true as const, intentId: randomUUID(), claimMode: 'queued' as const,
+        detail: binding.routing({ projectChat, providerId: provider, agentProfileId: profile, modelId: 'test', effort: 'high',
+          permissionMode: scenario === 'permission' || profile ? 'full_access' : undefined, prompt: 'one message' })
+      }
+      const blocker = binding.gate.acquireAuthentication(providerOperationKey(provider, profile))
+      if (!blocker.ok) throw new Error('expected an idle provider')
+      try {
+        vi.stubEnv('SCRY_REMOTE_PERMISSION_MODE', 'full_access')
+        const submitted = await controller.submitReceivedIntent(CERT, request)
+        expect(sink.getRun(submitted.runId)).toMatchObject({ sessionKey: conversation.id, origin: 'remote', ownerActor: 'peer:' + CERT })
+        expect(calls).toEqual([])
+        if (scenario === 'permission') vi.stubEnv('SCRY_REMOTE_PERMISSION_MODE', 'default')
+        if (scenario === 'archived') {
+          await store.updateMetadata(conversation.id, 0, { kind: 'archive', archived: true })
+        }
+        if (scenario === 'trust') {
+          writeFileSync(join(cwd, '.codex/config.toml'), '[mcp_servers.test]\ncommand = "/bin/echo"\nargs = ["after"]\n')
+        }
+        blocker.release()
+        await controller.idle()
+        const run = sink.getRun(submitted.runId)
+        if (scenario === 'trust') {
+          expect(sink.listEvents().find(event => event.runId === submitted.runId && event.type === 'run.failed')?.payload)
+            .toMatchObject({ reason: 'trust_gate_rejected' })
+        }
+        if (scenario === 'revoked') expect(controller.authority.authorizesCertificate(CERT)).toBe(false)
+        expect({ status: run?.lifecycle, calls }).toEqual(valid
+          ? { status: 'settled', calls: ['one message'] }
+          : { status: 'failed', calls: [] })
+        if (valid) {
+          expect((await store.required(conversation.id)).turns).toMatchObject([{
+            commandId: submitted.runId, delivery: { status: 'accepted' }
+          }])
+          await expect(controller.submitReceivedIntent(CERT, request)).resolves.toMatchObject({ status: 'duplicate', runId: submitted.runId })
+          expect(calls).toEqual(['one message'])
+        }
+        expect(sink.verifyReplayConsistency().matches).toBe(true)
+      } finally {
+        blocker.release()
+        vi.unstubAllEnvs()
+      }
+    }
+  )
+
   // The op can be declared and still be dropped between the service deps and the
   // controller; that regression only shows up as tool_panel_unavailable on a
   // paired device, so assert the seam itself.

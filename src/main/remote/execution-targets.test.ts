@@ -131,6 +131,30 @@ describe('execution target production dispatcher', () => {
     expect(first.request).toEqual(second.request)
   })
 
+  it('routes project opens, scoped history and submits to the selected machine through distinct capabilities', async () => {
+    const fixture = router()
+    const rootId = '123e4567-e89b-42d3-a456-426614174000'
+    const address = { rootId, conversationId: rootId }
+    const cwd = '/mac2/project'
+    const send = (request: Record<string, unknown>) => fixture.router.dispatch(peer, { op: 'target', target, request })
+    await send({ op: 'projectChat', cwd })
+    await send({ op: 'projectHistory', cwd, ...address, before: 6 })
+    await expect(send({ op: 'projectHistory', cwd, ...address, before: -1 })).rejects.toThrow('invalid_target_request')
+    await expect(send({ op: 'projectChat', cwd, rootId: 'bad' })).rejects.toThrow('invalid_target_request')
+    expect(fixture.client.mobileRequest).toHaveBeenCalledTimes(2)
+    const detail = JSON.stringify({ cwd, providerId: 'codex', prompt: 'go', projectChat: address })
+    const request = { op: 'projectSubmit', intentId: rootId, detail }
+    await send(request)
+    const normalized = { ...request, detail: JSON.stringify({
+      cwd, projectChat: { conversationId: rootId, rootId }, prompt: 'go', providerId: 'codex'
+    }) }
+    expect(fixture.client.mobileSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      target, phonePeerFingerprint: peer, phoneIntentId: rootId,
+      request: normalized, payloadHash: executionTargetPayloadHash(normalized)
+    }))
+    expect(fixture.client.mobileRequest).toHaveBeenCalledTimes(2)
+  })
+
   it('uses the upstream UUID and stable payload hash for submit while stripping authority metadata', async () => {
     const fixture = router()
     const request = { op: 'submit', intentId: '123e4567-e89b-42d3-a456-426614174000', detail: '{"cwd":"/project","providerId":"claude"}' }

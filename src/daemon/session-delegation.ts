@@ -1,6 +1,5 @@
-import { createHash } from 'node:crypto'
 import { dirname } from 'node:path'
-import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
+import { canonicalJson, sha256Hex, uuidFromSha256 } from '../host-runtime/orchestration/canonical-json'
 import type { OrchestrationCommand } from '../host-runtime/orchestration/orchestrator-commands'
 import { OrchestrationStoreError, type PreparedBody } from '../host-runtime/orchestration/types'
 import { isRetryableOrchestrationStoreError } from '../host-runtime/orchestration/store-fault'
@@ -69,15 +68,6 @@ export interface SessionDelegateDeps {
 export type SessionDelegateTargetResolution =
   | { ok: true; target: SessionDelegateTarget }
   | { ok: false; code: SessionDelegateErrorCode; message: string; availableModels?: readonly string[]; availablePermissionModes?: readonly AgentPermissionMode[] }
-
-function uuidFromSha256(input: string): string {
-  const hex = createHash('sha256').update(input).digest('hex')
-  const bytes = Buffer.from(hex.slice(0, 32), 'hex')
-  bytes[6] = (bytes[6]! & 0x0f) | 0x40
-  bytes[8] = (bytes[8]! & 0x3f) | 0x80
-  const value = bytes.toString('hex')
-  return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20, 32)}`
-}
 
 export function delegationReservation(parentSessionKey: string, clientRequestId: string): { delegationId: string; childSessionKey: string; firstRunId: string } {
   const key = `${parentSessionKey}\0${clientRequestId}`

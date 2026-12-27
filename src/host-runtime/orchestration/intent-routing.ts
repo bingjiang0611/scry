@@ -1,4 +1,5 @@
 import { MODEL_VALUE_MAX_CHARS } from '../../shared/runtime-input'
+import { isProjectChatTarget } from '../../shared/project-chat'
 import type { Conversation, ConversationDelivery } from '../../shared/conversation'
 import type { LedgerEvent } from '../../main/remote/session-ledger'
 import { canonicalJson, sha256Hex } from './canonical-json'
@@ -89,7 +90,10 @@ export function parseIntentRouting(ledgerRunId: string, detail: string | undefin
         userTextPreview = parsed.prompt.slice(0, USER_TEXT_PREVIEW_MAX_CHARS)
       }
       const conv = parsed.conversation as { conversationId?: unknown; runId?: unknown; ordinal?: unknown } | undefined
-      if (conv && typeof conv === 'object') {
+      if (isProjectChatTarget(parsed.projectChat)) {
+        sessionKey = parsed.projectChat.conversationId
+        isConversationRun = true
+      } else if (conv && typeof conv === 'object') {
         if (typeof conv.conversationId === 'string' && conv.conversationId.length > 0) {
           sessionKey = conv.conversationId
           isConversationRun = true

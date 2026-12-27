@@ -7,10 +7,51 @@ import type { DesktopHostRead, DesktopRemoteContext, DesktopRemoteHistory } from
 import { DESKTOP_HISTORY_CHUNK_BYTES } from '../../shared/desktop-remote'
 import { assembleByteChunks } from './desktop-byte-chunks'
 import { DesktopRemoteClientCatalog } from './desktop-client-catalog'
+import { isProjectChatHistoryQuery, isProjectChatQuery, type ProjectChatHistoryQuery, type ProjectChatQuery, type ProjectChatSnapshot } from '../../shared/project-chat'
+import type { RemoteHistoryTurnsPage } from '../../shared/remote-history-turns'
+import type { ActiveConnection } from './desktop-client-validation'
+import { projectHistoryPage, projectSnapshot } from './desktop-client-project-chat'
 import { context, fail, record, text, uuid, MAX_ITEMS, validateTurn } from './desktop-client-validation'
 import { DESKTOP_ATTACHMENT_MAX_COUNT, DESKTOP_ATTACHMENT_MAX_BYTES, DESKTOP_ATTACHMENT_MAX_TOTAL_BYTES } from './desktop-attachments'
 
 export abstract class DesktopRemoteClientHistory extends DesktopRemoteClientCatalog {
+  // A renderer-supplied UUID is not proof that this connection owns the conversation.
+  // Reconnecting drops the proof. The host independently checks grants on each operation.
+  private readonly projectOwners = new WeakMap<ActiveConnection, Map<string, { rootId: string; children: Set<string> }>>()
+
+  protected assertProjectOwner(id: string, query: ProjectChatHistoryQuery): void {
+    const active = this.active.get(id)
+    if (!active?.tunnel.alive) fail('desktop_not_connected')
+    const owners = this.projectOwners.get(active)?.get(query.cwd)
+    if (!owners || owners.rootId !== query.rootId || (query.conversationId !== owners.rootId &&
+        !owners.children.has(query.conversationId))) fail('invalid_project_chat_target')
+  }
+
+  async projectChat(id: string, query: ProjectChatQuery): Promise<ProjectChatSnapshot> {
+    if (!isProjectChatQuery(query)) fail('invalid_project_chat_target')
+    const active = this.active.get(id)
+    if (!active?.tunnel.alive) fail('desktop_not_connected')
+    const response = await this.requestForConnection(id, { op: 'projectChat', ...query })
+    if (active !== this.active.get(id) || !active.tunnel.alive) fail('execution_target_binding_changed')
+    const snapshot = projectSnapshot(response.projectChat, query)
+    const owners = this.projectOwners.get(active) ?? new Map<string, { rootId: string; children: Set<string> }>()
+    owners.delete(query.cwd)
+    if (owners.size >= 64) owners.delete(owners.keys().next().value!)
+    owners.set(query.cwd, { rootId: snapshot.rootId, children: new Set(snapshot.tasks.flatMap(task => task.conversationId ? [task.conversationId] : [])) })
+    this.projectOwners.set(active, owners)
+    return snapshot
+  }
+
+  async projectHistory(id: string, query: ProjectChatHistoryQuery): Promise<RemoteHistoryTurnsPage> {
+    if (!isProjectChatHistoryQuery(query)) fail('invalid_project_chat_target')
+    this.assertProjectOwner(id, query)
+    const active = this.active.get(id)
+    const response = await this.requestForConnection(id, { op: 'projectHistory', ...query })
+    if (active !== this.active.get(id)) fail('execution_target_binding_changed')
+    this.assertProjectOwner(id, query)
+    return projectHistoryPage(response.page, query)
+  }
+
   async history(
     connectionIdValue: string,
     value: DesktopRemoteContext,
