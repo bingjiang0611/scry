@@ -1,7 +1,15 @@
 import type { ScExpected, ScRef } from './source-control.js'
-import type { WorkspaceDependencyResult, WorkspaceDependencySettings } from './workspace-dependencies.js'
+import type { WorkspaceDependencyResult } from './workspace-selection-input.js'
 import type { PreparedWorkspace } from './workspace-selection.js'
 import type { WorktreeSnapshot, WorktreeSnapshotEntry } from './worktree-snapshot.js'
+
+export interface WorkspaceDependencySettings {
+  enabled: boolean
+  cachedAt: number | null
+  bytes: number | null
+  preferenceUnavailable?: true
+  cacheUnavailable?: true
+}
 
 export interface WorktreeOverview {
   settings: WorkspaceDependencySettings

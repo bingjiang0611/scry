@@ -1,5 +1,4 @@
-import type { DesktopWorkbenchRequest } from '../../shared/desktop-workbench'
-import { isScOperationAction } from '../../shared/source-control'
+import { isScOperationAction, type DesktopWorkbenchRequest } from '../../shared/desktop-workbench'
 
 function object(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value) }
 function string(value: unknown): value is string { return typeof value === 'string' }

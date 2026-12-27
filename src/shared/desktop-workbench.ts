@@ -1,4 +1,4 @@
-import type { SourceControlApi } from './source-control'
+import type { ScOperation, SourceControlApi } from './source-control'
 import type {
   WorkspaceCreateRequest, WorkspaceEntry, WorkspaceFilePage, WorkspaceFilePageRequest,
   WorkspaceFileSnapshot, WorkspaceListRequest, WorkspaceListResult, WorkspaceMoveRequest,
@@ -67,6 +67,15 @@ export type DesktopWorkbenchResult<Request extends DesktopWorkbenchRequest> =
       ? DesktopWorkbenchApis[Surface][Method] extends (...args: never[]) => Promise<infer Result> ? Result : never
       : never
     : never
+
+const operationActions = {
+  stage: true, unstage: true, commit: true, fetch: true, push: true,
+  createPr: true, review: true, merge: true, prepareWorkspace: true, worktreeSnapshot: true
+} satisfies Record<ScOperation['action'], true>
+
+export function isScOperationAction(value: unknown): value is ScOperation['action'] {
+  return typeof value === 'string' && Object.hasOwn(operationActions, value)
+}
 
 export const DESKTOP_WORKBENCH_METHODS = {
   workspace: ['workspaceList', 'workspaceRead', 'workspaceReadPage', 'workspaceReadKnown', 'workspaceReadPageKnown', 'workspaceOpenExternal', 'workspaceOpenKnownExternal', 'workspaceWrite', 'workspaceCreate', 'workspaceRename', 'workspaceMove', 'workspaceTrash'],

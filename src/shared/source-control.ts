@@ -110,15 +110,6 @@ export interface ScOperation {
   evidence?: { sha?: string; url?: string; number?: number; reviewId?: number }
 }
 
-const operationActions = {
-  stage: true, unstage: true, commit: true, fetch: true, push: true,
-  createPr: true, review: true, merge: true, prepareWorkspace: true, worktreeSnapshot: true
-} satisfies Record<ScOperation['action'], true>
-
-export function isScOperationAction(value: unknown): value is ScOperation['action'] {
-  return typeof value === 'string' && Object.hasOwn(operationActions, value)
-}
-
 export interface ScCheck {
   name: string
   state: 'passed' | 'pending' | 'failed' | 'neutral' | 'skipped' | 'unknown'

@@ -1,6 +1,5 @@
 import type { WorkspaceCheckoutProgress, WorkspacePrepareProgress, WorkspacePrepareStage } from './workspace-selection.js'
 import type { WorkspaceBranchRef, WorkspaceIntent, WorkspaceStartSelection } from './workspace-selection.js'
-import { parseWorkspaceDependencyResult } from './workspace-dependencies.js'
 
 export const workspaceOperationIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
@@ -54,6 +53,29 @@ export function parseWorkspaceStartSelection(value: unknown): WorkspaceStartSele
   return { operationId, intent }
 }
 
+
+const workspaceDependencyReasons = [
+  'disabled', 'unsupported', 'not-installed', 'mismatch', 'unsafe', 'unavailable', 'unknown'
+] as const
+
+export type WorkspaceDependencyReason = typeof workspaceDependencyReasons[number]
+export type WorkspaceDependencyResult =
+  | { status: 'reused'; source: 'project' | 'cache'; files: number; bytes: number }
+  | { status: 'skipped'; reason: WorkspaceDependencyReason }
+
+export function parseWorkspaceDependencyResult(value: unknown): WorkspaceDependencyResult | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const data = value as Record<string, unknown>
+  if (data.status === 'skipped') {
+    const reason = workspaceDependencyReasons.find(item => item === data.reason)
+    return reason ? { status: 'skipped', reason } : undefined
+  }
+  const { source, files, bytes } = data
+  if (data.status !== 'reused' || (source !== 'project' && source !== 'cache') ||
+      typeof files !== 'number' || !Number.isSafeInteger(files) || files <= 0 ||
+      typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0) return undefined
+  return { status: 'reused', source, files, bytes }
+}
 
 const STAGES: ReadonlySet<string> = new Set([
   'preparing', 'checking_out', 'verifying', 'dependencies', 'cancelling', 'cancelled', 'completed', 'failed'

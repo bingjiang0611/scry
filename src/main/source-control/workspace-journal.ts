@@ -1,7 +1,6 @@
 import { isAbsolute } from 'node:path'
 import type { PreparedWorkspace, WorkspaceStartStatus } from '../../shared/workspace-selection'
-import { workspaceOperationIdPattern } from '../../shared/workspace-selection-input'
-import { parseWorkspaceDependencyResult } from '../../shared/workspace-dependencies'
+import { parseWorkspaceDependencyResult, workspaceOperationIdPattern } from '../../shared/workspace-selection-input'
 
 export interface WorkspacePlan {
   cwd: string

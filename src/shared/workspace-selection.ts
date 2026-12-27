@@ -1,5 +1,5 @@
 import type { ScExpected, ScOperation, ScRead, ScRef } from './source-control.js'
-import type { WorkspaceDependencyResult } from './workspace-dependencies.js'
+import type { WorkspaceDependencyResult } from './workspace-selection-input.js'
 
 export interface WorkspaceBranchRef {
   name: string

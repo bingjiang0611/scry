@@ -12,7 +12,7 @@ import { DaemonRunRuntime } from '../daemon-run-runtime'
 import { DaemonRunError, type DaemonRunTransport } from '../daemon-run-transport'
 import type { TraceBatchReceipt } from '../trace-output'
 import type { PreparedWorkspace } from '../../shared/workspace-selection'
-import { parseWorkspaceDependencyResult } from '../../shared/workspace-dependencies'
+import { parseWorkspaceDependencyResult } from '../../shared/workspace-selection-input'
 import { canonicalExistingDirectory } from '../workspace-authorization'
 
 

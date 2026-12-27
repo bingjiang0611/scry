@@ -1,5 +1,5 @@
 import type { ScRead } from '../../shared/source-control'
-import { parseWorkspaceDependencyResult } from '../../shared/workspace-dependencies'
+import { parseWorkspaceDependencyResult } from '../../shared/workspace-selection-input'
 import type {
   WorkspaceBranchChoice,
   WorkspaceBranchRef,

@@ -1,12 +1,11 @@
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import type { DependencyChange } from '../../shared/worktree-tools'
+import type { DependencyChange, WorkspaceDependencySettings } from '../../shared/worktree-tools'
 import {
-  parseWorkspaceDependencyResult, type WorkspaceDependencyResult, type WorkspaceDependencySettings
-} from '../../shared/workspace-dependencies'
+  parseWorkspaceDependencyResult, workspaceOperationIdPattern, type WorkspaceDependencyResult
+} from '../../shared/workspace-selection-input'
 import { writeJsonAtomic } from '../../shared/turn-capture/io'
-import { workspaceOperationIdPattern } from '../../shared/workspace-selection-input'
 import { copyDependencyTree, inspectDependencyTree, removeDependencyTree, UnsafeDependencyTreeError } from './dependency-tree'
 import { DependencySkip, localBytes, missing } from './dependency-files'
 import { dependencyInputs, verifyInstallation, type DependencyInputs } from './dependency-inputs'

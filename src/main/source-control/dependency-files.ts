@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import type { WorkspaceDependencyReason } from '../../shared/workspace-dependencies'
+import type { WorkspaceDependencyReason } from '../../shared/workspace-selection-input'
 import { UnsafeDependencyTreeError } from './dependency-tree'
 
 export const depName = /^(?:@[a-zA-Z0-9_~-][\w.~-]*\/)?[a-zA-Z0-9_~-][\w.~-]*$/

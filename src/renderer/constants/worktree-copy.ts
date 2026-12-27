@@ -1,4 +1,4 @@
-import type { WorkspaceDependencyReason, WorkspaceDependencyResult } from '@shared/workspace-dependencies'
+import type { WorkspaceDependencyReason, WorkspaceDependencyResult } from '@shared/workspace-selection-input'
 import type { WorktreeSnapshotEntry } from '@shared/worktree-snapshot'
 
 const reasons: Record<WorkspaceDependencyReason, string> = {
