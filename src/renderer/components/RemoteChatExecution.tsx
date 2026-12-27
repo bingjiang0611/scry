@@ -1,11 +1,13 @@
 import { EmptyState } from './primitives/EmptyState'
 import { WORKBENCH_EMPTY_COPY } from '../constants/copy'
 import { REMOTE_SESSION_COPY } from '../constants/remote-copy'
+import { REMOTE_PROJECT_CHAT_COPY as projectCopy } from '../constants/remote-project-chat-copy'
 import { COMPOSER_ATTENTION_COPY } from '../constants/composer-attention-copy'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { AgentInputAttachment, AgentQuestionResponse } from '@shared/runtime'
 import { resolveTurnDiffReview, sessionNetDiffReview } from '../turn-diff'
 import { olderHistoryCursor } from '@shared/remote-history-cursor'
+import { remoteHistory } from '../remote-project-history'
 import type { DesktopRemoteIntent } from '@shared/desktop-remote'
 import type { DetectedAgent } from '../env'
 import { attachmentsAfterSuccessfulSubmit, inputAttachments, type ComposerDraftAttachment } from '../composer-drafts'
@@ -18,7 +20,7 @@ import { REMOTE_ACCESS_COPY as copy } from '../constants/copy'
 import type { FoundationState } from './RemoteChatFoundation'
 import type { PresentationState } from './RemoteChatPresentation'
 import type { RemoteChatProps } from './RemoteChat'
-import { errorText, remoteAgentId } from './RemoteChatShared'
+import { errorText, projectSubmitError, remoteAgentId } from './RemoteChatShared'
 import { workspaceCopy } from '../constants/workspace-copy'
 import { consumeWorkspaceDraft, type WorkspaceDraftSelection } from '../workspace-drafts'
 import { useRemoteWorktreeSetup } from './RemoteChatWorktreeSetup'
@@ -44,6 +46,7 @@ export function useRemoteChatExecution(foundation: FoundationState, presentation
     const submittedKey = draftKey
     chatNavigation.cancel()
     followLatest.current = true
+    foundation.flushProjectHistory()
     setSubmitting(true); setError(null); setStatus(null)
     const isNewWorktree = !queued && request.workspace?.intent.kind === 'newWorktree'
     if (isNewWorktree && request.workspace) {
@@ -60,6 +63,7 @@ export function useRemoteChatExecution(foundation: FoundationState, presentation
     try {
       const intent = await api.submit(connectionId, request)
       acknowledged = true
+      foundation.project?.refresh()
       if (queued) queueStore.submitted(queueKey, intent)
       else {
         if (request.workspace) {
@@ -113,7 +117,7 @@ export function useRemoteChatExecution(foundation: FoundationState, presentation
       if (isNewWorktree && !acknowledged) setPendingWorktree(null)
       if (queued && !acknowledged) queueStore.fail(queueKey)
       if (submittedGeneration === contextGeneration.current) {
-        const detail = errorText(reason)
+        const detail = context.projectChat && !acknowledged ? projectSubmitError(reason) : errorText(reason)
         setError(detail.includes('desktop_remote_attachments_unsupported') ? REMOTE_ATTACHMENTS_COPY.unsupported : detail)
         setStatus(null)
       }
@@ -138,7 +142,7 @@ export function useRemoteChatExecution(foundation: FoundationState, presentation
     const submittedAttachments = draft?.attachments ?? []
     const attachments = inputAttachments(submittedAttachments)
     if (!contextAvailable || unknownReceiptBlocked || (!text && attachments.length === 0) || submitting) return
-    if (draft?.workspace && ('invalid' in draft.workspace || catalog?.managedWorktrees !== 1 || sessionId)) {
+    if (draft?.workspace && ('invalid' in draft.workspace || catalog?.managedWorktrees !== 1 || sessionId || context.projectChat)) {
       setError(workspaceCopy.invalidSelection)
       return
     }
@@ -212,33 +216,54 @@ export function useRemoteChatExecution(foundation: FoundationState, presentation
         : copy.unknownReceiptFailure(detail))
     } finally { setResolvingIntentId(null) }
   }
+  const currentControl = useRef(controlRunId)
+  currentControl.current = controlRunId
+  const stillSelected = () => !context.projectChat || currentControl.current === controlRunId
   const stop = async (): Promise<void> => {
     const runId = controlRunId
-    if (!runId) { setError('当前没有可停止的远端运行。'); return }
-    try { await api.stop(connectionId, runId); setStatus('已请求停止，等待远端确认。') } catch (reason) { setError(errorText(reason)) }
+    if (!stillSelected()) return
+    if (!runId) { setError(projectCopy.noActiveRun); return }
+    try {
+      await api.stop(connectionId, runId)
+      if (stillSelected()) setStatus(projectCopy.stopping)
+    } catch (reason) { if (stillSelected()) setError(errorText(reason)) }
   }
   const answer = async (response: AgentQuestionResponse): Promise<void> => {
     const runId = controlRunId
-    if (!connected || !runId) { const reason = new Error('远端未连接或问题所属运行已不可用。'); setError(reason.message); throw reason }
-    try { await api.answer(connectionId, runId, response); setStatus('已发送回答。') } catch (reason) { setError(errorText(reason)); throw reason }
+    const matches = !context.projectChat || presentation.visibleRun?.pendingQuestions?.some(question =>
+      question.runId === response.runId && question.questionId === response.questionId)
+    if (!connected || !runId || !matches || !stillSelected()) {
+      const reason = new Error(projectCopy.questionUnavailable)
+      if (stillSelected()) setError(reason.message)
+      throw reason
+    }
+    try {
+      await api.answer(connectionId, runId, response)
+      if (stillSelected()) setStatus(projectCopy.answered)
+    } catch (reason) {
+      if (stillSelected()) setError(errorText(reason))
+      throw reason
+    }
   }
   const olderRequest = useRef(0)
   const loadOlderHistory = async (): Promise<void> => {
     // D6: prefer the host's detail cursor; the numeric offset is the older trace-archive path.
     const cursor = olderHistoryCursor(historyEvidence)
-    if (!connected || !cursor || !sessionId) return
+    if (!connected || !cursor || (!sessionId && !context.projectChat)) return
     if (historyOlderLoading) return
     setHistoryOlderLoading(true)
+    if (context.projectChat && foundation.historyLoading) {
+      foundation.deferredProjectHistory.current = true
+      foundation.setHistoryLoading(false)
+    }
     const request = ++olderRequest.current
     const sequence = ++generation.current
     try {
-      const history = cursor.detailCursor
-        ? await api.history(connectionId, context, undefined, undefined, cursor.detailCursor)
-        : await api.history(connectionId, context, cursor.before, cursor.snapshot)
+      const history = await remoteHistory(api, connectionId, context, cursor)
       if (sequence !== generation.current) return
       setTurns((current) => [...historyTurns(history), ...current])
       setHistoryError(null)
-      setHistoryEvidence({ status: history.status, reason: history.reason, hasOlder: history.hasOlder, before: history.before, snapshot: history.snapshot, detailCursor: history.detailCursor })
+      setHistoryEvidence({ status: history.status, reason: history.reason, hasOlder: history.hasOlder, before: history.before, snapshot: history.snapshot, detailCursor: history.detailCursor, partial: history.partial })
     } catch (reason) { if (sequence === generation.current) setHistoryError(errorText(reason)) }
     finally { if (request === olderRequest.current) setHistoryOlderLoading(false) }
   }

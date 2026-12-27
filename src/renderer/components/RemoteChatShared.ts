@@ -1,6 +1,8 @@
 import type { AgentPermissionMode, AgentRunControlCatalog, AgentRunControls } from '@shared/runtime'
 import type { DesktopRemoteContext, DesktopRemoteIntent, RemoteProviderRef } from '@shared/desktop-remote'
 import { REMOTE_ACCESS_COPY, REMOTE_SESSION_COPY } from '../constants/copy'
+import { REMOTE_PROJECT_CHAT_COPY } from '../constants/remote-project-chat-copy'
+import { PROJECT_CHAT_COPY } from '../constants/project-chat-copy'
 
 export const POLL_MS = 250
 export const TRACE_REFRESH_FLOOR_MS = 1_000
@@ -12,11 +14,14 @@ export function keepIfEqual<T>(next: T): (current: T) => T {
 
 export function intentMatches(intent: DesktopRemoteIntent, context: DesktopRemoteContext): boolean {
   if (!intent?.context || !context) return false
+  if (intent.context.projectChat?.rootId !== context.projectChat?.rootId ||
+      intent.context.projectChat?.conversationId !== context.projectChat?.conversationId) return false
   return intent.context.cwd === context.cwd && intent.context.providerId === context.providerId &&
     (intent.context.agentProfileId ?? '') === (context.agentProfileId ?? '') && (intent.context.externalSessionId ?? '') === (context.externalSessionId ?? '')
 }
 
-export function remoteDraftKey(connectionId: string, cwd: string, externalSessionId?: string): string {
+export function remoteDraftKey(connectionId: string, cwd: string, externalSessionId?: string, project?: DesktopRemoteContext['projectChat']): string {
+  if (project) return JSON.stringify(['remote-project', connectionId, cwd, project.rootId, project.conversationId])
   return JSON.stringify(['remote', connectionId, cwd, externalSessionId ?? 'new'])
 }
 
@@ -70,6 +75,19 @@ export function errorText(error: unknown, host?: string): string {
   if (message.includes('desktop_protocol_client_older')) return REMOTE_SESSION_COPY.protocolClientOlder
   if (message.includes('desktop_protocol_mismatch') || message.includes('desktop_protocol_missing')) return REMOTE_SESSION_COPY.protocolMismatch
   return message.includes('desktop_session_operation_unknown') ? REMOTE_SESSION_COPY.operationUnknown : message
+}
+
+export function projectSubmitError(error: unknown): string {
+  const message = errorText(error)
+  if (message.endsWith('session_run_active')) return REMOTE_PROJECT_CHAT_COPY.busy
+  if (message === 'capacity_exceeded' || message.endsWith('desktop_remote_capacity_exceeded')) return REMOTE_PROJECT_CHAT_COPY.capacity
+  if (message.endsWith('provider_authenticating')) return REMOTE_PROJECT_CHAT_COPY.signingIn
+  if (/(?:command|intent)_payload_conflict$/.test(message)) return REMOTE_PROJECT_CHAT_COPY.changedMessage
+  if (/(?:unknown_op|unsupported_op|project_chat_unavailable|invalid_request)$/.test(message)) return PROJECT_CHAT_COPY.unsupported
+  if (/(?:invalid_project_chat_target|orchestration_log_changed|execution_target_binding_changed|device_not_authorized)$/.test(message)) {
+    return REMOTE_PROJECT_CHAT_COPY.stale
+  }
+  return message
 }
 
 export function followedLiveRunId(live: { scryRunId?: string } | null | undefined): string | undefined {

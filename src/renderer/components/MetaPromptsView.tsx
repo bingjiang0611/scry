@@ -29,7 +29,7 @@ function loadLibrary(): LibraryState {
 
 export function MetaPromptsView({ onBack, onInsert }: {
   onBack: () => void
-  onInsert: (body: string) => void
+  onInsert?: (body: string) => void
 }) {
   const [library, setLibrary] = useState<LibraryState>(loadLibrary)
   const [query, setQuery] = useState('')
@@ -140,11 +140,12 @@ export function MetaPromptsView({ onBack, onInsert }: {
  * status says what was copied; a failure stays, with its reason, until the next try.
  * Keyed by prompt, so a result never carries over to another prompt.
  */
-function PromptFooter({ prompt, onInsert }: { prompt: MetaPrompt; onInsert: (body: string) => void }) {
+function PromptFooter({ prompt, onInsert }: { prompt: MetaPrompt; onInsert?: (body: string) => void }) {
   const promptCopy = useCopyFeedback()
   const { state } = promptCopy.status
   const copyStatus = state === 'copied' ? `已复制「${prompt.title}」`
-    : promptCopy.status.state === 'failed' ? `复制失败：${promptCopy.status.reason}。可以选择正文手动复制。` : ''
+    : promptCopy.status.state === 'failed' ? `复制失败：${promptCopy.status.reason}。可以选择正文手动复制。`
+      : onInsert ? '' : META_PROMPT_COPY.targetUnavailable
   return <footer className="mp-detail-footer">
     <span>{Array.from(prompt.body).length} 字 · 纯文本</span>
     {/* One line, always present: the status grows inside its room instead of pushing the actions. */}
@@ -152,7 +153,8 @@ function PromptFooter({ prompt, onInsert }: { prompt: MetaPrompt; onInsert: (bod
       {copyStatus}
     </p>
     <div className="mp-actions">
-      <Button onClick={() => onInsert(prompt.body)}>放入当前会话</Button>
+      <Button disabled={!onInsert} title={onInsert ? undefined : META_PROMPT_COPY.targetUnavailable}
+        onClick={() => onInsert?.(prompt.body)}>放入当前会话</Button>
       <Button variant="primary" onClick={() => promptCopy.copy(prompt.body)}><Icon name={state === 'copied' ? 'check' : 'copy'} /> 复制提示词</Button>
     </div>
   </footer>

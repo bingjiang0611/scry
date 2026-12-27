@@ -16,8 +16,9 @@ closeOverlays: () => void) {
   const workspaceDirty = useRef(remoteWorkspaceDirty)
   workspaceDirty.current = remoteWorkspaceDirty
 
-  return (connectionId: string, cwd: string, session?: RemoteSessionRef): void => {
-    const key = JSON.stringify([connectionId, cwd, session?.providerId, session?.agentProfileId, session?.externalSessionId])
+  return (connectionId: string, cwd: string, session?: RemoteSessionRef, projectMain = false): void => {
+    if (projectMain && session) return
+    const key = JSON.stringify([connectionId, cwd, session?.providerId, session?.agentProfileId, session?.externalSessionId, projectMain])
     const pending = pendingSelection.current
     if (pending?.sequence === sessionSelectionSeqRef.current && pending.navigationSequence === sessionNavigationSeqRef.current && pending.key === key) return
     const sourceView = viewRef.current
@@ -33,7 +34,7 @@ closeOverlays: () => void) {
       closeOverlays()
       cancelPaneMotion()
       runStructuralTransition('page', () => {
-        setRemoteTarget((current) => ({ connectionId, cwd, session, preparedHistory, generation: (current?.generation ?? 0) + 1 }))
+        setRemoteTarget((current) => ({ connectionId, cwd, session, ...(projectMain ? { projectMain } : {}), preparedHistory, generation: (current?.generation ?? 0) + 1 }))
         setRemoteAdoptedSession(session?.externalSessionId)
         setView('remote')
       })

@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react'
 import type { DesktopRemoteHistory, RemoteSessionRef } from '@shared/desktop-remote'
+import type { ProjectChatTarget } from '@shared/project-chat'
 
 export type AppView = 'chat' | 'conversation' | 'analytics' | 'quota' | 'meta-prompts' | 'remote' | 'machines' | 'fleet'
 
@@ -13,6 +14,8 @@ export type PreparedRemoteHistory =
 export interface RemoteTarget {
   connectionId: string
   cwd: string
+  projectMain?: boolean
+  projectChat?: ProjectChatTarget
   session?: RemoteSessionRef
   preparedHistory?: PreparedRemoteHistory
   generation: number
