@@ -1,6 +1,8 @@
 import { maskSecrets } from './secret-mask.js'
 import type { AgentImageMimeType, AgentInputAttachment, AgentQuestionOption, AgentQuestionPrompt, AgentQuestionRequest, AgentQuestionResponse, AgentSteerRequest } from './runtime-types.js'
 
+export const MODEL_VALUE_MAX_CHARS = 128
+
 export function normalizeAgentSteerRequest(payload: unknown): AgentSteerRequest {
   if (!payload || typeof payload !== 'object') throw new Error('Steer 请求格式无效')
   const value = payload as Partial<AgentSteerRequest>

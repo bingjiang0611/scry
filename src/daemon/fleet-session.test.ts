@@ -311,6 +311,16 @@ describe('fleet session creation through the orchestration authority', () => {
     expect(fixture.pumpCalls()).toBe(2)
   })
 
+  it('refuses the 200-character storage boundary without reserving a session or dispatch receipt', async () => {
+    const fixture = makeFixture()
+    const caller = localUserCaller(fixture, { permissionMode: 'default' })
+    const request = createRequest(fixture, { model: { provider: 'codex', model: 'm'.repeat(200) } })
+    await expect(fixture.fleet.request(request, caller)).rejects.toMatchObject({ code: 'model_unavailable' })
+    expect(fixture.fleet.createReceipt(request.clientRequestId, caller).status).toBe('missing')
+    expect(fixture.sink.listEvents()).toHaveLength(0)
+    expect(fixture.pumpCalls()).toBe(0)
+  })
+
   it('stores a large first-turn prompt as a durable external body and can re-query it', async () => {
     const fixture = makeFixture()
     const prompt = `large-turn-${'x'.repeat(17_000)}`

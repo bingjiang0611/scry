@@ -1,7 +1,7 @@
 // Parsing and bounds for device intent details. A malformed or oversized detail is
 // denied before any Provider run. Split from host-controller.ts by responsibility.
 import { RemoteRunDenied } from './remote-run-policy'
-import { decodedBase64ByteLength, isAgentPermissionMode, isSupportedImageMimeType } from '../../shared/runtime'
+import { decodedBase64ByteLength, isAgentPermissionMode, isSupportedImageMimeType, MODEL_VALUE_MAX_CHARS } from '../../shared/runtime'
 import { normalizeAgentStartRequest } from '../../shared/runtime-provider'
 import type { AgentStartRequest } from '../../shared/runtime'
 import type { WorkspaceStartSelection } from '../../shared/workspace-selection'
@@ -116,10 +116,10 @@ export function parseRouting(detail: string | undefined, scope: 'local' | 'remot
   if (routing.prompt !== undefined && (typeof routing.prompt !== 'string' || routing.prompt.length > MAX_REMOTE_PROMPT_CHARS)) {
     throw new RemoteRunDenied('invalid_target')
   }
-  if (routing.modelId !== undefined && (typeof routing.modelId !== 'string' || routing.modelId.length === 0 || routing.modelId.length > 128)) {
+  if (routing.modelId !== undefined && (typeof routing.modelId !== 'string' || routing.modelId.length === 0 || routing.modelId.length > MODEL_VALUE_MAX_CHARS)) {
     throw new RemoteRunDenied('invalid_target')
   }
-  if (routing.modelProviderId !== undefined && (typeof routing.modelProviderId !== 'string' || routing.modelProviderId.length === 0 || routing.modelProviderId.length > 128)) {
+  if (routing.modelProviderId !== undefined && (typeof routing.modelProviderId !== 'string' || routing.modelProviderId.length === 0 || routing.modelProviderId.length > MODEL_VALUE_MAX_CHARS)) {
     throw new RemoteRunDenied('invalid_target')
   }
   if (routing.effort !== undefined && (typeof routing.effort !== 'string' || routing.effort.length === 0 || routing.effort.length > 64)) {
