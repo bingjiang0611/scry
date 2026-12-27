@@ -67,7 +67,7 @@ const LANE_DEPENDENCIES = [
   'scripts/performance-paths/workbench.json',
   'scripts/session-concurrency-aggregate.mjs',
   'scripts/session-concurrency-contract.mjs',
-  'scripts/session-concurrency-electron.mjs',
+  'scripts/electron-debug-port.mjs', 'scripts/session-concurrency-electron.mjs',
   'scripts/session-concurrency-evidence.mjs',
   'src/main/providers/smoke.ts'
 ]

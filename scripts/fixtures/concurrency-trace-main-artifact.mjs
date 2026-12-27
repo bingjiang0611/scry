@@ -47,7 +47,7 @@ export const LAUNCHER_SOURCES = [
   'scripts/fixtures/concurrency-trace-main-cell-report.mjs',
   'scripts/fixtures/concurrency-trace-live-lifecycle.mjs',
   'scripts/owned-app-processes.mjs',
-  'scripts/session-concurrency-electron.mjs'
+  'scripts/electron-debug-port.mjs', 'scripts/session-concurrency-electron.mjs'
 ]
 
 const SELECTED_NOTE = 'selected sources only: bundle content is covered by its sha256, so this is not an import-closure claim'

@@ -26,7 +26,7 @@ const DESKTOP_FREE = [
 ]
 const NATIVE_HARNESS = [
   'scripts/performance-native.mjs', 'scripts/performance-native-run.mjs', 'scripts/session-open-bench.mjs',
-  'scripts/session-open-fixture.mjs', 'scripts/session-open-history.mjs', 'scripts/session-open-timing.mjs',
+  'scripts/electron-debug-port.mjs', 'scripts/session-open-fixture.mjs', 'scripts/session-open-history.mjs', 'scripts/session-open-timing.mjs',
   'scripts/session-open-lifecycle.mjs', 'scripts/session-open-bench-mode.mjs', 'scripts/session-open-bench-daemon.mjs',
   'scripts/native-composer-probe.mjs', 'src/main/providers/smoke.ts', 'src/main/providers/smoke-history-reader.ts',
   'src/main/providers/smoke-paced-stream.ts', 'src/main/providers/smoke-scenarios.ts', 'scripts/owned-app-processes.mjs',

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { sampleDaemonResources } from './daemon-resource-sampling.mjs'
 
@@ -47,13 +46,7 @@ export function watchChildClose(child, { drainTimeoutMs = 5_000 } = {}) {
   }
 }
 
-export async function freePort() {
-  const server = createServer()
-  await new Promise((ready, reject) => server.once('error', reject).listen(0, '127.0.0.1', ready))
-  const { port } = server.address()
-  await new Promise(close => server.close(close))
-  return port
-}
+export { freePort } from './electron-debug-port.mjs'
 
 /**
  * Timing benchmark env: the App with its daemon (S3 removed the in-process arm). It observes
