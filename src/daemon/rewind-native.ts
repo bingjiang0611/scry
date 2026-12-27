@@ -246,7 +246,7 @@ export async function recordRewindDiscard(
     deps.log?.(problem)
   }
   correctSessionHandoffCursor(sink, plan.sessionKey, {
-    discardFromOrdinal: plan.discardFromOrdinal,
+    discardFromOrdinal: sink.getTurnByRunId(plan.runId)?.ordinal ?? plan.discardFromOrdinal,
     provider: plan.provider,
     nativeSessionId: plan.externalSessionId,
     at

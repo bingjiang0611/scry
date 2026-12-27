@@ -28,17 +28,29 @@ export function correctSessionHandoffCursor(
     const profile = identity?.profile ?? session?.profile ?? ''
     const cwd = identity?.cwd ?? session?.cwd ?? ''
     if (!nativeSessionId || !provider) return
-    const boundary = options.discardFromOrdinal
+    const boundary = options.discardFromOrdinal ?? null
+    // A withdrawn wake, an unanswered handoff or a turn received by another
+    // binding cannot establish the last message this native session received.
     const row = sink.handle.db
       .prepare(
         `SELECT MAX(turn.ordinal) AS ordinal
          FROM orch_p_turn AS turn
-         LEFT JOIN orch_p_run AS run ON run.run_id = turn.run_id
-         WHERE turn.session_key = ?
-           AND (? IS NULL OR turn.ordinal < ?)
-           AND (run.run_id IS NULL OR run.lifecycle <> 'rolled_back')`
+         JOIN orch_p_run AS run ON run.run_id = turn.run_id
+         WHERE turn.session_key = @sessionKey
+           AND (@boundary IS NULL OR turn.ordinal < @boundary)
+           AND turn.delivery = 'accepted' AND turn.discarded_at IS NULL
+           AND run.lifecycle <> 'rolled_back' AND run.provider = @provider AND run.cwd = @cwd
+           AND COALESCE(run.profile, @implicitProfile) = @profile
+           AND NOT EXISTS (
+             SELECT 1 FROM orch_event AS binding
+              WHERE binding.run_id = run.run_id AND binding.type = 'run.session_bound'
+                AND json_extract(binding.payload, '$.nativeSessionId') <> @nativeSessionId
+           )`
       )
-      .get(sessionKey, boundary ?? null, boundary ?? null) as { ordinal: number | null } | undefined
+      .get({
+        sessionKey, boundary, provider, cwd, profile, nativeSessionId,
+        implicitProfile: provider === 'rotom' && profile === 'rotom:default' ? profile : ''
+      }) as { ordinal: number | null } | undefined
     const synced = typeof row?.ordinal === 'number' ? row.ordinal : 0
     correctHandoffSynced(sink.handle.db, {
       provider,

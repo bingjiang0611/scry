@@ -11,6 +11,7 @@ import { createAppSessionStore } from '../main/app-store'
 import { generateDesktopDeviceIdentity } from '../main/remote/desktop-transport'
 import { MCP_SERVER_NAME } from './mcp/base-server'
 import { setDaemonInjectionService } from './mcp/injection-service'
+import type { ConversationPreview } from '../shared/conversation-api'
 
 // The smoke fixture has no model catalog. This local catalog lets the real target resolver select
 // or inherit a synthetic model without starting a paid Provider.
@@ -156,6 +157,67 @@ async function startNativeParent(
 }
 
 describe('a daemon conversation delegates through its injected MCP session tools', () => {
+  it('continues after a withdrawn wake and carries only the missing turns across Providers after restart', async () => {
+    const spy = createRunSpy()
+    let daemon = await startTestDaemon()
+    try {
+      const { request, parentRunId, conversationId } = await startHeldParent(daemon, spy)
+      const endpoint = request.orchestration!
+      const task = await callMcp(endpoint, 'scry_session_delegate', {
+        clientRequestId: randomUUID(), task: 'side chat report withdrawal'
+      })
+      expect(task.isError).toBe(false)
+      const sink = daemon.host.orchestrationAuthority!.sink
+      const wakeId = await until(() => sink.handle.db.prepare(
+        `SELECT run_id FROM orch_p_run WHERE parent_run_id=? AND lifecycle='queued'
+          AND intent_command_id LIKE 'agent-wake:delegation:%'`
+      ).pluck().get(parentRunId) as string | undefined, 20_000)
+      expect(wakeId).toBeDefined()
+      const result = await callMcp(endpoint, 'scry_session_read', { taskId: task.value.taskId })
+      expect(result.value.confirmed).toBe(true)
+      await expect.poll(() => sink.getTurnByRunId(wakeId!)?.delivery, { timeout: 20_000 }).toBe('not_sent')
+      await daemon.request({ op: 'stop', runId: parentRunId })
+      await waitForSettledLocalRuns(daemon)
+      await daemon.dispose()
+
+      vi.stubEnv('SCRY_ELECTRON_SMOKE_SIDE_CHAT', '1')
+      daemon = await startTestDaemon({ root: daemon.root })
+      const restored = daemon.host.orchestrationAuthority!.sink
+      const send = async (providerId: 'codex' | 'qoder', marker: string, missingRunId?: string) => {
+        const target = { ...PARENT_TARGET, providerId }
+        const preview = await daemon.localOp('conversation', 'preview', [conversationId, target])
+        expect(preview.error).toBeUndefined()
+        const view = preview.result as ConversationPreview
+        const selectedItems = view.missingItems.map(item => item.ref)
+        if (missingRunId) {
+          expect(selectedItems.map(item => [item.runId, item.itemId]))
+            .toEqual([[missingRunId, 'user'], [missingRunId, 'assistant']])
+        }
+        const sent = await daemon.localOp('conversation', 'send', [{
+          conversationId, ...target, commandId: randomUUID(), prompt: `side chat report ${marker}`, selectedItems,
+          expectedRevision: view.revision, expectedContinuationKey: view.target.continuationKey
+        }])
+        expect(sent.error).toBeUndefined()
+        expect(sent.result).toMatchObject({ status: 'accepted' })
+        const runId = sent.result.runId as string
+        await expect.poll(() => restored.getRun(runId)?.lifecycle, { timeout: 20_000 }).toBe('settled')
+        await waitForSettledLocalRuns(daemon)
+        return runId
+      }
+      await send('codex', 'follow-up')
+      const other = await send('qoder', 'switch')
+      const back = await send('codex', 'resume', other)
+      await send('qoder', 'return', back)
+      const page = await daemon.localOp('conversation', 'read', [conversationId])
+      expect(page.result.turns).toHaveLength(5)
+      expect(restored.getTurnByRunId(wakeId!)?.delivery).toBe('not_sent')
+      expect(restored.verifyReplayConsistency()).toEqual({ matches: true })
+    } finally {
+      await daemon.dispose()
+      vi.unstubAllEnvs()
+    }
+  }, 60_000)
+
   it('creates the child conversation and routes only the task with its model, effort and permission', async () => {
     const spy = createRunSpy()
     const daemon = await startTestDaemon()

@@ -14,6 +14,8 @@
 
 ## 怎么验证
 
+- `src/daemon/host-process-delegation.test.ts` 中确认委派结果并取消尚未投递的通知。重启后在原对话连续发送，来回切换 Codex 和 Qoder。每次切回只应交接对方新增的提问和回答。取消通知保留在执行记录中，不占用户可见的对话轮次。
+
 - 单测：`npx vitest run src/renderer/conversation-history-paging.test.ts src/renderer/history-autoload.test.ts src/renderer/history-older-batch.test.ts src/renderer/session-history-cache.test.ts src/renderer/conversation-view-restore.test.ts src/renderer/components/PinnedSummary.test.tsx src/main/conversation-history.test.ts src/main/conversation-history-reader.test.ts`
 - UI 夹具：`node scripts/history-autoload-ui-smoke.mjs`，检查滚动触发和列表结构；它不等于真实数据库重开。
 - 真实 App 原生历史：`npm run build && node scripts/electron-security-smoke.mjs --dev-pi-history-only`，夹具包含真实格式和大于 64 MiB 的 JSONL。
