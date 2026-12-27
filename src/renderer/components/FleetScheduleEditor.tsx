@@ -30,6 +30,7 @@ import {
   pathPathKey,
   preferredModelKey,
   pendingMachineIds,
+  toggleFleetDependency,
   validateTriggerForm
 } from '../fleet-form'
 import { FLEET_PREVIEW_COUNT, previewFleetTrigger } from '../fleet-clock-adapter'
@@ -89,6 +90,7 @@ function fieldError(errors: FleetFormErrors, key: string, show: boolean): string
 
 export function FleetScheduleEditor({
   schedule,
+  initialDraft,
   schedules,
   machines,
   machinesError,
@@ -97,6 +99,7 @@ export function FleetScheduleEditor({
   onClose
 }: {
   schedule: Schedule | null
+  initialDraft?: ScheduleDraft
   schedules: readonly Schedule[]
   machines: readonly MachineSummary[]
   machinesError: string | null
@@ -108,25 +111,32 @@ export function FleetScheduleEditor({
   const titleId = useId()
   const formRef = useRef<HTMLFormElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
+  const onceRef = useRef<HTMLInputElement>(null)
   const machineListId = useId()
   const timezoneListId = useId()
   const pathMachineListId = useId()
-  const [form, setForm] = useState<FleetForm>(() =>
-    schedule ? fleetFormFromSchedule(schedule) : defaultFleetForm(Date.now(), defaultTimeZone())
-  )
-  const [submitted, setSubmitted] = useState(false)
+  const [form, setForm] = useState<FleetForm>(() => {
+    const source = schedule ?? initialDraft
+    return source ? fleetFormFromSchedule(source) : defaultFleetForm(Date.now(), defaultTimeZone())
+  })
+  const [submittedAt, setSubmittedAt] = useState<number | null>(() => initialDraft ? Date.now() : null)
   const [saving, setSaving] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const timeZones = useMemo(() => browserTimeZones(), [])
 
   const now = Date.now()
-  const validation = draftFromFleetForm(form, copy)
-  const show = submitted
+  const validation = draftFromFleetForm(form, copy, now)
+  const show = submittedAt !== null
   const errors = validation.errors
   const triggerCheck = validateTriggerForm(form.trigger, copy)
   const preview = triggerCheck.trigger ? previewFleetTrigger(triggerCheck.trigger, now, FLEET_PREVIEW_COUNT) : null
   const pendingMachines = pendingMachineIds(form)
-  const dependsOnOptions = schedules.filter((item) => item.id !== schedule?.id)
+  // The visible page can omit dependencies. Keep original choices mounted
+  // after unchecking so keyboard focus and the option to reselect survive.
+  const dependencyNames = new Map(schedules.map(item => [item.id, item.name]))
+  const originalDependencies = schedule?.dependsOn ?? initialDraft?.dependsOn ?? []
+  const dependencyIds = new Set([...originalDependencies, ...dependencyNames.keys(), ...form.dependsOn])
+  if (schedule) dependencyIds.delete(schedule.id)
 
   const patch = <K extends keyof FleetForm,>(key: K, value: FleetForm[K]): void => {
     setForm((current) => ({ ...current, [key]: value }))
@@ -172,13 +182,6 @@ export function FleetScheduleEditor({
         : current.notificationChannels.filter((item) => item !== channel)
     }))
   }
-  const toggleDependency = (id: string, checked: boolean): void => {
-    setForm((current) => ({
-      ...current,
-      dependsOn: checked ? [...current.dependsOn.filter((item) => item !== id), id] : current.dependsOn.filter((item) => item !== id)
-    }))
-  }
-
   const updatePath = (index: number, key: 'machineId' | 'path', value: string): void => {
     setForm((current) => ({
       ...current,
@@ -230,9 +233,12 @@ export function FleetScheduleEditor({
   const submit = (event: FormEvent): void => {
     event.preventDefault()
     if (saving) return
-    setSubmitted(true)
+    // A once trigger may have expired since the last render, even on a retry
+    // with unchanged fields. Recheck and render its error before restoring focus.
+    const checkedAt = Date.now()
+    setSubmittedAt(checkedAt)
     setSubmitError(null)
-    const result = draftFromFleetForm(form, copy)
+    const result = draftFromFleetForm(form, copy, checkedAt)
     if (!result.draft) {
       focusFirstInvalid()
       return
@@ -258,7 +264,7 @@ export function FleetScheduleEditor({
   return (
     <ModalFrame
       labelledBy={titleId}
-      initialFocusRef={nameRef}
+      initialFocusRef={initialDraft?.trigger.kind === 'once' ? onceRef : nameRef}
       className="fleet-editor-modal"
       closeDisabled={saving}
       onClose={onClose}
@@ -311,17 +317,22 @@ export function FleetScheduleEditor({
             />
             <p className="fleet-hint">{copy.trigger.hint}</p>
             {form.trigger.kind === 'once' && (
-              <div className="fleet-field-grid">
+              <div className="fleet-subsection" onFocus={(event) => {
+                if (invalid('onceAt')) event.currentTarget.scrollIntoView({ block: 'nearest' })
+              }}>
                 <label className="fleet-field">
                   <span className="fleet-field-label">{copy.trigger.onceAt}</span>
                   <input
+                    ref={onceRef}
                     type="datetime-local"
                     step={60}
                     value={form.trigger.onceAt}
                     aria-invalid={invalid('onceAt')}
+                    aria-describedby={invalid('onceAt') ? `${titleId}-once-error` : undefined}
                     onChange={(event) => patchTrigger('onceAt', event.target.value)}
                   />
                 </label>
+                <FieldMessage id={`${titleId}-once-error`} tone="error" role="alert">{errorText('onceAt')}</FieldMessage>
               </div>
             )}
             {form.trigger.kind === 'interval' && (
@@ -440,15 +451,15 @@ export function FleetScheduleEditor({
                 </label>
               </div>
             )}
-            <FieldMessage tone="error" role="alert">
-              {form.trigger.kind === 'once'
-                ? joinErrors('onceAt')
-                : form.trigger.kind === 'interval'
+            {form.trigger.kind !== 'once' && (
+              <FieldMessage tone="error" role="alert">
+                {form.trigger.kind === 'interval'
                   ? joinErrors('intervalValue', 'intervalAnchor')
                   : form.trigger.kind === 'cron'
                     ? joinErrors('expression', 'timezone')
                     : joinErrors('time', 'weekday', 'monthDay', 'timezone')}
-            </FieldMessage>
+              </FieldMessage>
+            )}
             <p className="fleet-hint">{copy.trigger.timezoneHint}</p>
             <p className="fleet-hint">
               {form.trigger.kind === 'cron'
@@ -802,20 +813,30 @@ export function FleetScheduleEditor({
           <section className="fleet-editor-section" aria-labelledby={`${titleId}-dependencies`}>
             <h3 id={`${titleId}-dependencies`}>{copy.editor.sections.dependencies}</h3>
             <p className="fleet-hint">{copy.dependencies.hint}</p>
-            {dependsOnOptions.length === 0 ? (
+            {dependencyIds.size === 0 ? (
               <p className="fleet-hint">{copy.dependencies.empty}</p>
             ) : (
               <div className="fleet-dependency-list" role="group" aria-label={copy.dependencies.label}>
-                {dependsOnOptions.map((option) => (
-                  <label className="fleet-check" key={option.id}>
-                    <input
-                      type="checkbox"
-                      checked={form.dependsOn.includes(option.id)}
-                      onChange={(event) => toggleDependency(option.id, event.target.checked)}
-                    />
-                    <span>{copy.dependencies.option(option.name)}</span>
-                  </label>
-                ))}
+                {[...dependencyIds].map((id) => {
+                  const name = dependencyNames.get(id)
+                  return (
+                    <label className="fleet-check" key={id}>
+                      <input
+                        type="checkbox"
+                        value={id}
+                        checked={form.dependsOn.includes(id)}
+                        onChange={(event) => {
+                          const checked = event.currentTarget.checked
+                          setForm(current => toggleFleetDependency(current, id, checked))
+                        }}
+                      />
+                      <span>
+                        {name ? copy.dependencies.option(name) : copy.dependencies.unlisted}
+                        <span className="fleet-hint">{copy.dependencies.idLabel} <bdi className="fleet-mono">{id}</bdi></span>
+                      </span>
+                    </label>
+                  )
+                })}
               </div>
             )}
             <FieldMessage tone="error" role="alert">{errorText('dependsOn')}</FieldMessage>

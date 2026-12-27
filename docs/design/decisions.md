@@ -281,3 +281,7 @@ Agent 额度页和顶栏浮层的百分比、积分直接显示数值，不再�
 ## 阿里钉收件箱优先：最近活跃、全部会话搜索与 Agent 读取默认开启（2026-12-23）
 
 阿里钉页签改为收件箱优先：默认通过 `dws chat message list-all` 读取最近 3 天活跃会话（摘要、最后发送人、时间），提供「最近 / 未读 / @我」分组（`Tabs` primitive）和按会话名的全量搜索（最近活跃摘要优先，再扫描最多 500 个会话名）。点会话进入详情，窄栏切换列表/详情，宽栏并排；消息渲染引用上下文、表情 chip，支持「加载更早消息」（`nextPage.time` → `--time ... --direction older`）。`dingtalk.read` 工具组默认开启（`dingtalk.json` 缺省或 `agentRead === true` 视为开启，显式 `false` 或非法值按关闭处理），页签顶部改为状态 pill + 弹层说明账号级只读授权并支持显式关闭；移除「暂无消息摘要」占位。文案集中到 `src/renderer/constants/dingtalk-copy.ts`，样式只用语义 token；新增选择器已在 `ui-contract-check.mjs` 第 1 节逐条确认，无失效 smoke 钩子，未改动第 3 节断言。验证：`npm run typecheck`、钉钉/预载/MCP/IPC 矩阵单测、design audit 无发现、design-system/radius/motion 测试通过；隔离 Electron 真机 UI 未运行，依赖 CI。
+
+## 单次计划过期后的操作（2026-12-27）
+
+桌面和 iOS 在保存时重新核对单次运行时间。已完成的计划不能编辑，仍能手动运行、查看历史或删除。桌面复制过期计划时会在编辑器里保留原内容并聚焦时间，选好未来时间后再保存。Mac 回执为已完成时不再提示已恢复。通过桌面定时任务 smoke、手机编辑器检查和 FleetScheduleUITests 验证。

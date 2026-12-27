@@ -28,10 +28,11 @@ import {
   resetFleetStore,
   runFleetScheduleNow,
   setFleetLocale,
-  setFleetNotificationsUnreadOnly
+  setFleetNotificationsUnreadOnly,
+  stopFleetRun
 } from '../fleet-store'
-import { formatDateTime, localDateTimeValue } from '../fleet-form'
-import { FleetScheduleNotice, FleetView } from './FleetView'
+import { draftFromFleetForm, duplicateScheduleDraft, fleetFormFromSchedule, formatDateTime, localDateTimeValue, toggleFleetDependency } from '../fleet-form'
+import { beginScheduleNotice, FleetScheduleNotice, FleetView, noticeAfterScheduleDeletion, type ScheduleNotice } from './FleetView'
 import { FleetNotificationCenter } from './FleetNotificationCenter'
 import { FleetScheduleCard, FleetScheduleHistory } from './FleetScheduleCard'
 import { FleetScheduleEditor } from './FleetScheduleEditor'
@@ -178,6 +179,115 @@ afterEach(() => {
 })
 
 describe('fleet schedules view', () => {
+  it('keeps completed schedules runnable, copyable, inspectable and deletable but not editable', async () => {
+    const schedule = scheduleFixture({ state: 'completed', nextRunAt: null })
+    request.mockResolvedValueOnce({ schedules: [schedule], nextCursor: null, total: 1 })
+    await refreshFleetSchedules('completed')
+    const html = renderToStaticMarkup(<FleetView />)
+    expect(html).toContain('data-state="completed"')
+    expect(html).not.toContain(zh.card.edit)
+    for (const action of [zh.card.runNow, zh.card.duplicate, zh.card.history, zh.card.delete]) expect(html).toContain(action)
+  })
+
+  it.each(['toggle', 'duplicate', 'save'] as const)('reports an exhausted schedule returned by the host on %s', (action) => {
+    const schedule = scheduleFixture({ state: 'completed', nextRunAt: null, trigger: { kind: 'once', at: 1000 } })
+    const html = renderToStaticMarkup(
+      <FleetScheduleNotice notice={{ schedule, action }} manualRun={null} copy={zh} onClose={() => {}} />
+    )
+    expect(html).toContain('没有下一次自动运行')
+    expect(html).not.toContain(zh.card.resumeDone(schedule.name))
+    expect(html).not.toContain(zh.card.duplicateDone(schedule.name))
+    expect(html).not.toContain(zh.editor.saved)
+    expect(html).toContain('role="alert"')
+  })
+
+  it.each(['active', 'paused'] as const)('announces the actual %s state returned for a toggle', (state) => {
+    const schedule = scheduleFixture({ state })
+    const html = renderToStaticMarkup(
+      <FleetScheduleNotice notice={{ schedule, action: 'toggle' }} manualRun={null} copy={en} onClose={() => {}} />
+    )
+    expect(html).toContain(state === 'active' ? en.card.resumeDone(schedule.name) : en.card.pauseDone(schedule.name))
+    expect(html).toContain('role="status"')
+  })
+
+  it('opens an expired copy as a new schedule with an editable time and the original task contents', () => {
+    const source = scheduleFixture({ state: 'completed', nextRunAt: null, trigger: { kind: 'once', at: Date.now() - 60_000 } })
+    const initialDraft = duplicateScheduleDraft(source, zh)
+    const html = renderToStaticMarkup(
+      <FleetScheduleEditor schedule={null} initialDraft={initialDraft} schedules={[source]} machines={[]} machinesError={null}
+        copy={zh} onSubmit={async () => null} onClose={() => {}} />
+    )
+    expect(html).toContain(zh.editor.submitCreate)
+    expect(html).toContain(initialDraft.name)
+    expect(html).toContain(source.prompt)
+    expect(html).toMatch(/<input[^>]+type="datetime-local"[^>]+aria-invalid="true"/)
+    expect(html).toContain(zh.validation.onceFuture)
+    const errorId = html.match(/<input[^>]+type="datetime-local"[^>]+aria-describedby="([^"]+)"/)?.[1]
+    expect(errorId).toBeTruthy()
+    expect(html).toMatch(new RegExp(`id="${errorId}"[^>]*role="alert">${zh.validation.onceFuture}`))
+  })
+
+  it('keeps dependencies outside the completed filter identifiable and removable in a copy', () => {
+    const source = scheduleFixture({ state: 'completed', nextRunAt: null, trigger: { kind: 'once', at: Date.now() - 60_000 },
+      dependsOn: ['active-elsewhere', 'deleted-elsewhere', 'visible'] })
+    const visible = scheduleFixture({ id: 'visible', name: '可见计划', state: 'completed' })
+    const initialDraft = duplicateScheduleDraft(source, zh)
+    const html = renderToStaticMarkup(
+      <FleetScheduleEditor schedule={null} initialDraft={initialDraft} schedules={[source, visible]} machines={[]} machinesError={null}
+        copy={zh} onSubmit={async () => null} onClose={() => {}} />
+    )
+    const options = html.match(/<label class="fleet-check"><input type="checkbox"[^>]*checked=""[^>]*>.*?<\/label>/g) ?? []
+    for (const id of ['active-elsewhere', 'deleted-elsewhere']) {
+      const [option] = options.filter(label => label.includes(`>${id}<`))
+      expect(option).toBeDefined()
+      expect(option).not.toContain('disabled')
+      expect(option).toContain('不在当前列表')
+      expect(option).toContain(zh.dependencies.idLabel)
+    }
+    expect(options.filter(label => label.includes('可见计划'))).toHaveLength(1)
+    const form = fleetFormFromSchedule(initialDraft)
+    const now = new Date(2026, 4, 18, 12).getTime()
+    form.trigger.onceAt = localDateTimeValue(now + 3_600_000)
+    expect(draftFromFleetForm(form, zh, now).draft?.dependsOn).toEqual(source.dependsOn)
+    const edited = toggleFleetDependency(form, 'deleted-elsewhere', false)
+    expect(draftFromFleetForm(edited, zh, now).draft?.dependsOn).toEqual(['active-elsewhere', 'visible'])
+    expect(source.dependsOn).toEqual(['active-elsewhere', 'deleted-elsewhere', 'visible'])
+  })
+
+  it('also exposes an unavailable dependency when editing the only schedule on the page', () => {
+    const schedule = scheduleFixture({ dependsOn: ['unlisted-plan'] })
+    const html = renderEditor(schedule, { copy: en })
+    expect(html).toContain('unlisted-plan')
+    expect(html).not.toContain(en.dependencies.empty)
+  })
+
+  it('does not let a late reply replace a newer failure or reappear after a page change', () => {
+    let notice: ScheduleNotice | null = null
+    const set: Parameters<typeof beginScheduleNotice>[0] = next => {
+      notice = typeof next === 'function' ? next(notice) : next
+    }
+    const schedule = scheduleFixture({ state: 'paused' })
+    const first = beginScheduleNotice(set, schedule.id)
+    set(null)
+    first({ schedule, action: 'toggle' })
+    expect(notice).toBeNull()
+    const late = beginScheduleNotice(set, schedule.id)
+    const stop = beginScheduleNotice(set, schedule.id)
+    const failure = { tone: 'bad' as const, text: zh.card.stopFailed('timeout') }
+    stop(failure)
+    late({ schedule, action: 'duplicate' })
+    expect(notice).toEqual(failure)
+  })
+
+  it('retires the manual-run suggestion only when its own schedule has been deleted', () => {
+    const schedule = scheduleFixture({ state: 'completed', nextRunAt: null })
+    const notice = { schedule, action: 'toggle' as const }
+    expect(noticeAfterScheduleDeletion(notice, 'unrelated')).toEqual(notice)
+    expect(noticeAfterScheduleDeletion(notice, schedule.id)).toBeNull()
+    const manual = { manualName: schedule.name }
+    expect(noticeAfterScheduleDeletion(manual, schedule.id)).toEqual(manual)
+  })
+
   it('renders a schedule with trigger, next run, policy summaries and actions in Chinese', async () => {
     const schedule = scheduleFixture()
     request.mockResolvedValueOnce({ schedules: [schedule], nextCursor: null, total: 1 })
@@ -428,6 +538,35 @@ describe('manual schedule feedback', () => {
     })
   }
 
+  it('keeps a confirmed stop in the manual notice when the run falls behind 50 newer skips', async () => {
+    request.mockImplementationOnce(async (payload) => {
+      if (payload.op !== 'schedule.run') throw new Error('expected a manual run')
+      return { run: manualRun(payload.clientRequestId, { status: 'running', endedAt: null }) }
+    }).mockResolvedValueOnce({ schedules: [scheduleFixture({ overlap: 'skip' })], total: 1, nextCursor: null })
+    const { clientRequestId } = await runFleetScheduleNow('sch_1')
+    const active = manualRun(clientRequestId, { status: 'running', endedAt: null })
+    const firstPage = {
+      runs: Array.from({ length: 50 }, (_, index) => runFixture({
+        id: 'skip-' + index, status: 'skipped', scheduledFor: active.scheduledFor + (50 - index) * 1000
+      })),
+      total: 51, nextCursor: 'older'
+    }
+    const stalePage = { runs: [active], total: 51, nextCursor: null }
+    request.mockResolvedValueOnce(firstPage).mockResolvedValueOnce(stalePage)
+    await refreshFleetHistory(active.scheduleId)
+    await loadMoreFleetHistory(active.scheduleId)
+    expect(renderManual()).toContain(zh.history.statuses.running)
+    const stopped = manualRun(clientRequestId, { status: 'stopped', stopReason: 'user', machineId: 'other-executor' })
+    request.mockResolvedValueOnce({ run: stopped }).mockResolvedValueOnce(firstPage).mockResolvedValueOnce(stalePage)
+    await stopFleetRun(active.scheduleId, active.id)
+    expect(fleetSnapshot().histories.sch_1.runs).toEqual(firstPage.runs)
+    expect(renderManual()).toContain(zh.card.runResult('Nightly', zh.history.statuses.stopped))
+    await loadMoreFleetHistory(active.scheduleId)
+    expect(fleetSnapshot().histories.sch_1.runs.at(-1)).toEqual(stopped)
+    expect(renderManual()).not.toContain(zh.history.statuses.running)
+    expect(request.mock.calls.filter(([op]) => op.op === 'schedule.stop')).toHaveLength(1)
+  })
+
   it.each(['running', 'lost'] as const)('retains the terminal result after refreshing away an older page with a %s receipt', async (reply) => {
     request.mockImplementationOnce(async (payload) => {
       if (payload.op !== 'schedule.run' || reply === 'lost') throw new Error('timeout')
@@ -495,6 +634,15 @@ describe('manual schedule feedback', () => {
   function feedback(run: ScheduleRun, copy = zh): string {
     return renderManual(copy, { scheduleId: run.scheduleId, clientRequestId: 'run-1', result: { ok: true, value: run } })
   }
+
+  it.each([zh, en])('reports an accepted stop until the manual run is terminal in $localeTag', copy => {
+    for (const status of ['pending', 'starting', 'running', 'unknown'] as const) {
+      const html = feedback(runFixture({ status, stopReason: 'user' }), copy)
+      expect(html).toContain(copy.history.stopRequested)
+      expect(html).not.toContain(copy.card.runResult('Nightly', copy.history.statuses.stopped))
+    }
+    expect(feedback(runFixture({ status: 'stopped', stopReason: 'user' }), copy)).not.toContain(copy.history.stopRequested)
+  })
 
   it.each([zh, en])('reports a failed run and distinguishes an unconfirmed attempt in $localeTag', (copy) => {
     const failed = feedback(runFixture({ status: 'failed', error: 'machine_offline' }), copy)
