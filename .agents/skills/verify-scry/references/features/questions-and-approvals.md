@@ -14,6 +14,12 @@
 
 ## 怎么验证
 
+- `src/daemon/host-process-delegation.test.ts` 用临时宿主和真实回环 MCP 触发子任务的提问及审批。父运行能看到阻塞但不能代答。核对用户订阅、连续两次作答、重复答复、停止时关闭审批、待答数归零和回放一致性。
+- 写入问题失败时，运行不能继续等候一条用户看不到的提问。答复内外的运行编号必须一致。用 `remote-interaction-broker.test.ts` 检查错配、重复提问和已取消请求。
+- 同一运行和问题编号只有全部请求内容相同时才共享答复。换命令后重用编号会被拒绝，副等待者取消不会关闭原问题。原问题仍可见，用户答复后只记录一次。
+- 问题已答或已取消后，本次运行不能用原编号再次提问。设备重试旧答复只能得到原回执，不能授权另一个操作。其他运行可以使用相同问题编号。
+- 删除并重新受理同一委派时，运行和问题编号可能相同。用 `orchestration-authority-delegation.test.ts` 核对跨代回执会被拒绝，当前问题仍等待本次答复。
+
 - 单测：`npx vitest run src/renderer/components/AskUserQuestionDialog.test.tsx src/renderer/components/PendingSubmissionDialog.test.tsx src/renderer/dock-badge-permission.test.ts src/main/dock-badge-conversation.test.ts src/main/remote/host-controller-question-shadow.test.ts src/daemon/mcp/session-approval.test.ts src/renderer/components/termination-notice.test.tsx`
 - Daemon 回归：`npx vitest run src/main/daemon-run-questions.test.ts src/main/daemon-run-trace-read.test.ts src/daemon/host-process-questions.test.ts`。核对首次快照能更新更早的订阅状态、读取期间确认关闭的问题不会被迟到的快照恢复、跨块图片不会挡住运行快照。
 - UI 夹具：`node scripts/session-capability-ui-smoke.mjs --overlays-only`、`node scripts/session-capability-ui-smoke.mjs --pi-permission-only`；只覆盖组件。

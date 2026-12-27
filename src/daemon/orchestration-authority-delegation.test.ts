@@ -3,10 +3,12 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { randomUUID } from 'node:crypto'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import { bindNativeSession } from '../host-runtime/orchestration/native-session-bindings'
 import { ConversationStore } from '../main/conversation-store'
+import { RemoteInteractionBroker } from '../main/remote/remote-interaction-broker'
 import { RunRegistry } from '../main/run-registry'
 import { attachDaemonOrchestrationAuthority } from './orchestration-authority'
 import { submitAgentWake } from './agent-wake'
@@ -404,6 +406,54 @@ async function acceptPendingDelegation(
   })).toBe('done')
   return String(accepted.taskId)
 }
+
+it('rejects a prior answer after a delegated run is deleted and accepted again with the same id', async () => {
+  const clientRequestId = 'approval-recreated'
+  const fixture = await preparePendingDelegation({ providerId: 'codex', clientRequestId })
+  const { authority, firstRunId: runId, childSessionKey } = fixture
+  const { sink, hooks } = authority
+  const broker = new RemoteInteractionBroker((id, detail) => hooks.onRunProgress(id, detail))
+  const questionId = 'reused-tool-id'
+  const ask = (description: string) => {
+    execCommand(sink, 'run.effect_result', 'admit-' + description, { runId, step: 'admitted_and_dispatched' })
+    return broker.request(runId, {
+      runId, questionId, providerId: 'codex', questionKind: 'permission',
+      questions: [{ question: 'Allow?', header: 'Approval', multiSelect: false, options: [{ label: 'Allow once', description }] }]
+    }, new AbortController().signal)
+  }
+  const answer = (answerId: string) => {
+    const response = { runId, questionId, behavior: 'answered' as const, answers: { 'Allow?': 'Allow once' } }
+    return broker.answer(runId, { answerId, response }, validated => {
+      hooks.onQuestionAnswer({ grantScope: 'local', peerCertSHA256: 'a'.repeat(64), runId, ...validated, response })
+    })
+  }
+  try {
+    const original = ask('before')
+    const previous = randomUUID()
+    expect(answer(previous)).toEqual({ status: 'answered' })
+    expect((await original).behavior).toBe('answered')
+    broker.cancelRun(runId)
+    settleRun(authority, runId, 'settle-before')
+    deleteSession(authority, childSessionKey, fixture.workspace)
+    const next = await acceptPendingDelegation(authority, {
+      parentSessionKey: 'parent', parentRunId: 'parent-run-id', clientRequestId,
+      providerId: 'codex', providerSessionKey: 'p-parent-next'
+    })
+    expect(next).toBe(runId)
+    const current = ask('after')
+    expect(() => answer(previous)).toThrow('answer_payload_conflict')
+    expect(sink.getInteraction(runId, questionId)?.state).toBe('open')
+    expect(broker.list(runId)).toHaveLength(1)
+    const fresh = randomUUID()
+    expect(answer(fresh)).toEqual({ status: 'answered' })
+    expect((await current).behavior).toBe('answered')
+    expect(sink.getInteraction(runId, questionId)?.answerId).toBe(fresh)
+  } finally {
+    broker.cancelRun(runId)
+    await authority.close()
+    rmSync(fixture.root, { recursive: true, force: true })
+  }
+})
 
 it('captures the delegated trust baseline on acceptance so drift before completion is rejected', async () => {
   const fixture = await preparePendingDelegation({

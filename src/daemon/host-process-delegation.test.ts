@@ -513,6 +513,148 @@ describe('a daemon conversation delegates through its injected MCP session tools
     }
   }, 90_000)
 
+  it('keeps the original delegated approval visible when another SDK waiter leaves', async () => {
+    const original = ProviderRegistry.prototype.run
+    const spy = createRunSpy()
+    const task = 'side chat ask shared-approval'
+    let secondary: string | undefined
+    spy.mockImplementation(function (this: ProviderRegistry, provider, request) {
+      const ask = request.requestUserInput
+      if (!ask || request.prompt !== task) return original.call(this, provider, request)
+      return original.call(this, provider, { ...request, requestUserInput: async (question, signal) => {
+        const primary = ask(question, signal)
+        const controller = new AbortController()
+        const another = ask(structuredClone(question), controller.signal)
+        controller.abort()
+        secondary = (await another).behavior
+        return primary
+      } })
+    })
+    const daemon = await startTestDaemon()
+    try {
+      const sink = daemon.host.orchestrationAuthority!.sink
+      const parent = await startHeldParent(daemon, spy)
+      const delegated = await callMcp(parent.request.orchestration!, 'scry_session_delegate', {
+        clientRequestId: randomUUID(), task
+      })
+      const runId = String(delegated.value.taskId)
+      await expect.poll(() => secondary, { timeout: 15_000 }).toBe('cancelled')
+      const reply = await daemon.request({ op: 'subscribe', views: ['activeRuns'], waitMs: 0, trackedRunIds: [runId] })
+      const pending = reply.subscribe.snapshot.activeRuns.rows.find((row: { runId: string }) => row.runId === runId)
+      expect(pending.questions).toHaveLength(1)
+      const questionId = pending.questions[0].questionId
+      const answer = await daemon.request({ op: 'answerQuestion', runId, answerId: randomUUID(), response: {
+        runId, questionId, behavior: 'answered', answers: { 'Allow the isolated codex fixture to continue?': 'Allow once' }
+      } })
+      expect(answer.answer?.status).toBe('answered')
+      await expect.poll(() => sink.getRun(runId)?.lifecycle, { timeout: 15_000 }).toBe('settled')
+      const page = (await daemon.localOp('conversation', 'read', [delegated.value.sessionKey])).result
+      const interventions = page.turns[0].history.items.filter((item: { intervention?: unknown }) => item.intervention)
+      expect(interventions).toMatchObject([{ intervention: { resolution: 'answered' } }])
+      expect(sink.getSession(String(delegated.value.sessionKey))?.pendingQuestions).toBe(0)
+      await daemon.request({ op: 'stop', runId: parent.parentRunId })
+      await waitForSettledLocalRuns(daemon)
+    } finally {
+      await daemon.dispose()
+    }
+  }, 45_000)
+
+  it('does not leave a delegated Provider waiting for an opening that failed to persist', async () => {
+    let check: (() => boolean) | undefined
+    let refused = false
+    const daemon = await startTestDaemon({ orchestrationBeforeCommitHook: () => {
+      if (!refused && check?.()) {
+        refused = true
+        throw new Error('simulated question rollback')
+      }
+    } })
+    try {
+      const parent = await startHeldParent(daemon, createRunSpy())
+      const sink = daemon.host.orchestrationAuthority!.sink
+      check = () => Boolean(sink.handle.db.prepare("SELECT 1 FROM orch_p_interaction WHERE state='open'").get())
+      const delegated = await callMcp(parent.request.orchestration!, 'scry_session_delegate', {
+        clientRequestId: randomUUID(), task: 'side chat ask refused-open'
+      })
+      const runId = String(delegated.value.taskId)
+      await expect.poll(() => refused, { timeout: 15_000 }).toBe(true)
+      await expect.poll(() => sink.getRun(runId)?.lifecycle, { timeout: 5_000 }).toBe('failed')
+      expect(sink.getSession(String(delegated.value.sessionKey))?.pendingQuestions).toBe(0)
+      await daemon.request({ op: 'stop', runId: parent.parentRunId })
+      await waitForSettledLocalRuns(daemon)
+    } finally {
+      await daemon.dispose()
+    }
+  }, 40_000)
+
+  it.each(['answer', 'stop'] as const)('keeps a delegated question visible to its owner until %s', async action => {
+    const daemon = await startTestDaemon()
+    const spy = createRunSpy()
+    try {
+      const sink = daemon.host.orchestrationAuthority!.sink
+      const parent = await startHeldParent(daemon, spy)
+      const endpoint = parent.request.orchestration!
+      const permission = action === 'stop'
+      const task = permission ? 'side chat ask child-approval' : 'dock badge question smoke'
+      const delegated = await callMcp(endpoint, 'scry_session_delegate', { clientRequestId: randomUUID(), task })
+      expect(delegated.isError).toBe(false)
+      const runId = String(delegated.value.taskId)
+      const sessionKey = String(delegated.value.sessionKey)
+      const ownerView = async () => {
+        const reply = await daemon.request({ op: 'subscribe', views: ['activeRuns'], waitMs: 0, trackedRunIds: [runId] })
+        expect(reply.error).toBeUndefined()
+        return reply.subscribe.snapshot.activeRuns.rows.find((row: { runId: string }) => row.runId === runId)
+      }
+      const wait = async () => {
+        const blocked = await callMcp(endpoint, 'scry_session_wait', { taskId: runId, timeoutMs: 15_000 })
+        expect(blocked.isError).toBe(false)
+        expect(blocked.value).toMatchObject({ next: 'handle_blocker', task: {
+          status: 'blocked', blocker: { kind: permission ? 'approval' : 'question', canAnswer: false }
+        } })
+        const visible = await ownerView()
+        expect(visible.sessionKey).toBe(sessionKey)
+        expect(visible.questions).toHaveLength(1)
+        expect(sink.getSession(sessionKey)?.pendingQuestions).toBe(1)
+        return visible.questions[0].questionId as string
+      }
+      const first = await wait()
+      const response = (questionId: string) => ({
+        op: 'answerQuestion', runId, answerId: randomUUID(),
+        response: { runId, questionId, behavior: 'answered', answers: { 'Continue the isolated badge smoke?': 'Continue' } }
+      })
+      const other = await daemon.request({ ...response(first), runId: parent.parentRunId })
+      expect(other.error).toBeTruthy()
+      expect(sink.getInteraction(runId, first)?.state).toBe('open')
+      if (action === 'stop') {
+        const stop = await daemon.request({ op: 'stop', runId })
+        expect(stop.stop?.status).toBe('requested')
+        await expect.poll(() => sink.getInteraction(runId, first)?.state, { timeout: 15_000 }).toBe('closed')
+        expect((await daemon.request(response(first))).error).toBeTruthy()
+      } else {
+        const a = response(first)
+        expect((await daemon.request(a)).answer?.status).toBe('answered')
+        expect((await daemon.request(a)).answer?.status).toBe('duplicate')
+        const second = await wait()
+        expect(second).not.toBe(first)
+        const b = response(second)
+        expect((await daemon.request(b)).answer?.status).toBe('answered')
+        await expect.poll(() => sink.getRun(runId)?.lifecycle, { timeout: 15_000 }).toBe('settled')
+        expect((await daemon.request(b)).answer?.status).toBe('duplicate')
+        expect(sink.getInteraction(runId, second)?.answerId).toBe(b.answerId)
+        const page = (await daemon.localOp('conversation', 'read', [sessionKey])).result
+        expect(page.turns[0].history.items.filter((item: { intervention?: { resolution: string } }) =>
+          item.intervention?.resolution === 'answered')).toHaveLength(2)
+      }
+      expect(sink.getSession(sessionKey)?.pendingQuestions).toBe(0)
+      expect(sink.getSession(parent.conversationId)?.activeRunId).toBe(parent.parentRunId)
+      expect(spy.mock.calls.filter(([, request]) => request.prompt === task)).toHaveLength(1)
+      await daemon.request({ op: 'stop', runId: parent.parentRunId })
+      await waitForSettledLocalRuns(daemon)
+      expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+    } finally {
+      await daemon.dispose()
+    }
+  }, 60_000)
+
   it('refuses an unavailable model and reuses one child identity for a repeated delegate key', async () => {
     const spy = createRunSpy()
     const daemon = await startTestDaemon()

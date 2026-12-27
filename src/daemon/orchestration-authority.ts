@@ -63,12 +63,13 @@ import { warmShellEnv } from '../main/claude-locate'
 const DEFAULT_DEFERRED_IMPORT_THRESHOLD = 2_000
 
 /** Progress details are JSON markers; only exact question events affect delegation delivery. */
-function isQuestionProgressDetail(detail: string): boolean {
+function questionProgressDetail(detail: string): { event: string; questionId: string } | undefined {
   try {
-    const event = (JSON.parse(detail) as { event?: unknown }).event
-    return event === 'question_opened' || event === 'question_answered' || event === 'question_closed'
+    const { event, questionId } = JSON.parse(detail) as { event?: unknown; questionId?: unknown }
+    if ((event === 'question_opened' || event === 'question_answered' || event === 'question_closed') &&
+        typeof questionId === 'string') return { event, questionId }
   } catch {
-    return false
+    return undefined
   }
 }
 
@@ -1035,12 +1036,20 @@ function buildAuthorityRuntime<
     },
 
     onRunProgress: (runId, detail) => {
-      if (!detail || sink.isWriteIndeterminate()) return
+      if (!detail) return
+      const question = questionProgressDetail(detail)
+      if (sink.isWriteIndeterminate()) {
+        if (question?.event === 'question_opened') throw new RemoteInteractionError('orchestration_write_indeterminate')
+        return
+      }
       const canonicalRunId = resolveCanonical(runId)
       handleAuthorityRunProgress(engine, subscribeHub, canonicalRunId, detail, String(++progressCounter))
-      if (isQuestionProgressDetail(detail)) {
-        syncDelegationDeliveriesForRunSafely(canonicalRunId)
+      // A Provider waiting for input needs a question that the owner can
+      // actually see. A rolled-back progress marker is not such a question.
+      if (question?.event === 'question_opened' && sink.getInteraction(canonicalRunId, question.questionId)?.state !== 'open') {
+        throw new RemoteInteractionError('question_open_failed')
       }
+      if (question) syncDelegationDeliveriesForRunSafely(canonicalRunId)
     },
 
     onQuestionAnswer: (input) => {
@@ -1057,6 +1066,16 @@ function buildAuthorityRuntime<
       })
       if (res.kind === 'rejected') {
         throw new RemoteInteractionError(res.reason)
+      }
+      if (res.kind === 'duplicate') {
+        // A deleted task can be accepted again under its deterministic id.
+        // A peer receipt survives deletion, but cannot answer the new opening.
+        const current = sink.getInteraction(canonicalRunId, input.questionId)
+        if (res.receipt.status !== 'accepted' || current?.state !== 'answered' ||
+            current.answerId !== input.answerId || current.answerSha256 !== input.answerSha256 ||
+            current.answeredBy !== res.receipt.actor || (res.receipt.resultSeq ?? 0) <= current.openedSeq) {
+          throw new RemoteInteractionError('answer_payload_conflict')
+        }
       }
       syncDelegationDeliveriesForRunSafely(canonicalRunId)
     },

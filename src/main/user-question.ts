@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import {
   normalizeAgentQuestionResponse,
   type AgentIntervention,
@@ -35,6 +36,7 @@ export class UserQuestionBroker {
     const key = questionKey(request.runId, request.questionId)
     const existing = this.pending.get(key)
     if (existing) {
+      if (!isDeepStrictEqual(existing.request, request)) return Promise.reject(new Error('question_payload_conflict'))
       if (signal === existing.signal) return existing.promise
       if (signal.aborted) {
         return Promise.resolve({ runId: request.runId, questionId: request.questionId, behavior: 'cancelled' })
@@ -59,7 +61,7 @@ export class UserQuestionBroker {
       resolve = done
     })
     const entry: PendingQuestion = {
-      request,
+      request: structuredClone(request),
       promise,
       resolve,
       signal,

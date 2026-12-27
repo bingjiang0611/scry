@@ -60,7 +60,14 @@ export class HostController {
       : undefined)
     this.#output = new RunOutputLog({ store: deps.outputStore })
     this.#interactions = new RemoteInteractionBroker((runId, detail) => {
-      this.#ledger.markProgress(runId, detail)
+      const ledgerId = deps.orchestration?.ledgerIdForRun(runId) ?? runId
+      // A delegated run starts in the orchestration outbox, without a second
+      // intent in SessionLedger. Its question belongs to the executing run.
+      if (deps.orchestration && this.#ledger.runState(ledgerId) === undefined) {
+        deps.orchestration.onRunProgress(runId, detail)
+      } else {
+        this.#ledger.markProgress(ledgerId, detail)
+      }
     })
     const wiring = createExecution({
       deps, authority: this.authority, ledger: this.#ledger, output: this.#output, fileDownloads: this.#fileDownloads,
@@ -237,7 +244,8 @@ export class HostController {
       hasHostAdminNotices: d.listHostAdminNotices !== undefined,
       canHostMetrics: d.readHostMetrics !== undefined,
       workspace: this.#workspace, projectAction: d.projectAction, sessionAction: d.sessionAction, sessionFork: d.sessionFork, sessionDelete: d.sessionDelete,
-      isRemoteRun: (runId) => isRemoteRun(this.#ledger, runId), macRun: (runId) => macRun({ ...(d.macRuns ? { macRuns: d.macRuns } : {}), workspace: this.#workspace }, runId, (code) => new RemoteInteractionError(code)), macRuns: d.macRuns,
+      isRemoteRun: runId => isRemoteRun(this.#ledger, runId) || Boolean(d.orchestration && this.#stops.has(runId)),
+      macRun: (runId) => macRun({ ...(d.macRuns ? { macRuns: d.macRuns } : {}), workspace: this.#workspace }, runId, (code) => new RemoteInteractionError(code)), macRuns: d.macRuns,
       interactions: this.#interactions, stops: this.#stops, orchestration: d.orchestration, immediateDispatch: this.#immediateDispatch,
       pump: () => { this.#dispatcher?.pump() }
     }
