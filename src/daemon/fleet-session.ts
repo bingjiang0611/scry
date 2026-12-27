@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { isAbsolute, relative } from 'node:path'
-import type { AgentSteerResult } from '../shared/runtime'
+import { MODEL_VALUE_MAX_CHARS, type AgentSteerResult } from '../shared/runtime'
 import { permissionEffectWithinCaller, supportedPermissionModes } from '../shared/permission-policy'
 import { isProviderId, type ProviderId } from '../shared/provider'
 import { isAgentPermissionMode, isPermissionModeWithin, type AgentPermissionMode } from '../shared/runtime-types'
@@ -541,6 +541,11 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
     const provider = request.model.provider
     if (!supportedPermissionModes(provider).includes(caller.permissionMode)) {
       throw new FleetSessionError('permission_wider_than_caller', '所选 Provider 不支持当前权限，请更换 Provider 或核对宿主权限')
+    }
+    // Stored plans can exceed the dispatch limit. Reject before creating an intent so the
+    // scheduler can try a fallback, but let existing receipts replay their original body.
+    if (request.model.model.length > MODEL_VALUE_MAX_CHARS && !deps.sink.getReceipt(ids.runCommandId, caller.actor)) {
+      throw new FleetSessionError('model_unavailable', '模型 ID 超出执行通道支持的长度')
     }
     const at = now()
     const createPayload = {
