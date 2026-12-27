@@ -55,6 +55,8 @@ import { rememberPiCatalogPrices } from '../main/db-model-prices'
 import { createSessionMessagingAdmin } from './session-messaging-admin'
 import { createDaemonToolPanels } from './tool-panels'
 import { createFleetRemoteRoute } from './fleet-remote'
+import { createProjectChat } from './project-chat'
+import { projectCoordinatorNote } from './project-chat-tasks'
 import { createFleetPush } from './fleet-push'
 import type { FleetHostContext, FleetHostRuntime, FleetHostRuntimeFactory } from './fleet-host'
 import { createFleetHostAdapter, type FleetHostAdapter, type FleetHostTransport } from './fleet-host-adapter'
@@ -182,6 +184,8 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       return forkOperations.forkManagedConversation(input)
     },
     startAppRun: routeMessageStart((request, managedConversation) => conversationSend.startAppRun(request, { managedConversation })),
+    projectCoordinator: (rootId, cwd, ledgerRunId) =>
+      userDataAuthority ? projectCoordinatorNote(userDataAuthority, rootId, cwd, ledgerRunId) : undefined,
     homeDir: workspace.homeDir,
     resolveKnownProjectDirectory: workspace.resolveKnownProjectDirectory,
     projection: catalogProjection,
@@ -359,6 +363,12 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   // serves the remote routes, revocation cleanup and the injected fleet runtime.
   const authorizesDevice = (peer: string): boolean =>
     remoteHostService?.authority.authorizesCertificate(peer, 'network') === true
+  const projectChat = createProjectChat({
+    catalog, workspace, sink: authority.sink,
+    userDataDir: options.userDataDir,
+    authorize: peer => authorizesDevice(peer) && remoteHostService?.authority.grantScope(peer) === 'remote'
+  })
+  authority.hooks.assertProjectChatTarget = projectChat.assertTarget
   const fleetPush = createFleetPush({
     stateDirectory: remoteStateDirectory,
     authorizesDevice,
@@ -382,7 +392,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       return route ? await route.handle(peer, request) : { error: 'fleet_unavailable' }
     }
   }
-  const remoteRoutes: AuthenticatedRemoteRoute[] = [fleetRoute, fleetPush.remoteRoute, fleetPeerRoute]
+  const remoteRoutes: AuthenticatedRemoteRoute[] = [fleetRoute, fleetPush.remoteRoute, fleetPeerRoute, ...projectChat.routes]
   const service = await createHostRuntime({
     runtime,
     stateDirectory: remoteStateDirectory,
@@ -419,6 +429,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     },
     localEndpoint: daemonLocalEndpoint({
       catalog, workspace, providers, pi, session, history, historyChannels, conversationSend, publishHint, terminal,
+      projectChat: projectChat.open,
       runs: () => pipeline.runs,
       requestRunStop,
       forkSessionWithAuthority: (request) => forkOperations!.forkSessionWithAuthority(request),

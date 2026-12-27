@@ -142,6 +142,8 @@ export async function startSessionInjectionHost(options: SessionInjectionHostOpt
       const entryRef: { current?: Held } = {}
       const injection = await prepareOrchestrationInjection({
         providerId: scope.providerId,
+        sessionTools: options.groups.for({ granted: scope.groups, providerId: scope.providerId })
+          .some(group => group.id === 'session' && group.tools.some(tool => tool.name === 'scry_session_delegate')),
         providerSessionKey: scope.providerSessionKey,
         url: server.url,
         credential,

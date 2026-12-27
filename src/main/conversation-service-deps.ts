@@ -90,6 +90,8 @@ export interface ManagedConversationStart {
   historyBudget?: import('./providers/types').ProviderRunRequest['historyBudget']
   /** Main calls this after materializing native attachments, before dispatch. */
   prepareInput: (attachments: PreparedAttachment[], restartNote?: string) => { prompt: string; inputTextHash: string }
+  /** Only the host can prove this ledger run has the session tools, after attachment preparation. */
+  projectInput?: (ledgerRunId: string) => { text: string; inputTextHash: string } | undefined
   /** Hash of the supported text/image/native settings scope frozen before launch. */
   requestHash: string
   inputTextHash: string
@@ -102,6 +104,7 @@ export interface ManagedConversationStart {
 export interface ConversationServiceDeps {
   store: ConversationStore
   readProjection?: ReadConversationProjection
+  projectCoordinator?: (rootId: string, cwd: string, ledgerRunId: string) => string | undefined
   resolveContinuationKey: (context: { providerId: ProviderId; cwd: string; agentProfileId?: string }) => Promise<string>
   supportsHistoricalInput: (providerId: ProviderId) => boolean
   /**

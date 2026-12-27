@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 import { normalizeSessionTitle, SESSION_TITLE_MAX_LENGTH } from '../shared/session-title'
 import { conversationCoverage, isUncertainTurn, planConversationContinuation, projectedTurns, type Conversation, type ConversationArchiveRef,
   type ConversationBinding, type ConversationDelegation, type ConversationDeletionResult, type ConversationItemRef, type ConversationTarget,
@@ -32,6 +33,27 @@ async function canonicalDirectory(cwd: string): Promise<string> {
   const canonical = await realpath(cwd)
   requireValue((await stat(canonical)).isDirectory(), '对话工作区不是目录')
   return canonical
+}
+
+export async function openProjectMain(ledger: ConversationLedger, cwd: string): Promise<Conversation> {
+  requireValue(isAbsolute(cwd), '项目工作区必须是绝对路径')
+  const canonical = await canonicalDirectory(cwd)
+  return ledger.admission.run('ownership', async () => {
+    const roots = [...(await ledger.loadOwnership()).values()].filter(item =>
+      item.projectMain && item.cwd === canonical && item.deletion?.status !== 'complete')
+    requireValue(roots.length <= 1, '项目主对话归属冲突')
+    const existing = roots[0]
+    if (existing) {
+      requireValue(!existing.deletion, '项目主对话正在删除')
+      requireValue(!existing.archivedAt, '对话已存档，请先恢复')
+      return structuredClone(existing)
+    }
+    const conversation = ledger.checked({
+      version: 1, id: randomUUID(), cwd: canonical, projectMain: true, revision: 0, bindings: [], turns: []
+    })
+    await ledger.persist(conversation, true)
+    return conversation
+  })
 }
 
 /** Adoption path: a seeded conversation keeps the retired native capture as read-only history. */

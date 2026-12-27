@@ -187,6 +187,7 @@ export interface Conversation {
   version: 1
   id: string
   cwd: string
+  projectMain?: true
   revision: number
   title?: string
   sideChat?: SideChatOrigin

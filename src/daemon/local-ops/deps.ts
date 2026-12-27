@@ -31,6 +31,7 @@ export interface DaemonLocalEndpointDeps {
   history: ReturnType<typeof createHistoryRuntime>
   historyChannels: Record<string, (event: unknown, ...args: never[]) => unknown>
   conversationSend: ReturnType<typeof createDaemonConversationSend>
+  projectChat?: (query: unknown) => Promise<import('../../shared/project-chat').ProjectChatSnapshot>
   publishHint: (hint: AppHint) => void
   terminal: ReturnType<typeof createDaemonTerminalService>
   runs: () => RunRegistry<ActiveRun, RunControl>

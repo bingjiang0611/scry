@@ -2,6 +2,7 @@ import type { Conversation, ConversationBinding, ConversationDeletionResult, Con
 import type { LoadedSessionTurn } from './session-history'
 import type { AgentStartRequest } from './runtime'
 import type { ProviderId } from './provider'
+import type { ProjectChatQuery, ProjectChatSnapshot } from './project-chat'
 
 export interface SideChatSummary {
   source: SideChatSource
@@ -48,6 +49,7 @@ export interface SideChatCoverage {
 export interface ConversationSummary {
   id: string
   cwd: string
+  projectMain?: true
   title: string
   revision: number
   turnCount: number
@@ -225,6 +227,7 @@ export type ConversationSendResult =
 
 export interface ConversationApi {
   create(cwd: string): Promise<ConversationSummary>
+  projectChat(request: ProjectChatQuery): Promise<ProjectChatSnapshot>
   discardEmpty(id: string): Promise<boolean>
   fork(request: ConversationForkRequest): Promise<ConversationSummary>
   previewAdoption(source: ConversationLegacySource, target?: ConversationTargetRequest): Promise<ConversationAdoptionPreview>

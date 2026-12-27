@@ -19,7 +19,7 @@ import { mapTurnRow } from './projection-mappers'
 import type { SubscribeHub } from './subscribe-hub'
 import { deviceEventPayload, deviceHintKey, deviceOutcome, deviceTurn } from './subscribe-device-fields'
 import { readSubscribedRuns } from './subscribe-active-runs'
-import { pendingDesktopApprovals, projectSubscribeSession, readSessionsSnapshot } from './subscribe-sessions'
+import { annotateProjectMains, pendingDesktopApprovals, projectSubscribeSession, readSessionsSnapshot } from './subscribe-sessions'
 import { matchesViews } from './subscribe-view-match'
 import { ORCHESTRATION_EVENT_TYPES, PROMPT_PREVIEW_MAX_CHARS, type OrchestrationEventRow, type RunProjectionRow, type SessionProjectionRow } from './types'
 
@@ -361,6 +361,7 @@ export class SubscribeEngine {
       const session = this.#sink.getSession(event.sessionKey)
       if (session && access.canReadCwd(session.cwd)) {
         result.sessionRow = projectSubscribeSession(session, access.canReadCwd, access.scope, pendingDesktopApprovals(this.#sink.handle.db))
+        annotateProjectMains(this.#sink.handle.db, [result.sessionRow])
       } else if (event.type === 'session.deleted' || event.type === 'session.withdrawn') {
         result.sessionRow = null
       }

@@ -52,6 +52,7 @@ export interface SessionLineageRecord {
 }
 
 export interface OrchestrationAuthorityHooks {
+  assertProjectChatTarget?(cwd: string, target: import('../../shared/project-chat').ProjectChatTarget): Promise<void>
   currentLogId?(): string | undefined
   /**
    * D3: record a fork or side chat that already exists natively. Absent sinks report

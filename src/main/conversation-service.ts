@@ -63,6 +63,15 @@ export class ConversationService {
     return conversationSummary(await this.deps.store.create(cwd), this.active)
   }
 
+  async openProjectMain(cwd: string): Promise<ConversationSummary> {
+    const conversation = await this.deps.store.openProjectMain(cwd)
+    const projection = this.deps.readProjection?.(conversation)
+    if (projection === null) throw new Error('找不到对话投影')
+    const summary = conversationSummary(conversation, this.active, projection)
+    if (summary.archivedAt) throw new Error('对话已存档，请先恢复')
+    return summary
+  }
+
   async discardEmpty(id: string): Promise<boolean> {
     return this.deps.store.discardEmpty(id)
   }
@@ -122,6 +131,7 @@ export class ConversationService {
         const projection = this.deps.readProjection?.(conversation)
         if (projection === null && !conversation.deletion) return []
         const summary = conversationSummary(conversation, this.active, projection)
+        if (summary.projectMain && !summary.archivedAt) return []
         // A side chat of an adopted Provider session belongs to the adopting conversation's row.
         const adopted = summary.sideChat && adoptingConversationOf(summary.sideChat.source, stored)
         return [adopted && summary.sideChat ? { ...summary, sideChat: { ...summary.sideChat, parentConversationId: adopted.id } } : summary]

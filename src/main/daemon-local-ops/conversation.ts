@@ -15,6 +15,7 @@ export const CONVERSATION_LOCAL_OPS: DaemonLocalOpTable = {
   'conversation:findSideChatCommand': { op: 'conversation', method: 'findSideChatCommand', read: true },
   'conversation:readSideChatSnapshot': { op: 'conversation', method: 'readSideChatSnapshot', read: true },
   'conversation:create': { op: 'conversation', method: 'create', read: false },
+  'conversation:projectChat': { op: 'conversation', method: 'projectChat', read: false },
   // A fresh conversation whose first send was refused before dispatch is removed so an
   // unusable empty row never remains in the sidebar.
   'conversation:discardEmpty': { op: 'conversation', method: 'discardEmpty', read: false },

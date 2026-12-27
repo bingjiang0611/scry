@@ -78,6 +78,10 @@ export function decodeConversation(value: unknown): Conversation {
   const data = object(value)
   requireValue(data.version === 1 && typeof data.id === 'string' && conversationIdPattern.test(data.id), '对话版本或 ID 无效')
   requireValue(typeof data.cwd === 'string' && isAbsolute(data.cwd), '对话工作区必须是绝对路径')
+  if (data.projectMain !== undefined) {
+    requireValue(data.projectMain === true && data.sideChat === undefined && data.delegation === undefined &&
+      data.fork === undefined && data.adoptionFingerprint === undefined, '项目主对话身份无效')
+  }
   requireValue(Number.isSafeInteger(data.revision) && Number(data.revision) >= 0, '对话 revision 无效')
   if (data.title !== undefined) requireValue(normalizeSessionTitle(data.title) === data.title, '对话名称无效')
   for (const field of ['pinnedAt', 'archivedAt']) requireValue(data[field] === undefined || (Number.isSafeInteger(data[field]) && Number(data[field]) > 0), '对话元数据时间无效')
@@ -166,6 +170,7 @@ export function decodeConversation(value: unknown): Conversation {
     if (turn.origin === 'imported') {
       items(turn.nativeItems)
       requireValue(data.sideChat === undefined, '侧聊不能包含导入的执行轮次')
+      requireValue(data.projectMain === undefined, '项目主对话不能包含导入的执行轮次')
       requireValue(turn.uncertainReason === undefined || text(turn.uncertainReason), '导入轮次的不确定说明无效')
       requireValue(turn.uncertainReason === undefined || turn.nativeItems.length === 0, '不确定轮次不能声称原生覆盖')
       requireValue((binding.nativeSessionId !== undefined && subset(turn.nativeItems, turn.items)) || (binding.historyOnly === true && turn.nativeItems.length === 0), '导入轮次的原生覆盖无效')

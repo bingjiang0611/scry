@@ -6,6 +6,7 @@ import type { SessionDiscoverPayload, SessionImportPayload } from '../host-runti
 
 interface MirroredMetadata {
   revision: number
+  projectMain?: true
   titleHash: string
   pinnedAt: number | null
   archivedAt: number | null
@@ -28,6 +29,7 @@ export function createConversationProjectionAccess(getSink: () => EventSink | un
     const prior = raw ? JSON.parse(raw) as MirroredMetadata : undefined
     const metadata: MirroredMetadata = {
       revision: conversation.revision,
+      ...(conversation.projectMain ? { projectMain: true as const } : {}),
       titleHash: sha256Hex(canonicalJson(conversation.title ?? null)),
       pinnedAt: conversation.pinnedAt ?? null,
       archivedAt: conversation.archivedAt ?? null

@@ -37,6 +37,16 @@ interface SessionsKeysetCursor {
   sessionKey: string
 }
 
+export function annotateProjectMains(db: EventSink['handle']['db'], rows: SubscribeSessionRow[]): void {
+  const keys = rows.flatMap(row => row.conversationId === row.sessionKey ? [`conversation_catalog:${row.sessionKey}`] : [])
+  if (!keys.length) return
+  const entries = db.prepare(
+    "SELECT key FROM orch_meta WHERE key IN (SELECT value FROM json_each(?)) AND CASE WHEN json_valid(value) THEN json_type(value, '$.projectMain') = 'true' END"
+  ).all(JSON.stringify(keys)) as Array<{ key: string }>
+  const mains = new Set(entries.map(row => row.key))
+  for (const row of rows) if (mains.has(`conversation_catalog:${row.sessionKey}`)) row.projectMain = true
+}
+
 function encodeSessionsCursor(cursor: SessionsKeysetCursor): string {
   return Buffer.from(JSON.stringify([cursor.archivedAt, cursor.ts, cursor.sessionKey]), 'utf8').toString('base64url')
 }
@@ -109,6 +119,7 @@ export function readSessionsSnapshot(
     visible.push(projectSubscribeSession(mapSessionRow(raw), canReadCwd, scope, pending))
   }
 
+  annotateProjectMains(db, visible)
   let total: number | 'unavailable' = 'unavailable'
   if (scope === 'local') {
     total = Number((db.prepare('SELECT COUNT(*) AS c FROM orch_p_session').get() as { c: number }).c)

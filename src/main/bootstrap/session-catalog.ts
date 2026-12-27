@@ -32,7 +32,7 @@ function ownsNativeSession(conversation: Conversation, turn: ConversationTurn, s
 
 export function createSessionCatalog({
   recentStore, projectStore, userDataDir, publishDataUpdated, unsettledRuns, getProviderRegistry,
-  forkManagedConversation, startAppRun, homeDir, resolveKnownProjectDirectory, projection, handoffCursor
+  forkManagedConversation, startAppRun, homeDir, resolveKnownProjectDirectory, projection, handoffCursor, projectCoordinator
 }: {
   recentStore: ReturnType<typeof createWorkspaceRuntime>['recentStore']
   projectStore: ReturnType<typeof createWorkspaceRuntime>['projectStore']
@@ -47,6 +47,7 @@ export function createSessionCatalog({
   resolveKnownProjectDirectory: (cwd: string) => string
   /** F: the handoff cursor reader the daemon supplies; absent in builds without an orchestration store. */
   handoffCursor?: ConversationServiceDeps['handoffCursor']
+  projectCoordinator?: ConversationServiceDeps['projectCoordinator']
   projection?: {
     read(): AppSession[] | undefined
     beforeMirrorWrite(previous: readonly AppSession[], next: readonly AppSession[]): void
@@ -174,6 +175,7 @@ export function createSessionCatalog({
     forkNative: forkManagedConversation,
     supportsHistoricalInput: (providerId) => getProviderRegistry().get(providerId).historicalContext === true,
     ...(handoffCursor === undefined ? {} : { handoffCursor }),
+    ...(projectCoordinator ? { projectCoordinator } : {}),
     legacyRotomBinding: (input) => resolveLegacyRotomBinding(input, {
       resolveLegacyRotomProfile: async (id) => {
         const profile = await legacyRotomProfiles.resolveLegacyRotomProfile(id)
