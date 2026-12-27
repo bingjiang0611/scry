@@ -19,6 +19,7 @@ import {
   measureOverlayBands,
   overlayInsets,
   overlayPadding,
+  roomiestSide,
   type OverlayInsets
 } from './overlay-room'
 
@@ -37,6 +38,35 @@ const ARROW_SIDE = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' 
 // Layout effects are the safe measurement point in the browser; the node-only unit
 // harness renders without a DOM.
 const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
+
+// Layout-shift notifications arrive after paint. A portal opened during a page
+// transition must follow the trigger in the frame that moves it.
+const trackAnchor: typeof autoUpdate = (reference, floating, update) => {
+  const moving: Promise<Animation>[] = []
+  if (reference instanceof Element) {
+    for (let node: Element | null = reference; node; node = node.parentElement) {
+      for (const animation of node.getAnimations()) {
+        const effect = animation.effect
+        if (animation.playState !== 'running' || !animation.playbackRate || !(effect instanceof KeyframeEffect) ||
+          !Number.isFinite(effect.getComputedTiming().endTime)) continue
+        if (effect.getKeyframes().some(frame => frame.transform || frame.translate || frame.scale || frame.rotate)) {
+          moving.push(animation.finished)
+        }
+      }
+    }
+  }
+  if (!moving.length) return autoUpdate(reference, floating, update)
+  let stop: (() => void) | undefined = autoUpdate(reference, floating, update, { animationFrame: true, layoutShift: false })
+  void Promise.allSettled(moving).then(() => {
+    if (!stop) return
+    stop()
+    stop = autoUpdate(reference, floating, update)
+  })
+  return () => {
+    stop?.()
+    stop = undefined
+  }
+}
 
 function anchorSpan(anchor: OverlayAnchor): { left: number; right: number } | null {
   if (!anchor) return null
@@ -131,7 +161,6 @@ export function useOverlayPosition({
   useBrowserLayoutEffect(() => {
     if (!open || !anchor) { setProvisional(null); return }
     const rect = anchor.getBoundingClientRect()
-    const align = placement.split('-')[1]
     const node = floatingNodeRef.current
     const size = { width: node?.offsetWidth ?? 0, height: node?.offsetHeight ?? 0 }
     const room = {
@@ -140,17 +169,15 @@ export function useOverlayPosition({
       right: window.innerWidth - padding.right,
       bottom: window.innerHeight - padding.bottom
     }
-    // 选边先看真实空间：贴着右缘的触发点右侧放不下卡片，猜“右侧”会把它推到窗口外。
-    const side = chooseByRoom
-      ? (room.right - rect.right >= size.width ? 'right'
-        : rect.left - room.left >= size.width ? 'left'
-        : rect.right - room.left >= room.right - rect.left ? 'right' : 'left')
-      : placement.split('-')[0]
+    const [side, align] = (chooseByRoom ? roomiestSide(rect, room, size) : placement).split('-')
+    const aligned = (start: number, end: number, length: number): number =>
+      align === 'start' ? start : align === 'end' ? end - length : (start + end - length) / 2
     const left = side === 'right' ? rect.right + offset
-      : side === 'left' ? rect.left - offset
-      : align === 'end' ? rect.right : rect.left
+      : side === 'left' ? rect.left - size.width - offset
+      : aligned(rect.left, rect.right, size.width)
     const top = side === 'bottom' ? rect.bottom + offset
-      : side === 'top' ? rect.top - offset : rect.top
+      : side === 'top' ? rect.top - size.height - offset
+      : aligned(rect.top, rect.bottom, size.height)
     // 首帧读取可能发生在库定位之前，所以临时位置本身也必须落在房间里。
     const clamp = (value: number, min: number, max: number): number => Math.min(Math.max(value, min), Math.max(min, max))
     setProvisional({
@@ -182,15 +209,12 @@ export function useOverlayPosition({
 
   const { refs, x, y, placement: resolved, middlewareData, isPositioned } = useFloating({
     open,
+    elements: { reference: open ? anchor : null },
     placement: chooseByRoom ? undefined : placement,
     strategy: 'fixed',
     middleware,
-    whileElementsMounted: autoUpdate
+    whileElementsMounted: trackAnchor
   })
-
-  useEffect(() => {
-    refs.setReference(open ? anchor : null)
-  }, [anchor, open, refs])
 
   const arrowStyles = useMemo<CSSProperties | undefined>(() => {
     if (!arrow) return undefined

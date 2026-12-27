@@ -1,8 +1,26 @@
 import { describe, expect, it } from 'vitest'
-import { OVERLAY_GUTTER, anchorInRoom, overlayInsets, overlayPadding, type OverlayBand } from './overlay-room'
+import { OVERLAY_GUTTER, anchorInRoom, overlayInsets, overlayPadding, roomiestSide, type OverlayBand } from './overlay-room'
 
 const band = (edge: 'top' | 'bottom', top: number, bottom: number, left = 0, right = 1200): OverlayBand =>
   ({ edge, top, bottom, left, right })
+
+describe('initial hover card placement', () => {
+  const room = { left: 16, top: 16, right: 784, bottom: 584 }
+  const card = { width: 340, height: 161 }
+
+  it('uses the vertical space when the focused row spans the window', () => {
+    const row = { left: 0, right: 800, top: 207, bottom: 235 }
+    expect(roomiestSide(row, room, card)).toBe('bottom')
+    expect(roomiestSide(row, { ...room, bottom: 390 }, card)).toBe('top')
+  })
+
+  it('accounts for the card size when comparing space beside and below a trigger', () => {
+    const trigger = { left: 24, right: 224, top: 100, bottom: 152 }
+    expect(roomiestSide(trigger, room, card)).toBe('bottom')
+    expect(roomiestSide(trigger, room, { width: 160, height: 80 })).toBe('right')
+    expect(roomiestSide({ ...trigger, left: 672, right: 760 }, room, card)).toBe('left')
+  })
+})
 
 describe('overlayInsets', () => {
   it('leaves the whole window when nothing is pinned', () => {

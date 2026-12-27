@@ -175,13 +175,26 @@ export async function exerciseOverlays(contents) {
   const openedAt = await read(`Number(document.getElementById('overlay-probe-host').dataset.openTime)`)
   check(openedAt >= 0 && openedAt <= 100, `Placement probes opened ${openedAt}ms into the page entrance`)
   check(await read(`getComputedStyle(document.querySelector('.main-content')).transform !== 'none'`), 'Placement check waited out the page transform')
-  const animated = await read(layout)
+  // An animation frame callback can run before the positioning callback.
+  // Sample once immediately, then after layout and before each paint.
+  const samples = await read(`new Promise(resolve => {
+    const frames = [${layout}]
+    const sample = () => observer.observe(document.body)
+    const observer = new ResizeObserver(() => {
+      observer.disconnect()
+      frames.push(${layout})
+      if (frames.length === 4) resolve(frames)
+      else requestAnimationFrame(sample)
+    })
+    requestAnimationFrame(sample)
+  })`)
   await read(`document.getElementById('probe-settle')?.remove()`)
-  for (const field of ['dialog', 'overlay', 'menu']) check(animated[field].every((value, index) => Math.abs(value - baseline[field][index]) <= 1), `${field} moved under the page transform: ${JSON.stringify({ baseline, animated })}`)
-  check(animated.menuBox.every((value, index) => Math.abs(value - baseline.menuBox[index]) <= 1), `Menu size changed under the page transform: ${JSON.stringify({ baseline: baseline.menuBox, animated: animated.menuBox })}`)
-  // A constant relative delta is not enough: it must sit one gap below the trigger edge.
-  check(Math.abs(animated.menu[1] - 8) <= 2, `Menu is not one gap below its trigger: ${JSON.stringify({ menu: animated.menu, trigger: animated.trigger })}`)
-  check(Math.abs(animated.menu[0]) <= 24, `Menu is not aligned with its trigger: ${JSON.stringify(animated.menu)}`)
+  for (const animated of samples) {
+    for (const field of ['dialog', 'overlay', 'menu']) check(animated[field].every((value, index) => Math.abs(value - baseline[field][index]) <= 1), `${field} moved under the page transform: ${JSON.stringify({ baseline, samples })}`)
+    check(animated.menuBox.every((value, index) => Math.abs(value - baseline.menuBox[index]) <= 1), `Menu size changed under the page transform: ${JSON.stringify({ baseline: baseline.menuBox, animated: animated.menuBox })}`)
+    check(Math.abs(animated.menu[1] - 8) <= 2, `Menu is not one gap below its trigger: ${JSON.stringify({ menu: animated.menu, trigger: animated.trigger })}`)
+    check(Math.abs(animated.menu[0]) <= 24, `Menu is not aligned with its trigger: ${JSON.stringify(animated.menu)}`)
+  }
   key('Escape')
   await wait(`${css('.probe-modal')} == null && ${css('.sb-session-menu')} == null`)
 
