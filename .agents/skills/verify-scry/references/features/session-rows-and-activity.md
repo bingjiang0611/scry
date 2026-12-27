@@ -22,7 +22,8 @@
 - `node scripts/session-capability-ui-smoke.mjs --overlays-only` 在切页动画中打开会话菜单。核对首次定位和随后三帧的位置、尺寸与下方 8 像素间距，同时检查窗口边缘避让、遮罩及键盘焦点。
 - 运行 `src/renderer/components/SessionRename.test.tsx` 和 `src/renderer/hooks/overlay-room.test.ts`。会话行横跨整个窗口时，卡片按自身尺寸选择上方或下方。键盘再次聚焦后，即使滚动事件紧接着到达，卡片也应留在原位。
 
-- 单测：`npx vitest run src/renderer/collaboration-model.test.ts src/renderer/components/SidebarProjects.collaboration.test.tsx src/renderer/components/SidebarLiveRow.test.tsx src/renderer/sidebar-activity.test.ts src/renderer/sidebar-activity-side-chat.test.ts src/renderer/sidebar-run-state.test.ts src/renderer/components/SidebarDrafts.test.tsx src/renderer/session-archive-effects.test.ts`
+- 协作分组用 `npx vitest run src/renderer/collaboration-model.test.ts src/renderer/components/SidebarProjects.collaboration.test.tsx` 验证。
+- 单测：`npx vitest run src/renderer/sidebar-activity.test.ts src/renderer/sidebar-activity-side-chat.test.ts src/renderer/sidebar-run-state.test.ts src/renderer/components/SidebarDrafts.test.tsx src/renderer/components/SidebarLiveRow.test.tsx src/renderer/session-archive-effects.test.ts`
 - 渲染夹具：`node scripts/session-capability-ui-smoke.mjs --sidebar-activity-only` 覆盖统一 52px、Provider/branch 顺序、分组标题光球、行无 gutter 图标、未读完成先进待查看、折叠组、FLIP、reduced-motion/forced-colors、搜索与清理；只证明组件状态与分组映射，不证明主进程落盘。
 - 动效单测：`npx vitest run src/renderer/motion.test.ts src/renderer/radius-system.test.ts src/renderer/design-system.test.ts src/renderer/components/SidebarLiveRow.test.tsx`。
 - 真实 App：`npm run build && node scripts/electron-security-smoke.mjs --dev-conversation-ownership-only`，再跑 `node scripts/electron-security-smoke.mjs --dev-unified-conversation-only` 覆盖对话管理路径。
@@ -36,6 +37,7 @@
 - 侧栏文案只是投影；以前只看「已完成」文字，实际运行还没结算，重开就回退。以 run 终态和持久索引为准。
 - 动态分组不能只按预览或时间戳猜；等待回答优先于运行中，终态失败也不能被当成「没有动态」。
 - 列表重排时点击可能落到别的行上；用真实指针点击并断言目标会话，不要只调 DOM `.click()`。
+- 只量静止时的位置会漏掉菜单滞后一帧的问题。用 `node scripts/session-capability-ui-smoke.mjs --overlays-only` 在切页时打开菜单，核对初始位置和随后三帧的间距。用 `SessionRename.test.tsx` 和 `overlay-room.test.ts` 检查整行聚焦后滚动时卡片不跳动，行离开窗口后卡片关闭。
 - 隐藏 fixture 通过不代表 IPC/持久化正确；开发版和测试实例里的侧栏还要再验。
 - 侧聊子项不能重复出现在根列表或根搜索结果里。
 - 协作折叠不能代替真实关系证据：没有父级/成员匹配的行不能硬塞进主会话；脱敏占位也不能当标题显示。 打开重命名时占位标题留空，输入有效名称后才能保存，取消不写入。

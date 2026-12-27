@@ -93,6 +93,10 @@ enum FleetEditorError: Error, Equatable {
   case invalid([FleetEditorIssue])
 }
 
+extension FleetSchedule {
+  var canEdit: Bool { state != .completed }
+}
+
 struct FleetEditorState: Equatable, Sendable {
   var scheduleId: String?
   var revision: Int?
@@ -129,7 +133,8 @@ struct FleetEditorState: Equatable, Sendable {
       }
     }
   }
-  var onceAt: Date = Date()
+  var onceAt: Date
+  private var originalOnceAt: Int64?
   var intervalCount: Int = 30
   var intervalUnit: FleetIntervalUnit = .minutes
   var intervalAnchor: Date = Date()
@@ -177,9 +182,13 @@ struct FleetEditorState: Equatable, Sendable {
     return TimeZone(identifier: current) != nil && isValidTimezoneCharacters(current) ? current : "UTC"
   }
 
-  init() {}
+  init(now: Date = Date()) {
+    let future = now.addingTimeInterval(3_600)
+    onceAt = Calendar.current.dateInterval(of: .minute, for: future)?.start ?? future
+  }
 
   init(schedule: FleetSchedule) {
+    self.init()
     scheduleId = schedule.id
     revision = schedule.revision
     let draft = schedule.draft
@@ -216,6 +225,7 @@ struct FleetEditorState: Equatable, Sendable {
     switch trigger {
     case let .once(at):
       triggerKind = .once
+      originalOnceAt = at
       onceAt = Date(timeIntervalSince1970: Double(at) / 1000)
     case let .interval(everyMs, anchorAt):
       triggerKind = .interval
@@ -283,10 +293,15 @@ struct FleetEditorState: Equatable, Sendable {
     return FleetPresentation.trigger(trigger)
   }
 
-  func validatedTrigger() -> Result<ScheduleTrigger, FleetEditorError> {
+  func validatedTrigger(now: Date = Date()) -> Result<ScheduleTrigger, FleetEditorError> {
     switch triggerKind {
     case .once:
-      return .success(.once(at: Self.milliseconds(onceAt)))
+      let at = Self.milliseconds(onceAt)
+      // A paused plan can pass its scheduled time while its title is being edited.
+      guard at == originalOnceAt || at > Self.milliseconds(now) else {
+        return .failure(.invalid([.init(field: "trigger", message: FleetCopy.onceMustBeFuture)]))
+      }
+      return .success(.once(at: at))
     case .interval:
       let everyMs: Int64
       if let original = intervalOriginalEveryMs,
@@ -441,7 +456,9 @@ struct FleetEditorState: Equatable, Sendable {
 
   // MARK: - Validation
 
-  func issues() -> [FleetEditorIssue] {
+  func issues() -> [FleetEditorIssue] { issues(for: validatedTrigger()) }
+
+  private func issues(for trigger: Result<ScheduleTrigger, FleetEditorError>) -> [FleetEditorIssue] {
     var issues: [FleetEditorIssue] = []
     let nameTrimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
     if nameTrimmed.isEmpty || nameTrimmed.count > FleetLimits.maxName || nameTrimmed.contains("\0") {
@@ -452,7 +469,7 @@ struct FleetEditorState: Equatable, Sendable {
       issues.append(.init(field: "prompt", message: "提示词不能为空，且不超过 \(FleetLimits.maxPromptBytes / 1024) KiB。"))
     }
 
-    if case let .failure(.invalid(triggerIssues)) = validatedTrigger() {
+    if case let .failure(.invalid(triggerIssues)) = trigger {
       issues.append(contentsOf: triggerIssues)
     }
 
@@ -549,10 +566,10 @@ struct FleetEditorState: Equatable, Sendable {
 
   // MARK: - Draft / patch
 
-  func validatedDraft() -> Result<ScheduleDraft, FleetEditorError> {
-    let issues = issues()
-    guard issues.isEmpty else { return .failure(.invalid(issues)) }
-    guard case let .success(trigger) = validatedTrigger() else {
+  func validatedDraft(now: Date = Date()) -> Result<ScheduleDraft, FleetEditorError> {
+    let validated = validatedTrigger(now: now)
+    let issues = issues(for: validated)
+    guard issues.isEmpty, case let .success(trigger) = validated else {
       return .failure(.invalid(issues))
     }
     let mapped = cleanedPaths()

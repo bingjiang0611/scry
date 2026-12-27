@@ -22,6 +22,10 @@ function isActiveRun(run: ScheduleRun): boolean {
   return run.status === 'pending' || run.status === 'running' || run.status === 'starting'
 }
 
+export function isStopPending(run: ScheduleRun): boolean {
+  return Boolean(run.stopReason) && (isActiveRun(run) || run.status === 'unknown')
+}
+
 export function FleetScheduleCard({
   schedule,
   history,
@@ -118,7 +122,9 @@ export function FleetScheduleCard({
             <BusyLabel busy={updating}>{copy.card.resume}</BusyLabel>
           </Button>
         )}
-        <Button size="sm" onClick={onEdit}>{copy.card.edit}</Button>
+        {schedule.state !== 'completed' && (
+          <Button size="sm" onClick={onEdit}>{copy.card.edit}</Button>
+        )}
         <Button size="sm" variant="quiet" disabled={Boolean(busy[fleetBusyKeys.create])} onClick={onDuplicate}>
           {copy.card.duplicate}
         </Button>
@@ -310,7 +316,7 @@ function FleetRunRow({
         {!active && run.status !== 'unknown' && run.endedAt !== null && <span>{copy.history.endedAt(formatDateTime(run.endedAt, copy))}</span>}
         {modelText && <span>{copy.history.model(modelText)}</span>}
         {run.stopReason && run.status === 'stopped' && <span>{copy.history.stopReasonText(copy.history.stopReasons[run.stopReason])}</span>}
-        {run.stopReason && (active || run.status === 'unknown') && <span>{copy.history.stopRequested}</span>}
+        {isStopPending(run) && <span>{copy.history.stopRequested}</span>}
         {run.queuedFromRunId && <span>{copy.history.queuedFrom(run.queuedFromRunId)}</span>}
         {run.dependencyRunId && <span>{copy.history.dependencyRun(run.dependencyRunId)}</span>}
       </div>

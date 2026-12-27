@@ -157,6 +157,18 @@ enum FleetCopy {
   static let unsupportedDetail = "请更新并完全重启 Mac 端的 Scry，再回到这里重试。"
   static let refreshFailed = "这次刷新失败，仍显示上次读取的结果。"
   static let writeBusy = "上一次操作结果尚未确认，请先重试或解除未确认操作后再操作。"
+  static let scheduleWriteConfirmed = "Mac 已确认原操作，请以刷新后的任务列表为准。"
+  static let scheduleRefreshFailed = "Mac 已确认原操作，但未能刷新任务列表。请下拉刷新。"
+  static let scheduleDeleted = "已删除定时任务"
+  static let scheduleNotDeleted = "主机未删除该定时任务"
+  static func confirmedSchedule(_ plan: FleetSchedule, patch: SchedulePatch?) -> String {
+    if plan.state == .completed {
+      return "「\(plan.name)」已结束，不会再自动运行。请在运行历史中查看执行情况。"
+    }
+    guard let patch else { return "已创建「\(plan.name)」" }
+    if !patch.isStateOnly { return "已保存「\(plan.name)」" }
+    return plan.state == .paused ? "已暂停「\(plan.name)」" : "已恢复「\(plan.name)」"
+  }
   static let writeUnknown = "未确认这次操作是否已在 Mac 上生效。不会自动重发。"
   static let writeUnknownDetail = "可以重试同一请求（会沿用同一个请求 ID，主机据此去重）；或先刷新列表核对主机实际状态，再解除等待（不重发）。"
   static let writeReleasedTitle = "已解除未确认操作"
@@ -213,6 +225,7 @@ enum FleetCopy {
 
   static let triggerPickerLabel = "重复方式"
   static let onceLabel = "运行时间"
+  static let onceMustBeFuture = "请选择晚于当前时间的运行时间。"
   static let intervalLabel = "间隔"
   static let intervalAnchorLabel = "首次基准时间"
   static let timeLabel = "时间"

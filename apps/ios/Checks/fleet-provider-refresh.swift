@@ -32,7 +32,7 @@ private final class Signal: @unchecked Sendable {
   }
 }
 
-private final class Gate: @unchecked Sendable {
+final class Gate: @unchecked Sendable {
   private let enteredSignal = Signal()
   private let releaseSignal = Signal()
 
@@ -45,7 +45,7 @@ private final class Gate: @unchecked Sendable {
   func release() { releaseSignal.signal() }
 }
 
-private final class ProviderTransport: FleetTransport, @unchecked Sendable {
+final class ProviderTransport: FleetTransport, @unchecked Sendable {
   private let lock = NSLock()
   private var responses: [() async throws -> Data] = []
   private var requests: [Data] = []
@@ -79,6 +79,12 @@ private final class ProviderTransport: FleetTransport, @unchecked Sendable {
     return requests.count
   }
 
+  func payloads() -> [Data] {
+    lock.lock()
+    defer { lock.unlock() }
+    return requests
+  }
+
   private func nextResponse(for request: Data) -> () async throws -> Data {
     lock.lock()
     defer { lock.unlock() }
@@ -107,7 +113,7 @@ private func notificationPageData(unread: Int, ids: [String], readAt: Int64? = n
   return Data("{\"notifications\":[\(items)],\"total\":\(ids.count),\"unread\":\(unread)}".utf8)
 }
 
-private func notificationReadData(ids: [String], readAt: Int64) -> Data {
+func notificationReadData(ids: [String], readAt: Int64) -> Data {
   let items = ids.map { "{\"id\":\"\($0)\",\"title\":\"\($0)\",\"readAt\":\(readAt)}" }
     .joined(separator: ",")
   return Data("{\"notifications\":[\(items)]}".utf8)
@@ -847,6 +853,7 @@ struct FleetProviderRefreshChecks {
           rebindReloadNewTransport.requestCount() == 0)
 
     await checkRunReplies(check)
+    await checkFleetWriteReceipts(check)
     print("Fleet provider refresh checks: \(failures == 0 ? "all passed" : "\(failures) failed")")
     exit(failures == 0 ? 0 : 1)
   }

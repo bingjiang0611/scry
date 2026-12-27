@@ -23,7 +23,27 @@ struct CatalogRefreshChecks {
         from: JSONSerialization.data(withJSONObject: data))
       return ConnectionCopy.analyticsCostNote(totals)
     }
+    func providerHeading(_ count: Int, truncated: Bool) throws -> String {
+      // One billing provider can span several Agents on the same gateways.
+      let rows: [[String: Any]] = (0..<count).map { index in
+        ["provider": "openai", "agent": index.isMultiple(of: 2) ? "pi" : "rotom",
+         "gateway": "gw-\(index / 2)", "turns": 1]
+      }
+      let panel: [String: Any] = [
+        "rangeDays": 7, "status": "ready", "observedAt": 1, "fromDay": "2026-12-20", "toDay": "2026-12-26",
+        "totals": ["turns": 24, "tokenKnownRows": 0, "costKnownRows": 0, "exactCostRows": 0,
+                   "estimatedCostRows": 0, "inferredCostRows": 0],
+        "byDay": [], "byModel": [], "byModelTruncated": !truncated,
+        "byProvider": rows, "byProviderTruncated": truncated
+      ]
+      let analytics = try JSONDecoder().decode(G0Transport.ToolPanelPayload.Analytics.self,
+        from: JSONSerialization.data(withJSONObject: panel))
+      return ConnectionCopy.analyticsByProvider(analytics)
+    }
     return try [
+      ("analytics.providerAtCapIsNotNecessarilyTruncated", providerHeading(12, truncated: false) == "按 Provider"),
+      ("analytics.providerTruncationCountsAgentRows", providerHeading(12, truncated: true) == "按 Provider · 已显示前 12 条"),
+      ("analytics.providerTruncationUsesActualCount", providerHeading(2, truncated: true) == "按 Provider · 已显示前 2 条"),
       ("analytics.noCostEvidence", costNote(0, estimated: 0, inferred: 0) == nil),
       ("analytics.zeroCost", costNote(1, estimated: 0, inferred: 0) == "1 条成本记录"),
       ("analytics.mixedCosts", costNote(4, estimated: 2, inferred: 1) == "4 条成本记录 · 2 条估算 · 1 条推断"),

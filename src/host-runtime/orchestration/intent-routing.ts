@@ -1,3 +1,4 @@
+import { MODEL_VALUE_MAX_CHARS } from '../../shared/runtime-input'
 import type { Conversation, ConversationDelivery } from '../../shared/conversation'
 import type { LedgerEvent } from '../../main/remote/session-ledger'
 import { canonicalJson, sha256Hex } from './canonical-json'
@@ -106,8 +107,8 @@ export function parseIntentRouting(ledgerRunId: string, detail: string | undefin
         queueBehindRunId = parsed.queueBehindRunId
       }
       if (isAgentPermissionMode(parsed.permissionMode)) permissionMode = parsed.permissionMode
-      if (typeof parsed.modelId === 'string' && parsed.modelId.length > 0 && parsed.modelId.length <= 128) modelId = parsed.modelId
-      if (typeof parsed.modelProviderId === 'string' && parsed.modelProviderId.length > 0 && parsed.modelProviderId.length <= 128) modelProviderId = parsed.modelProviderId
+      if (typeof parsed.modelId === 'string' && parsed.modelId.length > 0 && parsed.modelId.length <= MODEL_VALUE_MAX_CHARS) modelId = parsed.modelId
+      if (typeof parsed.modelProviderId === 'string' && parsed.modelProviderId.length > 0 && parsed.modelProviderId.length <= MODEL_VALUE_MAX_CHARS) modelProviderId = parsed.modelProviderId
       if (typeof parsed.effort === 'string' && parsed.effort.length > 0 && parsed.effort.length <= 64) effort = parsed.effort
     } catch {
       // Malformed routing detail is still recorded with defaults so shadow parity never throws.

@@ -150,6 +150,8 @@ export interface FleetCopy {
     label: string
     hint: string
     empty: string
+    unlisted: string
+    idLabel: string
     option: (name: string) => string
   }
   overlap: {
@@ -200,6 +202,7 @@ export interface FleetCopy {
     prompt: string
     pauseDone: (name: string) => string
     resumeDone: (name: string) => string
+    noUpcomingRun: (name: string) => string
     runResult: (name: string, status: string) => string
     runUnconfirmed: (name: string) => string
     duplicateDone: (name: string) => string
@@ -277,6 +280,7 @@ export interface FleetCopy {
     bytesExceeded: (max: number) => string
     unknownTimezone: (value: string) => string
     cronFields: string
+    onceFuture: string
     cronChars: string
     atLeastOne: (field: string) => string
     tooMany: (field: string, max: number) => string
@@ -512,6 +516,8 @@ const ZH: FleetCopy = {
     label: '依赖串联',
     hint: '选中的计划成功后，才触发本计划',
     empty: '没有其他可依赖的计划',
+    unlisted: '依赖的计划不在当前列表',
+    idLabel: '计划 ID',
     option: (name) => `依赖「${name}」`
   },
   overlap: {
@@ -570,6 +576,7 @@ const ZH: FleetCopy = {
     prompt: '提示词',
     pauseDone: (name) => `已暂停「${name}」`,
     resumeDone: (name) => `已恢复「${name}」`,
+    noUpcomingRun: (name) => `「${name}」已结束，没有下一次自动运行。仍可手动运行。`,
     runResult: (name, status) => `「${name}」手动运行 · ${status}`,
     runUnconfirmed: (name) => `无法确认「${name}」的执行结果。请先刷新运行历史，避免重复执行。`,
     duplicateDone: (name) => `已复制为「${name}」`,
@@ -653,6 +660,7 @@ const ZH: FleetCopy = {
     cancel: '取消'
   },
   validation: {
+    onceFuture: '请选择未来的运行时间。',
     required: (field) => `${field}不能为空`,
     tooLong: (field, max) => `${field}不能超过 ${max} 个字符`,
     invalid: (field) => `${field}格式无效`,
@@ -897,6 +905,8 @@ const EN: FleetCopy = {
     label: 'Dependencies',
     hint: 'This schedule runs after the selected schedules succeed',
     empty: 'No other schedule to depend on',
+    unlisted: 'Dependency outside the current list',
+    idLabel: 'Schedule ID',
     option: (name) => `Depend on “${name}”`
   },
   overlap: {
@@ -955,6 +965,7 @@ const EN: FleetCopy = {
     prompt: 'Prompt',
     pauseDone: (name) => `Paused “${name}”`,
     resumeDone: (name) => `Resumed “${name}”`,
+    noUpcomingRun: (name) => `“${name}” has ended. No automatic runs remain. You can still run it manually.`,
     runResult: (name, status) => `Manual run for “${name}” · ${status}`,
     runUnconfirmed: (name) => `The result for “${name}” is unconfirmed. Refresh run history before running it again.`,
     duplicateDone: (name) => `Duplicated as “${name}”`,
@@ -1038,6 +1049,7 @@ const EN: FleetCopy = {
     cancel: 'Cancel'
   },
   validation: {
+    onceFuture: 'Choose a run time in the future.',
     required: (field) => `${field} is required`,
     tooLong: (field, max) => `${field} must be at most ${max} characters`,
     invalid: (field) => `${field} is not valid`,

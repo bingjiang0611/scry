@@ -8,11 +8,12 @@ struct ScryRemoteApp: App {
   init() {
     let model = AppModel()
     _model = StateObject(wrappedValue: model)
+    let push = model.push
     PushAppDelegate.onToken = { token in
-      Task { @MainActor in PushRegistrationController.shared.receivedToken(token) }
+      Task { @MainActor in push.receivedToken(token) }
     }
     PushAppDelegate.onFailure = { error in
-      Task { @MainActor in PushRegistrationController.shared.receivedRegistrationFailure(error) }
+      Task { @MainActor in push.receivedRegistrationFailure(error) }
     }
     #if DEBUG
     RemoteSelfTest.runIfRequested()

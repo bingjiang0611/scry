@@ -353,8 +353,11 @@ struct ToolPanelView: View {
   @ViewBuilder private func byProvider(_ analytics: G0Transport.ToolPanelPayload.Analytics) -> some View {
     if !analytics.byProvider.isEmpty {
       VStack(alignment: .leading, spacing: 6) {
-        Text(ConnectionCopy.analyticsByProvider).font(.system(size: 11, weight: .bold)).tracking(0.6)
+        Text(ConnectionCopy.analyticsByProvider(analytics))
+          .font(.system(size: 11, weight: .bold)).tracking(0.6)
           .foregroundStyle(Palette.dim)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityAddTraits(.isHeader)
         ForEach(analytics.byProvider, id: \.identityKey) { row in
           HStack {
             VStack(alignment: .leading, spacing: 2) {

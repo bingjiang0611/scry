@@ -226,6 +226,30 @@ describe('fleet session creation through the orchestration authority', () => {
     expect(fixture.sink.listEvents().filter((event) => event.type === 'run.intent_recorded')).toHaveLength(1)
   })
 
+  it.each(['codex', 'pi', 'rotom'] as const)('checks the %s model before creating a session, preserving receipt replay', async provider => {
+    const model = 'm'.repeat(128)
+    const controls = vi.fn((context: ProviderContext) => Promise.resolve(capabilityReady(context, 'read', {
+      models: [{ model: { id: model, providerId: 'upstream' }, label: 'Test', efforts: [] }],
+      permissions: [{ id: 'full_access' as const, label: 'Full', description: 'Full' }]
+    })))
+    const capture = vi.fn()
+    const fixture = makeFixture(capture, controls)
+    const caller = remoteCaller({ permissionMode: 'full_access' })
+    const tooLong = createRequest(fixture, { model: { provider, model: model + 'x' } })
+    await expect(fixture.fleet.request(tooLong, caller)).rejects.toMatchObject({ code: 'model_unavailable' })
+    expect(fixture.fleet.createReceipt(tooLong.clientRequestId, caller).status).toBe('missing')
+    expect(fixture.sink.listEvents()).toHaveLength(0)
+    expect(controls).not.toHaveBeenCalled()
+    expect(capture).not.toHaveBeenCalled()
+    const valid = createRequest(fixture, { model: { provider, model } })
+    const { session } = await fixture.fleet.request(valid, caller)
+    expect(fixture.sink.getRun(session.activeRunId!)).toMatchObject({ modelId: model })
+    expect((await fixture.fleet.request(valid, caller)).session.activeRunId).toBe(session.activeRunId)
+    await expect(fixture.fleet.request(tooLong, caller)).rejects.toMatchObject({ code: 'command_payload_conflict' })
+    expect(capture).toHaveBeenCalledTimes(1)
+    expect(controls).toHaveBeenCalledTimes(provider === 'codex' ? 0 : 1)
+  })
+
   it.each(['rotom', 'pi'] as const)('keeps %s on its own default profile and requires explicit full access', async (provider) => {
     const controls = vi.fn((context: ProviderContext) => Promise.resolve(capabilityReady(context, 'read', {
       models: [{ model: { id: 'model-1', providerId: 'upstream-a' }, label: 'Test', efforts: [] }],
@@ -394,6 +418,16 @@ describe('fleet session creation through the orchestration authority', () => {
     expect(fixture.sink.listEvents().filter((event) => event.type === 'run.intent_recorded')).toHaveLength(1)
     expect(fixture.sink.listEvents().filter((event) => event.type === 'turn.began')).toHaveLength(1)
     expect(fixture.pumpCalls()).toBe(2)
+  })
+
+  it('refuses the 200-character storage boundary without reserving a session or dispatch receipt', async () => {
+    const fixture = makeFixture()
+    const caller = localUserCaller(fixture, { permissionMode: 'default' })
+    const request = createRequest(fixture, { model: { provider: 'codex', model: 'm'.repeat(200) } })
+    await expect(fixture.fleet.request(request, caller)).rejects.toMatchObject({ code: 'model_unavailable' })
+    expect(fixture.fleet.createReceipt(request.clientRequestId, caller).status).toBe('missing')
+    expect(fixture.sink.listEvents()).toHaveLength(0)
+    expect(fixture.pumpCalls()).toBe(0)
   })
 
   it('stores a large first-turn prompt as a durable external body and can re-query it', async () => {

@@ -474,7 +474,11 @@ enum ConnectionCopy {
   static let analyticsZeroDailyCost = "已记录日期的成本为零"
   static let analyticsNoDailyRecord = "当日无记录"
   static let analyticsDailyTokens = "每日 Token"
-  static let analyticsByProvider = "按 Provider"
+  static func analyticsByProvider(_ analytics: G0Transport.ToolPanelPayload.Analytics) -> String {
+    let title = "按 Provider"
+    guard analytics.byProviderTruncated else { return title }
+    return "\(title) · \(rowsLimited(analytics.byProvider.count))"
+  }
   static let analyticsTokenUsage = "Token 用量"
   static func analyticsTokenCoverage(_ rows: Int) -> String {
     "\(rows) 条记录提供了输入或输出 Token"

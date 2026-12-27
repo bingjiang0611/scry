@@ -515,7 +515,7 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
   ): Promise<string> {
     const providerId = choice.provider
     const modelId = choice.model
-    if (!normalizeRunSelection({ modelId }) || modelId.trim() !== modelId) {
+    if (modelId.trim() !== modelId) {
       throw new FleetSessionError('invalid_request', '模型名称无法用于首轮请求')
     }
     let controls
@@ -556,6 +556,11 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
     const provider = request.model.provider
     if (!supportedPermissionModes(provider).includes(caller.permissionMode)) {
       throw new FleetSessionError('permission_wider_than_caller', '所选 Provider 不支持当前权限，请更换 Provider 或核对宿主权限')
+    }
+    // A stored plan can exceed the launch limit. Allow an old command to replay
+    // its receipt, but reject a new invalid selection before reserving a session.
+    if (!normalizeRunSelection({ modelId: request.model.model }) && !deps.sink.getReceipt(ids.runCommandId, caller.actor)) {
+      throw new FleetSessionError('model_unavailable', '模型 ID 超出执行通道支持的长度')
     }
     const profile = provider === 'rotom' || provider === 'pi' ? `${provider}:default` : null
     let modelProviderId: string | undefined

@@ -66,13 +66,33 @@ function scheduleFixture(overrides: Partial<Schedule> = {}): Schedule {
 }
 
 function draftFor(form: FleetForm): ScheduleDraft {
-  const result = draftFromFleetForm(form, zh)
+  const result = draftFromFleetForm(form, zh, local(2026, 12, 24, 10, 0))
   expect(result.errors).toEqual({})
   if (!result.draft) throw new Error('draft missing')
   return result.draft
 }
 
 describe('fleet trigger rules', () => {
+  it('checks once at submission time and preserves an unchanged schedule when only its name changes', () => {
+    const at = local(2026, 12, 25, 9, 30)
+    const form = baseForm({ trigger: { ...baseForm().trigger, kind: 'once', onceAt: '2026-12-25T09:30' } })
+    expect(draftFromFleetForm(form, zh, at - 1).draft?.trigger).toEqual({ kind: 'once', at })
+    for (const now of [at, at + 1]) {
+      expect(draftFromFleetForm(form, zh, now)).toMatchObject({ draft: null, errors: { onceAt: '请选择未来的运行时间。' } })
+    }
+    const existing = scheduleFixture({ state: 'paused', trigger: { kind: 'once', at } })
+    const editing = fleetFormFromSchedule(existing)
+    editing.name = 'Renamed'
+    const draft = draftFromFleetForm(editing, zh, at + 1).draft
+    expect(draft && changedSchedulePatch(existing, draft)).toEqual({ name: 'Renamed' })
+    editing.trigger.onceAt = '2026-12-25T09:29'
+    expect(draftFromFleetForm(editing, en, at + 1).draft).toBeNull()
+    const copied = fleetFormFromSchedule(duplicateScheduleDraft(existing, zh))
+    expect(draftFromFleetForm(copied, zh, at + 1).draft).toBeNull()
+    copied.trigger.onceAt = '2026-12-25T09:31'
+    expect(draftFromFleetForm(copied, zh, at + 1).draft).toMatchObject({ name: 'Nightly 副本', prompt: existing.prompt })
+  })
+
   it('compiles once, interval, daily, weekly, monthly and cron presets', () => {
     expect(draftFor(baseForm({ trigger: { ...baseForm().trigger, kind: 'once', onceAt: '2026-12-25T09:30' } })).trigger)
       .toEqual({ kind: 'once', at: local(2026, 12, 25, 9, 30) })

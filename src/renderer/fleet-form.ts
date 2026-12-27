@@ -301,14 +301,17 @@ function modelFormFromChoice(choice: FleetModelChoice): FleetModelChoiceForm {
   return { provider: choice.provider, model: choice.model, effort: choice.effort ?? '' }
 }
 
-export function fleetFormFromSchedule(schedule: Schedule, fallbackTimeZone = defaultTimeZone()): FleetForm {
+export function fleetFormFromSchedule(schedule: ScheduleDraft, fallbackTimeZone = defaultTimeZone()): FleetForm {
   const workspace = schedule.workspace
   const paths = Object.entries(workspace.paths ?? {}).map(([machineId, path]) => ({ machineId, path }))
   const placement = schedule.placement
+  const trigger = triggerFormFromSchedule(schedule.trigger, fallbackTimeZone)
+  // Only an existing schedule can retain its original time on unrelated edits.
+  if (!('id' in schedule)) delete trigger.onceAtOriginalAt
   return {
     name: schedule.name,
     prompt: schedule.prompt,
-    trigger: triggerFormFromSchedule(schedule.trigger, fallbackTimeZone),
+    trigger,
     workspaceKind: workspace.kind,
     repository: workspace.kind === 'git_repo' ? workspace.repository : '',
     branch: workspace.branch ?? '',
@@ -316,7 +319,7 @@ export function fleetFormFromSchedule(schedule: Schedule, fallbackTimeZone = def
     placementMode: placement.mode,
     machineIds: placement.mode === 'auto' ? [] : [...placement.machineIds],
     machineDraft: '',
-    strict: schedule.strict,
+    strict: schedule.strict ?? false,
     preferred: modelFormFromChoice(schedule.models.preferred),
     fallbacks: schedule.models.fallbacks.map(modelFormFromChoice),
     dependsOn: [...schedule.dependsOn],
@@ -518,7 +521,13 @@ function validateModelChoice(
   return effort.length > 0 ? { provider, model, effort } : { provider, model }
 }
 
-export function draftFromFleetForm(form: FleetForm, copy: FleetCopy): FormValidation {
+export function toggleFleetDependency(form: FleetForm, id: string, checked: boolean): FleetForm {
+  const dependsOn = form.dependsOn.filter(item => item !== id)
+  if (checked) dependsOn.push(id)
+  return { ...form, dependsOn }
+}
+
+export function draftFromFleetForm(form: FleetForm, copy: FleetCopy, now = Date.now()): FormValidation {
   const errors: FleetFormErrors = {}
 
   const name = form.name.trim()
@@ -533,6 +542,10 @@ export function draftFromFleetForm(form: FleetForm, copy: FleetCopy): FormValida
 
   const triggerValidation = validateTriggerForm(form.trigger, copy)
   Object.assign(errors, triggerValidation.errors)
+  const trigger = triggerValidation.trigger
+  if (trigger?.kind === 'once' && trigger.at <= now && trigger.at !== form.trigger.onceAtOriginalAt) {
+    errors.onceAt = copy.validation.onceFuture
+  }
 
   const branch = form.branch.trim()
   if (branch.length > FLEET_BRANCH_MAX) errors.branch = copy.validation.tooLong(copy.workspace.branch, FLEET_BRANCH_MAX)

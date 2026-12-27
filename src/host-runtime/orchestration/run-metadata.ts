@@ -1,9 +1,9 @@
+import { MODEL_VALUE_MAX_CHARS } from '../../shared/runtime-input'
 import { DELEGATION_WAKE_REF_LIMIT, type RunSelectionMetadata } from './types'
 
 /** Command ids the host generates for managed delegation wakes. */
 export const DELEGATION_WAKE_COMMAND_PREFIX = 'agent-wake:delegation:'
 
-const MODEL_VALUE_MAX_CHARS = 128
 const EFFORT_MAX_CHARS = 64
 const WAKE_REF_MAX_CHARS = 512
 
