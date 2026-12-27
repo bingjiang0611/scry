@@ -66,13 +66,23 @@ extension RemoteRunStore {
     }
     return nil
   }
-  // True when the only thing keeping controls unready is a restored choice the
-  // Provider no longer offers, which re-reading cannot resolve.
-  var restoredControlsBlockSend: Bool { !restoredControlErrors.isEmpty }
+  private var currentProviderControls: G0Transport.RunProviderRef? {
+    guard providerControlsLoaded, !providerControlsLoading, providerControlsError == nil,
+          let provider = chosenProvider, provider.available,
+          let cwd = chosen?.path, providerControlsCwd == cwd else { return nil }
+    return provider
+  }
+
+  // A failed refresh needs a retry. Stale choices cannot authorize a reset,
+  // and a full-access-only list without a default requires an explicit choice.
+  var restoredControlsBlockSend: Bool {
+    guard !restoredControlErrors.isEmpty else { return false }
+    guard let provider = currentProviderControls else { return false }
+    return restoredControlErrors[.permission] == nil || Self.defaultPermission(for: provider) != nil
+  }
+
   var controlsReady: Bool {
-    guard restoredControlsError == nil, providerControlsError == nil, !providerControlsLoading,
-          providerControlsLoaded, let provider = chosenProvider, provider.available,
-          let cwd = chosen?.path, providerControlsCwd == cwd else { return false }
+    guard restoredControlsError == nil, let provider = currentProviderControls else { return false }
     if let permissions = provider.permissions {
       guard permissions.contains(where: { $0.id == permissionMode }) else { return false }
     } else if permissionMode != "default" {
@@ -188,7 +198,7 @@ extension RemoteRunStore {
   // reported defaults. A valid user choice is never touched.
   @discardableResult
   func useProviderDefaultsForRestoredControls() -> Bool {
-    guard !restoredControlErrors.isEmpty else { return false }
+    guard restoredControlsBlockSend else { return false }
     #if DEBUG
     forcedStalePermission = false
     #endif
@@ -199,7 +209,7 @@ extension RemoteRunStore {
     if restoredControlErrors[.model] != nil || restoredControlErrors[.effort] != nil {
       chooseModel(nil)
     }
-    return true
+    return controlsReady
   }
 
   func loadSessionProviderControls(providerId: String, agentProfileId: String?, cwd: String, force: Bool = false) {
@@ -249,7 +259,16 @@ extension RemoteRunStore {
     providerControlsError = nil
     providerControlsLoading = true
     #if DEBUG
-    if mockMode, let provider = chosenProvider { applyProviderControls(provider, cwd: cwd); return }
+    if mockMode, let provider = chosenProvider {
+      if failNextPreviewControlsRead {
+        failNextPreviewControlsRead = false
+        providerControlsLoading = false
+        providerControlsError = ConnectionCopy.providerControlsUnavailable
+      } else {
+        applyProviderControls(provider, cwd: cwd)
+      }
+      return
+    }
     #endif
     if providerDiscoverySupported == false, let provider = chosenProvider {
       // Preserve the negotiated legacy snapshot contract; it is not advertised

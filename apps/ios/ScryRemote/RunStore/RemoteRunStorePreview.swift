@@ -146,6 +146,16 @@ extension RemoteRunStore {
     // mock already holds a listing and the `.idle` path is never exercised.
     if ProcessInfo.processInfo.arguments.contains("-uiMockDirectoriesIdle") { directories = .idle }
     activeSessionIdentity = .opened(providerId: "codex", cwd: roots[0].path, externalSessionId: "codex-pinned-1")
+    if ProcessInfo.processInfo.arguments.contains("-uiMockRotomControlsRetry"),
+       let rotom = availableProviders.first(where: { $0.id == "rotom" }) {
+      chooseProject(roots[0])
+      chooseProvider(rotom)
+      liveExternalSessionId = "rotom-retry"
+      activeSessionIdentity = .opened(providerId: rotom.id, agentProfileId: rotom.agentProfileId,
+                                      cwd: roots[0].path, externalSessionId: "rotom-retry")
+      // Fail the foreground read after the first successful selection.
+      failNextPreviewControlsRead = true
+    }
     if ProcessInfo.processInfo.arguments.contains("-uiMockReconciledChat"), let identity = activeSessionIdentity {
       completedLiveTurns[identity] = [.init(id: "old-ledger", runId: "old-ledger", prompt: "恢复前的问题",
         attachments: [], lifecycle: .settled, output: [.init(id: 1, kind: "output", text: "恢复前的回答")],

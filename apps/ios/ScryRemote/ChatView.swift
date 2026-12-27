@@ -87,6 +87,7 @@ struct ChatView: View {
     }
 #if DEBUG
     .onAppear {
+      if scenePhase == .active, run.failNextPreviewControlsRead { run.retryProviderControls() }
       if draft.isEmpty, ProcessInfo.processInfo.arguments.contains("-uiMockSlash") { composer.wrappedValue.text = "/" }
     }
 #endif

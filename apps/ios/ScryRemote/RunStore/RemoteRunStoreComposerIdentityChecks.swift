@@ -377,6 +377,27 @@ extension RemoteRunStore {
       store.chooseProvider(catalog)
       await store.providerControlsTask?.value
       await store.commandsTask?.value
+      if id != "codex" {
+        checks.append(("providers.\(id).noImplicitPermissionReset",
+          store.requiresPermissionChoice && !store.useProviderDefaultsForRestoredControls()))
+        store.providerControlsFixture = { _, _, _ in throw URLError(.timedOut) }
+        store.retryProviderControls()
+        await store.providerControlsTask?.value
+        checks.append(("providers.\(id).failedRefreshOffersRetry",
+          store.providerControlsError != nil && !store.providerControlsLoaded &&
+          !store.restoredControlsBlockSend && !store.controlsReady))
+        var retries = 0
+        store.providerControlsFixture = { provider, cwd, requestedProfile in
+          guard provider == id, cwd == "/repo", requestedProfile == profile else { throw URLError(.badURL) }
+          retries += 1
+          return catalog
+        }
+        if !store.useProviderDefaultsForRestoredControls() { store.retryProviderControls() }
+        await store.providerControlsTask?.value
+        checks.append(("providers.\(id).retryReturnsToExplicitPermission",
+          retries == 1 && store.providerControlsError == nil && store.requiresPermissionChoice &&
+          store.permissionMode == normal.id && !store.controlsReady && store.outbox.isEmpty))
+      }
       store.choosePermission(full.id)
       let hold = CatalogTestGate()
       store.providerControlsFixture = { _, _, _ in await hold.pause(); return catalog }
@@ -394,6 +415,17 @@ extension RemoteRunStore {
       await store.providerControlsTask?.value
       checks.append(("providers.\(id).refreshBlocksRemovedPermission", store.permissionMode == full.id &&
         store.permissionSelectionIssue != nil && !store.controlsReady))
+      store.providerControlsFixture = { _, _, _ in throw URLError(.notConnectedToInternet) }
+      store.retryProviderControls()
+      await store.providerControlsTask?.value
+      checks.append(("providers.\(id).staleSnapshotCannotResetChoice",
+        store.providerControlsError != nil && !store.restoredControlsBlockSend &&
+        !store.useProviderDefaultsForRestoredControls() && store.permissionMode == full.id))
+      store.providerControlsFixture = { _, _, _ in changed }
+      store.retryProviderControls()
+      await store.providerControlsTask?.value
+      checks.append(("providers.\(id).freshSnapshotCanOfferReset",
+        store.restoredControlsBlockSend && store.permissionMode == full.id && !store.controlsReady))
       store.providersFixture = { ([changed], 1) }
       store.loadProviders(force: true)
       await store.providersTask?.value
