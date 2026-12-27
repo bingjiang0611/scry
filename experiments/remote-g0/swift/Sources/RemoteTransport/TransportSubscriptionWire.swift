@@ -111,10 +111,11 @@ extension G0Transport {
   }
 
   struct SubscriptionSessionRow: Decodable, Sendable {
-    struct Catalog: Decodable, Sendable { let nativeSessionId: String?; let preview: String? }
+    struct Catalog: Decodable, Sendable { let nativeSessionId: String?; let preview: String?; let projectCwd: String? }
     struct Outcome: Decodable, Sendable { let value: String? }
     let sessionKey: String
     let conversationId: String?
+    let projectMain: Bool?
     let cwd: String
     let provider: String?
     let profile: String?
@@ -130,10 +131,11 @@ extension G0Transport {
 
     var reference: RunSessionRef {
       RunSessionRef(sessionId: sessionKey,
-        externalSessionId: catalog == nil && conversationId == nil ? sessionKey : catalog?.nativeSessionId,
+        externalSessionId: catalog == nil && conversationId == nil && projectMain != true ? sessionKey : catalog?.nativeSessionId,
         providerId: provider ?? "legacy_unknown", agentProfileId: profile, cwd: cwd,
         label: title ?? catalog?.preview ?? "", ts: ts, pinnedAt: pinnedAt, isActive: activeRunId != nil,
-        archivedAt: archivedAt, lastRunOutcome: lastRunOutcome?.value, needsDesktopApproval: needsDesktopApproval)
+        archivedAt: archivedAt, lastRunOutcome: lastRunOutcome?.value, needsDesktopApproval: needsDesktopApproval,
+        projectCwd: catalog?.projectCwd, projectMain: projectMain, conversationId: conversationId)
     }
   }
 
@@ -171,7 +173,8 @@ extension G0Transport {
       guard state == "recorded" || state == "dispatched", let provider else { return nil }
       let remote = origin == "remote"
       let requests = questions ?? []
-      return LiveRun(origin: remote ? "remote" : "mac", runId: remote ? runId : (traceRunId ?? runId),
+      let controlID = remote || origin == "agent" ? runId : (traceRunId ?? runId)
+      return LiveRun(origin: remote ? "remote" : "mac", runId: controlID,
         providerId: provider, agentProfileId: profile, cwd: cwd, externalSessionId: externalSessionId,
         prompt: promptPreview ?? "", state: stopState == "requested" ? "stopping" : requests.isEmpty ? "running" : "waiting",
         questions: requests)
