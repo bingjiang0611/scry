@@ -355,6 +355,9 @@ describe('prepareWorkspace with real Git', { timeout: 15_000 }, () => {
     expect(preparedMain.worktreeKind).toBe('main')
     expect(service.store.isPreparedWorktree(cwd)).toBe(false)
     expect(service.store.isPreparedTarget(cwd)).toBe(true)
+    const preparedAt = (await service.store.get(preparedMain.operationId))!.operation.startedAt
+    expect(service.store.isPreparedTarget(cwd, preparedAt - 1)).toBe(true)
+    expect(service.store.isPreparedTarget(cwd, preparedAt)).toBe(false)
     expect(service.preparedWorkspaceSource(cwd)).toBeUndefined()
     const runtime = createWorkspaceRuntime({
       appUserDataDir: userData, loadSessions: () => [],

@@ -300,13 +300,14 @@ export class ScStore {
   }
 
   // Exact canonical target proven by a completed prepare journal; grants only this directory.
-  isPreparedTarget(canonical: string): boolean {
+  isPreparedTarget(canonical: string, after?: number): boolean {
     for (const record of this.records.values()) {
       if (record.operation.action !== 'prepareWorkspace') continue
       const journal = record.intent.workspace
       if (journal?.prepared?.cwd === canonical && journal.prepared.repositoryId !== record.operation.repositoryId &&
         journal.plan.cwd === canonical &&
-        ['prepared', 'start_requested', 'registered'].includes(journal.phase)) return true
+        ['prepared', 'start_requested', 'registered'].includes(journal.phase) &&
+        (after === undefined || record.operation.startedAt > after)) return true
     }
     return false
   }

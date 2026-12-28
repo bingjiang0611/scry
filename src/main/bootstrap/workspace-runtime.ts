@@ -10,8 +10,8 @@ export function createWorkspaceRuntime(deps: {
   loadSessions: () => Array<{ cwd?: string; projectCwd?: string }>
   /** Exact run directory proven by a prepare journal; hidden from projects and browse roots. */
   isPreparedWorktree?: (canonical: string) => boolean
-  /** Exact prepared target proven by a prepare journal; authorizes sessions but stays out of projects. */
-  isPreparedTarget?: (canonical: string) => boolean
+  /** Exact prepared target proven by a prepare journal; authorizes sessions but stays out of projects. `after` rejects journals older than a project removal. */
+  isPreparedTarget?: (canonical: string, after?: number) => boolean
 }) {
   const homeDir = homedir()
   const homeFileAccess = new HomeFileAccess(homeDir)
@@ -21,8 +21,9 @@ export function createWorkspaceRuntime(deps: {
   const projectStore = () => projectStoreInstance ??= createProjectStore(deps.appUserDataDir)
   const isUnboundChat = (cwd: string): boolean => isUnboundChatDirectory(deps.appUserDataDir, cwd)
   const isPreparedTarget = (canonical: string): boolean => {
-    const prepared = deps.isPreparedTarget ? deps.isPreparedTarget(canonical) : deps.isPreparedWorktree?.(canonical) === true
-    return prepared && !projectStore().load().some(project => project.cwd === canonical && project.removedAt)
+    if (!deps.isPreparedTarget) return deps.isPreparedWorktree?.(canonical) === true
+    const removedAt = projectStore().load().find(project => project.cwd === canonical && project.removedAt)?.removedAt
+    return deps.isPreparedTarget(canonical, removedAt)
   }
   const rememberProject = (cwd: string): void => {
     const canonical = canonicalExistingDirectory(cwd)

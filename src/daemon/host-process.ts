@@ -91,12 +91,12 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
 
   let loadSessions = (): Array<{ cwd?: string }> => []
   let isPreparedWorktree: (cwd: string) => boolean = () => false
-  let isPreparedTarget: (cwd: string) => boolean = () => false
+  let isPreparedTarget: (cwd: string, after?: number) => boolean = () => false
   const workspace = createWorkspaceRuntime({
     appUserDataDir: options.userDataDir,
     loadSessions: () => loadSessions(),
     isPreparedWorktree: cwd => isPreparedWorktree(cwd),
-    isPreparedTarget: cwd => isPreparedTarget(cwd)
+    isPreparedTarget: (cwd, after) => isPreparedTarget(cwd, after)
   })
   // 启动时缓存本机 Pi 单价，供历史轮次估算费用。
   rememberPiCatalogPrices(workspace.homeDir)
@@ -213,7 +213,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     registeredWorkspaceRun: (runId, cwd) => pipeline.runs.get(runId)?.state.cwd === cwd
   })
   isPreparedWorktree = cwd => sourceControl.store.isPreparedWorktree(cwd)
-  isPreparedTarget = cwd => sourceControl.store.isPreparedTarget(cwd)
+  isPreparedTarget = (cwd, after) => sourceControl.store.isPreparedTarget(cwd, after)
 
   const rewind = createHostRewind({
     userDataDir: options.userDataDir,

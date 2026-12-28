@@ -99,10 +99,11 @@ describe('managed worktree directory grants', () => {
     const main = join(root, 'repo')
     const sibling = join(root, 'sibling')
     for (const directory of [main, sibling]) mkdirSync(directory, { recursive: true })
+    let freshPrepare = false
     const runtime = createWorkspaceRuntime({
       appUserDataDir: userData, loadSessions: () => [],
       isPreparedWorktree: () => false,
-      isPreparedTarget: (canonical) => canonical === realpathSync(main)
+      isPreparedTarget: (canonical, after) => canonical === realpathSync(main) && (after === undefined || freshPrepare)
     })
 
     expect(runtime.resolveKnownProjectDirectory(main)).toBe(realpathSync(main))
@@ -115,5 +116,9 @@ describe('managed worktree directory grants', () => {
     runtime.projectStore().remove(main)
     expect(() => runtime.resolveKnownProjectDirectory(main)).toThrow('尚未通过 Scry 目录选择器授权')
     expect(() => runtime.resolveRemoteProjectDirectory(main)).toThrow('工作目录不在 Scry 已授权项目内')
+
+    freshPrepare = true
+    expect(runtime.resolveKnownProjectDirectory(main)).toBe(realpathSync(main))
+    expect(runtime.resolveRemoteProjectDirectory(main)).toBe(realpathSync(main))
   })
 })
