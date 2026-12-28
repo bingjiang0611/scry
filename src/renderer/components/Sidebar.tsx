@@ -230,8 +230,11 @@ export const Sidebar = memo(function Sidebar({
     persistSidebarView(next, browserStorage())
     setViewState(next)
   }, [])
-  const hasWorkbenchNav = Boolean(onAnalytics || onQuota || onMachines || onSkills || onMcp || onMetaPrompts)
-  const workbenchHasActivePage = Boolean(analyticsActive || quotaActive || machinesActive || metaPromptsActive)
+  const hasWorkbenchNav = Boolean(onAnalytics || onQuota || onMachines || onSkills || onMcp || onMetaPrompts || onFleet)
+  const workbenchHasActivePage = Boolean(analyticsActive || quotaActive || machinesActive || metaPromptsActive || fleetActive)
+  const fleetBadge = fleetUnread !== null && fleetUnread > 0
+    ? { text: fleetUnread > 99 ? fleetCopy.nav.badgeCap : String(fleetUnread), label: fleetCopy.nav.unread(fleetUnread) }
+    : undefined
   const [workbenchOpen, setWorkbenchOpen] = useState(workbenchHasActivePage)
   useEffect(() => {
     if (workbenchHasActivePage) setWorkbenchOpen(true)
@@ -501,24 +504,8 @@ export const Sidebar = memo(function Sidebar({
         </div>
       )}
 
-      {(hasWorkbenchNav || onSettings || onFleet) && (
+      {(hasWorkbenchNav || onSettings) && (
         <div className="sb-footer">
-          {onFleet && (
-            <button
-              type="button"
-              className={`sb-fleet-entry${fleetActive ? ' is-active' : ''}`}
-              aria-current={fleetActive ? 'page' : undefined}
-              onClick={() => { tooltip.hide(); onFleet() }}
-            >
-              <Icon name="clock" />
-              <span className="sb-fleet-entry-label">{fleetCopy.nav.label}</span>
-              {fleetUnread !== null && fleetUnread > 0 && (
-                <span className="sb-fleet-badge" aria-label={fleetCopy.nav.unread(fleetUnread)}>
-                  {fleetUnread > 99 ? fleetCopy.nav.badgeCap : fleetUnread}
-                </span>
-              )}
-            </button>
-          )}
           {hasWorkbenchNav && (
             <div className="sb-workbench-drawer" data-open={workbenchExpanded ? 'true' : undefined}>
               <div className="sb-workbench-drawer-inner" {...(!workbenchExpanded ? { inert: '' } : {})}>
@@ -528,6 +515,7 @@ export const Sidebar = memo(function Sidebar({
                   onMachines={onMachines} machinesActive={machinesActive}
                   onSkills={onSkills} onMcp={onMcp}
                   onMetaPrompts={onMetaPrompts} metaPromptsActive={metaPromptsActive}
+                  onFleet={onFleet} fleetActive={fleetActive} fleetLabel={fleetCopy.nav.label} fleetBadge={fleetBadge}
                 />
               </div>
             </div>
