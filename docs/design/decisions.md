@@ -345,3 +345,7 @@ Agent 额度页和顶栏浮层的百分比、积分直接显示数值，不再�
 会话协作面板新增根切换列表：当前树之外，同时列出其他进行中的协作与最近 5 个已结束的协作（带最终状态）。有活跃任务时不再隐藏已完成的委派；默认仍优先展示活跃根，用户切换后钉住所选根，新活跃根进入「其他进行中的协作」。标题任务数继续只统计当前树未结束的受管任务，停止按钮只停止当前树，不会跨根停止。daemon 的 `SessionCollaboration` 用 `roots` 替换只含活跃根的 `activeRoots`，并会穿过同会话唤醒 run 继续遍历其新发起的委派；唤醒轮次与仍在停止中的子任务会让根保持活跃，且不增加任务数或触发重复停止。设计说明见 [collaboration-roots.md](collaboration-roots.md)。
 
 通过 `src/daemon/session-messaging.test.ts`、`src/renderer/session-messaging-header.test.tsx`、`collaboration-model.test.ts`、`SidebarProjects.collaboration.test.tsx`、类型检查和设计审计验证；真实 App 外观未单独截图验证。
+
+## 侧栏「会话 / 调度」分区与完整子对话入口（2026-12-28）
+
+侧栏顶部用 `Tabs` 原语分「会话 / 调度」。会话分区保留原有按项目/按动态两视图，改用同一行 `Segmented` 风格的轻量切换（保留 `.sb-activity-toggle` 与旧存储键），同一组会话与选中上下文不因切换丢失。调度分区按执行机分组列出项目和固定主对话的工作线程，复用宿主 `projectChat` 返回的真实任务与现有打开项目/子对话路径；项目名、箭头、`+` 是三个独立入口，分别打开主对话、只展开/收起线程、创建普通会话。线程行只在宿主给出 `conversationId` 且快照身份匹配时可点，点击后打开现有完整会话视图而不是摘要；右侧 Agents 面板、返回主对话和再委派历史继续由现有协作模型提供，查看本身不发消息、不触发运行或授予操作权限。顶部与视图状态分别持久化到 `scry.sidebar-tab.v1` / `scry.sidebar-view.v1`。验证：`SidebarScheduling.test.tsx`、`sidebar-view.test.ts`、`project-chat.test.ts`、renderer 渲染测试和隔离 test 实例；未验证真实 Provider 的远端子对话流式输出。

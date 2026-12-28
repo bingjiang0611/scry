@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { ProjectChatTarget } from '@shared/project-chat'
+import type { ProjectChatTarget, ProjectChatTask } from '@shared/project-chat'
 import { animatePaneChange } from '../pane-motion'
 import { RemotePromptQueueStore } from '../remote-prompt-queue'
 import { bindRemoteProject, remoteWorkbenchKey } from './remote-draft-owner'
@@ -33,9 +33,9 @@ export function useRemoteWorkbench({ view, surfacePane }: {
     viewedConnection?.state === 'connected'
   )
   const { connectionId, cwd, generation } = remoteTarget ?? {}
-  const onProjectTargetChange = useCallback((target?: ProjectChatTarget) => {
+  const onProjectTargetChange = useCallback((target?: ProjectChatTarget, task?: ProjectChatTask) => {
     if (!connectionId || !cwd || generation === undefined) return
-    setRemoteTarget(current => bindRemoteProject(current, { connectionId, cwd, generation }, target))
+    setRemoteTarget(current => bindRemoteProject(current, { connectionId, cwd, generation }, target, task))
   }, [connectionId, cwd, generation])
   const remoteSurfaceKey = remoteWorkbenchKey(remoteTarget, remoteAdoptedSession)
   const remoteSurfaces = useSessionRightSurfaces(remoteSurfaceKey ?? 'remote:none', remoteTarget?.cwd ?? null, 'scry.remote-session-right-surfaces.v1')

@@ -1,4 +1,4 @@
-import type { ProjectChatTarget } from '@shared/project-chat'
+import type { ProjectChatTarget, ProjectChatTask } from '@shared/project-chat'
 import type { RemoteTarget } from '../app-types'
 import { updateComposerDraft, type ComposerDraft } from '../composer-drafts'
 import { remoteDraftKey } from '../components/RemoteChatShared'
@@ -14,14 +14,22 @@ export type MetaPromptTarget = {
 export function bindRemoteProject(
   current: RemoteTarget | null,
   owner: Pick<RemoteTarget, 'generation' | 'connectionId' | 'cwd'>,
-  target?: ProjectChatTarget
+  target?: ProjectChatTarget,
+  task?: ProjectChatTask
 ): RemoteTarget | null {
   if (!current?.projectMain || current.generation !== owner.generation ||
       current.connectionId !== owner.connectionId || current.cwd !== owner.cwd) return current
   const projectChat = target?.rootId && target.conversationId ? target : undefined
+  const projectTask = target
+    ? projectChat && projectChat.conversationId !== projectChat.rootId ? task : undefined
+    : current.projectTask
   if (current.projectChat?.rootId === projectChat?.rootId &&
-      current.projectChat?.conversationId === projectChat?.conversationId) return current
-  return { ...current, projectChat }
+      current.projectChat?.conversationId === projectChat?.conversationId &&
+      current.projectTask?.taskId === projectTask?.taskId &&
+      current.projectTask?.parentRunId === projectTask?.parentRunId &&
+      current.projectTask?.conversationId === projectTask?.conversationId) return current
+  const { projectTask: _previous, ...rest } = current
+  return { ...rest, projectChat, ...(projectTask ? { projectTask } : {}) }
 }
 
 export function remoteWorkbenchKey(remote: RemoteTarget | null, adoptedSession?: string): string | null {

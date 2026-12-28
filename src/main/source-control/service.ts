@@ -225,7 +225,7 @@ export class SourceControlService {
    * authorized source for the host lifetime; it is not persisted and never guesses.
    */
   private rememberPreparedWorkspaceSource(sourceCwd: string, targetCwd: string): void {
-    if (sourceCwd === targetCwd) return
+    if (sourceCwd === targetCwd || !this.store.isPreparedWorktree(targetCwd)) return
     const sources = this.preparedSources.get(targetCwd) ?? new Set<string>()
     sources.add(sourceCwd)
     this.preparedSources.set(targetCwd, sources)
