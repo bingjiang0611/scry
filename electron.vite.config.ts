@@ -17,7 +17,10 @@ export default defineConfig({
       __SCRY_APP_VERSION__: JSON.stringify(appVersion)
     },
     plugins: [externalizeDepsPlugin()],
+    // Compact the host scripts without renaming functions or rewriting expressions.
+    esbuild: { minifyIdentifiers: false, minifySyntax: false, minifyWhitespace: true },
     build: {
+      minify: 'esbuild',
       rollupOptions: { input: {
         index: resolve('src/main/index.ts'),
         // The daemon runs on the same Electron binary with ELECTRON_RUN_AS_NODE=1,
