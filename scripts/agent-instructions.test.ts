@@ -111,12 +111,13 @@ describe('canonical agent instructions', () => {
     }
   })
 
-  it('keeps relative links and anchors valid across agent instructions, verify-scry and core guides', () => {
+  it('keeps relative links and anchors valid across agent instructions, skills and core guides', () => {
     const guides = readdirSync(resolve(root, 'docs/agent'))
       .filter(name => name.endsWith('.md') && !name.startsWith('source-comment-audit'))
       .sort()
       .map(name => resolve(root, 'docs/agent', name))
-    const files = [resolve(root, '.agents/AGENTS.md'), resolve(root, '.agents/skills/verify-scry/SKILL.md'), ...guides]
+    const skills = trackedSkillNames().map(name => resolve(root, '.agents/skills', name, 'SKILL.md'))
+    const files = [resolve(root, '.agents/AGENTS.md'), ...skills, ...guides]
     const cache = new Map<string, Set<string>>()
     const anchorsFor = (file: string) => {
       let anchors = cache.get(file)
@@ -131,7 +132,7 @@ describe('canonical agent instructions', () => {
     for (const file of files) {
       const content = readFileSync(file, 'utf8')
       for (const [index, line] of content.split(/\r?\n/).entries()) {
-        if (/(?:~|\$HOME|\/Users\/[^/]+|\/home\/[^/]+)\/\.agents\/skills\/[^/]+\/SKILL\.md/.test(line)) {
+        if (/(?:~|\$HOME|\$\{HOME\}|\/Users\/[^/]+|\/home\/[^/]+)\/\.agents\/skills\/[^/]+\/SKILL\.md/.test(line)) {
           broken.push(`${file}:${index + 1} -> link to a tracked skill or document the external prerequisite without a local path`)
         }
       }
