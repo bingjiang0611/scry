@@ -205,6 +205,23 @@ describe('createDelegateTargetResolver', () => {
     expect(contexts).toEqual([{ providerId: 'pi', cwd: CWD, agentProfileId: PI_PROFILE }])
   })
 
+  it('keeps a resumed thread at its admitted mode even when the parent could authorize more', async () => {
+    const { resolveTarget } = resolver({
+      catalogs: { codex: { models: [model('m', 'upstream', { isDefault: true })],
+        permissions: [permission('default'), permission('full_access')] } }
+    })
+    const request = input({ callerProvider: 'codex', callerProfile: null })
+    const followup = { ...request, threadPermission: 'default' as const }
+    expect(await resolveTarget(followup)).toMatchObject({ ok: true, target: { permissionMode: 'default' } })
+    expect(await resolveTarget(request)).toMatchObject({ ok: true, target: { permissionMode: 'full_access' } })
+    expect(await resolveTarget({ ...request, callerMode: 'default', threadPermission: 'full_access' }))
+      .toMatchObject({ ok: false, code: 'permission_mode_escalation_denied' })
+    const removed = resolver({ catalogs: { codex: {
+      models: [model('m', 'upstream', { isDefault: true })], permissions: [permission('full_access')]
+    } } })
+    expect(await removed.resolveTarget(followup)).toMatchObject({ ok: false })
+  })
+
   it('inherits the parent selection for a same-Provider Rotom caller with no stored profile', async () => {
     const { resolveTarget } = resolver({
       parentDetail: { modelId: 'parent-model', modelProviderId: 'upstream-a', effort: 'medium' },

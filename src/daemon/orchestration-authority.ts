@@ -18,8 +18,11 @@ import { AuthorityEngine } from '../host-runtime/orchestration/authority-engine'
 import { createConversationOrdinalResolver } from '../host-runtime/orchestration/conversation-ordinal-lookup'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
 import { lookupBoundSessionKey } from '../host-runtime/orchestration/native-session-bindings'
+import { readBoundNativeSession } from '../host-runtime/orchestration/provider-session-records'
+import { sha256Hex } from '../host-runtime/orchestration/canonical-json'
+import { isProjectFollowup } from '../host-runtime/orchestration/run-metadata'
 import { observePiTaskStatus } from '../main/pi-task-status-store'
-import { OrchestrationStoreError } from '../host-runtime/orchestration/types'
+import { isPeerActor, OrchestrationStoreError } from '../host-runtime/orchestration/types'
 import type { LegacyLedgerPlan } from '../host-runtime/orchestration/legacy-import'
 import { createAuthorityLedgerStore } from './orchestration-authority-ledger'
 import { runAuthorityStartupSequence } from './orchestration-authority-startup'
@@ -58,7 +61,7 @@ import { TERMINAL_RUN_LIFECYCLES } from '../host-runtime/orchestration/run-trans
 import { DELEGATION_WAKE_PREFIX, parseRefKey } from './session-delegation-model'
 import { isAgentWake, verifiedWakePrompt } from './agent-wake'
 import { sessionQueueBlocksDispatch } from './orchestration-dispatch-queue'
-import { recheckDelegatedFirstRunBeforeDispatch } from '../host-runtime/orchestration/orchestrator-session-delegation'
+import { recheckDelegatedRunBeforeDispatch } from '../host-runtime/orchestration/orchestrator-session-delegation'
 import { createRunIdMappings } from './orchestration-canonical-run-ids'
 import { warmShellEnv } from '../main/claude-locate'
 
@@ -233,14 +236,14 @@ function buildAuthorityRuntime<
     (db.prepare('SELECT first_run_id AS runId FROM orch_p_delegation')
       .all() as Array<{ runId: string }>).map((row) => row.runId)
   )
-  const wakeBaselineKey = (firstRunId: string): string => `delegation-wake:${firstRunId}`
-  // The delegation command id and the child session lineage are durable after the parent session
-  // (and its delegation row) is deleted, so a delegated first run stays identifiable across restarts.
-  const isDelegatedFirstRun = (runId: string): boolean => {
+  const wakeBaselineKey = (taskId: string): string => `delegation-wake:${taskId}`
+  // Follow-ups keep the original child lineage. Their own durable command identifies the
+  // process-local baseline even when the parent session and its reservation have been deleted.
+  const isDelegatedTaskRun = (runId: string): boolean => {
     const run = db.prepare('SELECT session_key AS sessionKey, intent_command_id AS commandId FROM orch_p_run WHERE run_id = ?')
       .get(runId) as { sessionKey: string | null; commandId: string | null } | undefined
     if (!run) return false
-    if ((run.commandId ?? '').startsWith('session-delegation-complete:')) return true
+    if (isProjectFollowup(run.commandId) || (run.commandId ?? '').startsWith('session-delegation-complete:')) return true
     if (!run.sessionKey) return false
     const session = db.prepare('SELECT lineage FROM orch_p_session WHERE session_key = ?')
       .get(run.sessionKey) as { lineage: string | null } | undefined
@@ -269,7 +272,7 @@ function buildAuthorityRuntime<
   const isPersistableTrustBaseline = (runId: string): boolean => {
     if (runId.startsWith('delegation-wake:') || lostDelegationBaselines.has(runId)) return false
     if (db.prepare('SELECT 1 FROM orch_p_delegation WHERE first_run_id = ?').get(runId)) return false
-    return !isDelegatedFirstRun(runId)
+    return !isDelegatedTaskRun(runId)
   }
   const trustBaselineStore: AuthorityTrustBaselineStore = {
     load: (runId): AuthorityTrustBaselineLoad => {
@@ -393,6 +396,13 @@ function buildAuthorityRuntime<
       }
     }
   }
+  const parentDelegationIds = (parentRunId: string): string[] => {
+    const first = db.prepare('SELECT first_run_id AS runId FROM orch_p_delegation WHERE parent_run_id = ?')
+      .all(parentRunId) as Array<{ runId: string }>
+    const children = db.prepare("SELECT run_id AS runId, intent_command_id AS commandId FROM orch_p_run WHERE parent_run_id = ? AND origin = 'agent'")
+      .all(parentRunId) as Array<{ runId: string; commandId: string | null }>
+    return [...first, ...children.filter(row => isProjectFollowup(row.commandId))].map(row => row.runId)
+  }
   // Managed wakes deliver delegation results to the parent session. Their authorization-time
   // baseline was captured for that parent identity when each referenced delegation was accepted,
   // so a wake must prove every referenced delegation's baseline rather than capture a fresh one.
@@ -421,21 +431,20 @@ function buildAuthorityRuntime<
       }
     }
     if (taskIds.length === 0 && row.parentRunId) {
-      const rows = db.prepare('SELECT first_run_id AS runId FROM orch_p_delegation WHERE parent_run_id = ?')
-        .all(row.parentRunId) as Array<{ runId: string }>
-      for (const delegation of rows) add(delegation.runId)
+      for (const id of parentDelegationIds(row.parentRunId)) add(id)
     }
     return taskIds
   }
   const prepareTrustBaseline: DaemonOrchestrationAuthority['prepareTrustGate'] = (runId, provider, cwd, options) => {
     if (options?.authorizationRunId) {
+      if (isDelegatedTaskRun(runId)) return
       return trustGate.copyAuthorizationBaseline(options.authorizationRunId, runId, provider, cwd)
     }
     const delegation = db.prepare('SELECT parent_run_id AS parentRunId FROM orch_p_delegation WHERE first_run_id = ?')
       .get(runId) as { parentRunId: string } | undefined
     // A delegation row deleted before its baseline was captured (e.g. the parent session was
     // deleted) must never mint a fresh snapshot as the authorization-time baseline.
-    if (!delegation && isDelegatedFirstRun(runId)) return
+    if (!delegation && isDelegatedTaskRun(runId)) return
     if (lostDelegationBaselines.has(runId)) {
       // The startup marker covers the delegation instance that predates this process. A fresh
       // acceptance (capture enabled) after that delegation and its child run were deleted reuses
@@ -556,8 +565,9 @@ function buildAuthorityRuntime<
     return run === undefined
   }
   const canReclaimWakeBaseline = (state: TrackedDelegationBaseline): boolean => {
-    const delegation = db.prepare('SELECT stage FROM orch_p_delegation WHERE first_run_id = ?')
-      .get(state.taskId) as { stage: string } | undefined
+    // A follow-up owns its result, but the original reservation owns the thread.
+    const delegation = db.prepare('SELECT stage FROM orch_p_delegation WHERE child_session_key = ? AND parent_session_key = ?')
+      .get(state.childSessionKey, state.parentSessionKey) as { stage: string } | undefined
     if (!delegation || delegation.stage === 'failed') return !hasLiveWakeReferencing(state)
     if (state.resultConsumed) return !hasLiveWakeReferencing(state)
     return false
@@ -606,20 +616,36 @@ function buildAuthorityRuntime<
       }
       if (payload.redacted === true) continue
       switch (row.type) {
+        case 'run.intent_recorded':
         case 'session.delegated': {
-          const taskId = payload.firstRunId
-          const parentSessionKey = payload.parentSessionKey
-          const childSessionKey = payload.childSessionKey
+          const followup = row.type === 'run.intent_recorded'
+          if (followup) {
+            const runId = row.runId
+            if (!runId) break
+            if (pendingPersistedBaselines.has(runId)) associatePersistedBaseline(runId, row.sessionKey)
+            if (gateLocal(runId) && row.sessionKey) trackLocalBaseline(runId, true)
+            if ((row.commandId ?? '').startsWith(DELEGATION_WAKE_PREFIX)) {
+              const tasks = wakeTaskIds(payload.delegationRefs)
+              const fallback = !tasks?.length && typeof payload.parentRunId === 'string'
+                ? parentDelegationIds(payload.parentRunId) : []
+              wakeTaskRefs.set(runId, new Set(tasks?.length ? tasks : fallback))
+            }
+            if (!isProjectFollowup(row.commandId) || payload.origin !== 'agent') break
+          }
+          const taskId = followup ? row.runId : payload.firstRunId
+          const childSessionKey = followup ? row.sessionKey : payload.childSessionKey
           const parentRunId = payload.parentRunId
           const target = payload.target as { providerId?: unknown } | undefined
-          const providerId = typeof target?.providerId === 'string' ? target.providerId : ''
-          if (typeof taskId !== 'string' || typeof parentSessionKey !== 'string' || typeof childSessionKey !== 'string' || typeof parentRunId !== 'string') break
+          const providerId = followup ? payload.provider : target?.providerId
+          if (typeof taskId !== 'string' || typeof childSessionKey !== 'string' || typeof parentRunId !== 'string') break
           const parent = db.prepare(
-            `SELECT COALESCE(r.provider, s.provider) AS provider
+            `SELECT r.session_key AS sessionKey, COALESCE(r.provider, s.provider) AS provider
                FROM orch_p_run r LEFT JOIN orch_p_session s ON s.session_key = r.session_key
               WHERE r.run_id = ?`
-          ).get(parentRunId) as { provider: string | null } | undefined
-          const firstPending = isTrustGatedProvider(providerId)
+          ).get(parentRunId) as { sessionKey: string | null; provider: string | null } | undefined
+          const parentSessionKey = followup ? parent?.sessionKey : payload.parentSessionKey
+          if (typeof parentSessionKey !== 'string') break
+          const firstPending = typeof providerId === 'string' && isTrustGatedProvider(providerId)
           const wakePending = parent?.provider ? isTrustGatedProvider(parent.provider) : true
           const previousState = trackedDelegations.get(taskId)
           if (!firstPending && !wakePending && !previousState) break
@@ -677,29 +703,6 @@ function buildAuthorityRuntime<
           if (!state) break
           state.resultConsumed = true
           maybeReclaimDelegationBaseline(parsed.taskId)
-          break
-        }
-        case 'run.intent_recorded': {
-          const runId = row.runId
-          if (!runId) break
-          if (pendingPersistedBaselines.has(runId)) {
-            associatePersistedBaseline(runId, typeof row.sessionKey === 'string' ? row.sessionKey : null)
-          }
-          if (gateLocal(runId) && typeof row.sessionKey === 'string') {
-            trackLocalBaseline(runId, true)
-          }
-          if ((row.commandId ?? '').startsWith(DELEGATION_WAKE_PREFIX)) {
-            let tasks = wakeTaskIds(payload.delegationRefs)
-            if (!tasks || tasks.length === 0) {
-              const parentRunId = typeof payload.parentRunId === 'string' ? payload.parentRunId : ''
-              const rows = parentRunId
-                ? db.prepare('SELECT first_run_id AS taskId FROM orch_p_delegation WHERE parent_run_id = ?')
-                  .all(parentRunId) as Array<{ taskId: string }>
-                : []
-              tasks = rows.map((item) => item.taskId)
-            }
-            wakeTaskRefs.set(runId, new Set(tasks))
-          }
           break
         }
         case 'run.queue_edited': {
@@ -967,7 +970,14 @@ function buildAuthorityRuntime<
         ledgerToCanonical.delete(input.runId)
         return { ok: false, action: 'fail', reason: 'invalid_wake_target' }
       }
-      const delegatedBlocker = recheckDelegatedFirstRunBeforeDispatch(sink.readView(), canonicalRunId)
+      const delegatedBlocker = recheckDelegatedRunBeforeDispatch(sink.readView(), canonicalRunId, (run, parent) => {
+        if (isPeerActor(parent.ownerActor) && !input.isPeerAuthorized(parent.ownerActor.slice(5))) return false
+        const bound = run.sessionKey ? readBoundNativeSession(db, run.sessionKey) : undefined
+        return !!bound && !routing.isConversationRun && !!input.detail && run.body?.sha256 === sha256Hex(input.detail) &&
+          routing.provider === run.provider && routing.profile === run.profile && routing.cwd === run.cwd &&
+          routing.permissionMode === run.permissionMode && routing.sessionKey === bound.nativeSessionId &&
+          bound.provider === run.provider && bound.profile === (run.profile ?? '') && bound.cwd === run.cwd
+      })
       if (delegatedBlocker) {
         const current = sink.getRun(canonicalRunId)
         if (current && !isTerminalRunLifecycle(current.lifecycle)) {

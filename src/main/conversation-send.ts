@@ -281,7 +281,7 @@ export async function sendConversationMessage(
         projectInput: (ledgerRunId: string) => {
           if (preparedPrompt === undefined || dispatched) return
           let text: string | undefined
-          try { text = coordinator(conversation.id, conversation.cwd, ledgerRunId) }
+          try { text = coordinator(conversation.id, conversation.cwd, ledgerRunId, prompt) }
           catch { return } // An unavailable status view cannot block ordinary input or supply a partial note.
           if (!text) return
           const outgoing = withRestartNote(preparedPrompt, text)

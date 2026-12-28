@@ -1,3 +1,4 @@
+import { checkProjectThread, findProjectThread, followupCommandId, followupReceipt, projectFollowupCommand } from './project-followup'
 import { dirname } from 'node:path'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { uuidFromSha256 } from '../shared/deterministic-uuid'
@@ -34,6 +35,8 @@ export interface SessionDelegateTargetResolverInput {
   callerRunId: string
   request: SessionDelegateRequest
   callerMode: AgentPermissionMode
+  /** Supplied only from the host's original delegation, never from MCP arguments. */
+  threadPermission?: AgentPermissionMode
   callerSession: { sessionKey: string; provider: string | null; profile: string | null; cwd: string | null }
   callerRun: { runId: string; provider: string | null; profile: string | null; cwd: string | null }
 }
@@ -83,6 +86,7 @@ export function delegationIntentDigest(request: SessionDelegateRequest): string 
   return sha256Hex(canonicalJson({
     version: 1,
     tool: 'scry_session_delegate',
+    ...(request.continueThread ? { continueThread: request.continueThread } : {}),
     taskSha256: sha256Hex(request.task),
     title: request.title ?? null,
     providerId: request.providerId ?? null,
@@ -115,6 +119,10 @@ function requestProblem(request: SessionDelegateRequest): string | null {
     if (request.model.providerId !== undefined && (typeof request.model.providerId !== 'string' || request.model.providerId.length === 0 || request.model.providerId.length > SESSION_DELEGATION_LIMITS.modelIdChars)) return '目标模型上游无效'
   }
   if (request.effort !== undefined && (typeof request.effort !== 'string' || request.effort.length === 0 || request.effort.length > SESSION_DELEGATION_LIMITS.effortChars)) return '目标 effort 无效'
+  if (request.continueThread !== undefined) {
+    if (typeof request.continueThread !== 'string' || !/^[a-f0-9]{32}$/.test(request.continueThread)) return '续派引用无效'
+    if (request.providerId || request.agentProfileId || request.model || request.effort) return '续派必须使用原线程的执行配置'
+  }
   if (request.mode !== undefined && request.mode !== 'async' && request.mode !== 'wait') return 'mode 必须是 async 或 wait'
   return null
 }
@@ -202,12 +210,17 @@ export function resolveDelegationIdentity(
   return { ok: true, providerId, profile: target, sameProfile: providerId === callerProvider && target === source }
 }
 
+export function availableTargetModes(supported: readonly AgentPermissionMode[], pinned?: AgentPermissionMode) {
+  return pinned ? supported.filter(mode => mode === pinned) : supported
+}
+
 export function resolveDelegateTargetFallback(input: {
   sink: EventSink
   caller: AgentCallerIdentity
   callerRun: NonNullable<ReturnType<EventSink['getRun']>>
   callerSession: NonNullable<ReturnType<EventSink['getSession']>>
   request: SessionDelegateRequest
+  threadPermission?: AgentPermissionMode
   workspaceKeyFor?: (cwd: string | null) => string
 }): SessionDelegateTargetResolution {
   const { sink, callerRun, callerSession, request } = input
@@ -217,7 +230,7 @@ export function resolveDelegateTargetFallback(input: {
   const identity = resolveDelegationIdentity(request, callerProvider, callerProfile)
   if (!identity.ok) return identity
   const { providerId, profile, sameProfile } = identity
-  const supported = supportedPermissionModes(providerId)
+  const supported = availableTargetModes(supportedPermissionModes(providerId), input.threadPermission)
   const permission = permissionWithinCaller(callerMode, supported, { callerProvider, targetProvider: providerId })
   if (!permission.ok) {
     return {
@@ -226,7 +239,7 @@ export function resolveDelegateTargetFallback(input: {
       availablePermissionModes: permission.supported
     }
   }
-  const inherited = sameProfile ? parentSelection(sink, callerRun.runId) : {}
+  const inherited = sameProfile && !input.threadPermission ? parentSelection(sink, callerRun.runId) : {}
   const model = request.model ?? inherited.model
   const effort = request.effort ?? inherited.effort
   const cwd = callerSession.cwd
@@ -369,19 +382,46 @@ export async function acceptSessionDelegate(
     }
     return rowResult(sink, existing.delegationId, delegationAcceptanceSeq(sink, existing) ?? 0) ?? rejected('invalid_request', '委派记录不可用')
   }
+  const root = context.session.sessionKey
+  const reservation = delegationReservation(root, normalized.clientRequestId)
+  const followupId = followupCommandId(reservation.firstRunId, intentSha256)
+  const replay = () => followupReceipt(sink, reservation.firstRunId, followupId, normalized.clientRequestId, root, context.callerRunId)
+  const prior = replay()
+  if (prior) return prior
+  const token = normalized.continueThread
+  const lookup = () => token && context.run.cwd ? findProjectThread(sink, root, context.run.cwd, context.callerRunId, token) : undefined
+  const thread = lookup()
+  const unavailable = () => rejected('target_not_allowed', '原线程不可续派，请核对进度与授权。未创建新线程。')
+  if (token && (!thread || !deps.conversationStore || !deps.prepareTrustGate)) return unavailable()
+  const selection = thread ? {
+    ...normalized, providerId: thread.target.providerId, agentProfileId: thread.target.agentProfileId ?? undefined,
+    model: thread.target.model, effort: thread.target.effort
+  } : normalized
+  const threadPermission = thread?.target.permissionMode
+  let verifiedThread = false
   let resolution: SessionDelegateTargetResolution
   try {
     resolution = deps.resolveTarget
       ? await deps.resolveTarget({
-          caller: input.caller, callerRunId: context.callerRunId, request: normalized, callerMode: context.mode,
-          callerSession: context.session, callerRun: context.run
+          caller: input.caller, callerRunId: context.callerRunId, request: selection, callerMode: context.mode,
+          callerSession: context.session, callerRun: context.run, threadPermission
         })
       : resolveDelegateTargetFallback({
           sink, caller: input.caller, callerRun: context.run, callerSession: context.session,
-          request: normalized, workspaceKeyFor: deps.workspaceKeyFor
+          request: selection, workspaceKeyFor: deps.workspaceKeyFor, threadPermission
         })
+    if (thread && deps.conversationStore && resolution.ok) {
+      verifiedThread = await checkProjectThread(deps.conversationStore(), thread, resolution.target)
+    }
   } catch (error) {
+    if (thread) return replay() ?? unavailable()
     return rejected('provider_unavailable', error instanceof Error ? error.message : '目标 Provider 不可用')
+  }
+  // A faster retry may have committed and advanced the child while either
+  // asynchronous read was in progress. Its receipt wins over stale validation.
+  if (thread) {
+    const winner = replay()
+    if (winner) return winner
   }
   if (!resolution.ok) {
     return rejected(resolution.code, resolution.message, {
@@ -394,62 +434,69 @@ export async function acceptSessionDelegate(
   if (target.cwd !== context.session.cwd || target.cwd !== context.run.cwd || target.workspaceKey !== context.workspaceKey) {
     return rejected('target_workspace_mismatch', '委派目标必须在发起会话的同一工作区')
   }
-  const hop = (context.run.hop ?? input.caller.hop) + 1
+  const callerHop = context.run.hop ?? input.caller.hop
+  const hop = callerHop + 1
   if (hop > SESSION_MESSAGING_LIMITS.maxHop) {
     return rejected('hop_limit_exceeded', `跳数 ${hop} 超过上限 ${SESSION_MESSAGING_LIMITS.maxHop}`)
   }
-  const reservation = delegationReservation(context.session.sessionKey, normalized.clientRequestId)
-  const body = prepareAcceptanceBody(sink, normalized.task)
-  const taskSha256 = body.sha256
-  const at = deps.now()
-  const payload = {
-    delegationId: reservation.delegationId,
-    parentSessionKey: context.session.sessionKey,
-    parentRunId: context.callerRunId,
-    callerActor: `agent:${input.caller.providerSessionKey}`,
-    clientRequestId: normalized.clientRequestId,
-    intentSha256,
-    childSessionKey: reservation.childSessionKey,
-    firstRunId: reservation.firstRunId,
-    title,
-    taskSha256,
-    body,
-    target,
-    callerPermissionMode: context.mode,
-    hop
+  const actor = `agent:${input.caller.providerSessionKey}` as const
+  const agent = {
+    sessionKey: root, providerSessionKey: input.caller.providerSessionKey, runId: context.callerRunId,
+    hop: callerHop, grantId: context.run.grantId ?? '', permissionMode: context.mode, workspaceKey: context.workspaceKey
   }
-  const payloadSha256 = sha256Hex(canonicalJson(payload))
-  const baseCommandId = delegationCommandId(context.session.sessionKey, normalized.clientRequestId)
-  let commandId: string
-  try {
-    // Another request may have won during target resolution, possibly under a rotated actor.
-    const winner = deps.resolveTarget ? sink.getDelegationByClientRequest(payload.parentSessionKey, payload.clientRequestId) : undefined
-    const receiptActor = winner?.callerActor ?? payload.callerActor
-    commandId = sink.getReceipt(baseCommandId, receiptActor)?.status === 'rejected'
-      ? nextCommandAttempt(sink, baseCommandId, payloadSha256, receiptActor).commandId
-      : baseCommandId
-  } catch {
-    discardUnreferencedExternalBody(sink, body)
-    return rejected('orchestration_unavailable', '委派受理回执不可读')
-  }
-  const command = {
-    type: 'session.delegate',
-    commandId,
-    actor: payload.callerActor,
-    scope: 'system',
-    at,
-    payload,
-    payloadSha256,
-    agent: {
-      sessionKey: context.session.sessionKey,
-      providerSessionKey: input.caller.providerSessionKey,
-      runId: context.callerRunId,
-      hop: context.run.hop ?? input.caller.hop,
-      grantId: context.run.grantId ?? '',
-      permissionMode: context.mode,
-      workspaceKey: context.workspaceKey
+  let command: OrchestrationCommand
+  let body: PreparedBody
+  if (thread) {
+    if (!verifiedThread || sink.getDelegationByClientRequest(root, normalized.clientRequestId) || !lookup()) return unavailable()
+    const followup = projectFollowupCommand(thread, followupId, reservation.firstRunId, normalized,
+      { actor, agent, at: deps.now() }, text => prepareAcceptanceBody(sink, text))
+    command = followup
+    body = followup.payload.body
+  } else {
+    const at = deps.now()
+    body = prepareAcceptanceBody(sink, normalized.task)
+    const taskSha256 = body.sha256
+    const payload = {
+      delegationId: reservation.delegationId,
+      parentSessionKey: context.session.sessionKey,
+      parentRunId: context.callerRunId,
+      callerActor: actor,
+      clientRequestId: normalized.clientRequestId,
+      intentSha256,
+      childSessionKey: reservation.childSessionKey,
+      firstRunId: reservation.firstRunId,
+      title,
+      taskSha256,
+      body,
+      target,
+      callerPermissionMode: context.mode,
+      hop
     }
-  } as unknown as OrchestrationCommand
+    const payloadSha256 = sha256Hex(canonicalJson(payload))
+    const baseCommandId = delegationCommandId(context.session.sessionKey, normalized.clientRequestId)
+    let commandId: string
+    try {
+      // Another request may have won during target resolution, possibly under a rotated actor.
+      const winner = deps.resolveTarget ? sink.getDelegationByClientRequest(payload.parentSessionKey, payload.clientRequestId) : undefined
+      const receiptActor = winner?.callerActor ?? payload.callerActor
+      commandId = sink.getReceipt(baseCommandId, receiptActor)?.status === 'rejected'
+        ? nextCommandAttempt(sink, baseCommandId, payloadSha256, receiptActor).commandId
+        : baseCommandId
+    } catch {
+      discardUnreferencedExternalBody(sink, body)
+      return rejected('orchestration_unavailable', '委派受理回执不可读')
+    }
+    command = {
+      type: 'session.delegate',
+      commandId,
+      actor: payload.callerActor,
+      scope: 'system',
+      at,
+      payload,
+      payloadSha256,
+      agent
+    } as OrchestrationCommand
+  }
   // Capture the acceptance-time baseline before the commit so an indeterminate write followed by an
   // idempotent retry cannot defer capture until later configuration drift. Delegation baselines
   // stay process-local (persist: false) and never survive a restart as a forged snapshot.
@@ -466,7 +513,7 @@ export async function acceptSessionDelegate(
   }
   let decision: ReturnType<EventSink['execute']>
   try {
-    decision = sink.execute(command)
+    decision = thread ? sink.execute(command, { requireExternalBodyDurable: true }) : sink.execute(command)
   } catch (error) {
     const code = error && typeof error === 'object' && 'code' in error ? String((error as { code: unknown }).code) : undefined
     // A retryable or explicitly classified store error proves the commit rolled back. Unknown
@@ -497,6 +544,7 @@ export async function acceptSessionDelegate(
     return rejected(mapped as SessionDelegateErrorCode, typeof result.message === 'string' ? result.message : reason)
   }
   const seq = decision.receipt.resultSeq ?? 0
+  if (thread) return replay() ?? rejected('orchestration_unavailable', '续派已受理，回执不可读，请勿重复派发')
   const accepted = rowResult(sink, reservation.delegationId, seq)
   if (accepted) {
     // Acceptance already captured the target's MCP baseline; completion may only reuse it.

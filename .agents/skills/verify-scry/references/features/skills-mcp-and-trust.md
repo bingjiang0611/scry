@@ -15,6 +15,7 @@
 
 ## 怎么验证
 
+- 项目续派在 `orchestration-authority-trust-lifecycle.test.ts` 覆盖受理与派发之间撤权、设备解绑、原生会话切换、消息关闭、接管和重启。确认未向 Provider 投递，丢失原授权时不重新签发。
 - 单测：`npx vitest run src/renderer/components/CapabilitiesModal.test.tsx src/renderer/skill-load-evidence.test.ts src/renderer/hooks/useIntegrations.capabilities.test.ts src/main/normalize-skill-evidence.test.ts src/main/mcp-config.test.ts src/main/mcp-executable-fingerprint.test.ts src/main/mcp-execution-trust-config.test.ts src/main/codex-hook-trust.test.ts src/main/opencode-plugin-trust.test.ts src/main/bootstrap/mcp-trust-early-startup.test.ts src/daemon/host-process-trust-gate.test.ts src/daemon/orchestration-trust-gate.test.ts src/daemon/orchestration-authority-delegation.test.ts`
 - 真实 App/IPC：`npm run build && node scripts/electron-security-smoke.mjs --dev-unified-conversation-only`，并用临时 cwd 放项目 Skill/MCP 配置，核对清单来自 Provider 真实发现。
 - 核对副作用：项目 MCP 修改后 Provider 会话配置确实变化；MCP 测试/认证后的状态持久化，重启仍正确；失败不写成成功。

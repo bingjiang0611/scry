@@ -1,5 +1,5 @@
 import type { CapabilityEnvelope, ProviderContext, ProviderDescriptor } from '../shared/provider'
-import type { AgentModelOption, AgentPermissionMode, AgentRunControlCatalog } from '../shared/runtime'
+import type { AgentModelOption, AgentRunControlCatalog } from '../shared/runtime'
 import { isAgentPermissionMode } from '../shared/runtime-types'
 import { permissionEscalationMessage, permissionWithinCaller, supportedPermissionModes } from '../shared/permission-policy'
 import { runtimeProviderForProviderId } from '../shared/runtime-provider'
@@ -7,6 +7,7 @@ import { profileProviderId, type PiAgentProfile } from '../main/pi-agent-profile
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import type { SessionDelegateTarget, SessionDelegateTargetModel } from '../shared/session-delegation'
 import {
+  availableTargetModes,
   parentSelection,
   resolveDelegationIdentity,
   type SessionDelegateDeps,
@@ -139,7 +140,7 @@ export function createDelegateTargetResolver(
     const catalog = envelope.data
 
     const catalogModes = catalog.permissions.map((option) => option.id).filter(isAgentPermissionMode)
-    const supported: readonly AgentPermissionMode[] = catalogModes.length > 0 ? catalogModes : supportedPermissionModes(providerId)
+    const supported = availableTargetModes(catalogModes.length > 0 ? catalogModes : supportedPermissionModes(providerId), input.threadPermission)
     if (supported.length === 0) return unavailable(`目标 Provider "${providerId}" 没有可证明的权限档位`)
     const permission = permissionWithinCaller(callerMode, supported, { callerProvider, targetProvider: providerId })
     if (!permission.ok) {
@@ -152,8 +153,8 @@ export function createDelegateTargetResolver(
     }
 
     const choice = chooseModelAndEffort(catalog, request.model, request.effort, {
-      sameProfile,
-      inherited: parentSelection(sink, input.callerRunId)
+      sameProfile: sameProfile && !input.threadPermission,
+      inherited: input.threadPermission ? {} : parentSelection(sink, input.callerRunId)
     })
     if (!choice.ok) return choice
 

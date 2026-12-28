@@ -160,57 +160,63 @@ function sessionMessageCommands(authority: () => SessionMessagingAuthority | und
         if (waitMode) {
           reservation = reserveDelegationWaiter(current.sink, accepted.taskId, accepted.parentRunId, accepted.parentRunId)
         }
-        const { delegationId } = delegationReservation(caller.sessionKey, request.clientRequestId)
-        let completed: Awaited<ReturnType<typeof completeDelegation>> | undefined
-        let completionError: unknown
-        try {
-          completed = await completeDelegation(current.sink, delegationId, {
-            expectedAcceptanceSeq: accepted.seq,
-            pump: () => current.pump?.(),
-            workspaceKeyFor: workspaceKeyForCwd,
-            prepareTrustGate,
-            ...(current.conversationStore ? { conversationStore: current.conversationStore } : {})
-          })
-        } catch (error) {
-          completionError = error
-        }
-        // Deleting and re-accepting the same request reuses its task ID. Only the acceptance
-        // sequence identifies which creation and eventual wake this caller is waiting for.
-        const expired = () => ({ ...accepted, stage: 'failed' as const, failureReason: '原委派记录已失效，无法继续跟踪此任务' })
-        if (completed?.outcome === 'failed' && !completed.delegation) return expired()
-        let delegation = completed?.delegation
-        try {
-          const latest = current.sink.getDelegation(delegationId)
-          if (!latest || delegationAcceptanceSeq(current.sink, latest) !== accepted.seq) return expired()
-          delegation = latest
-        } catch { /* a temporary read error cannot invalidate the last confirmed stage */ }
-        if (delegation && delegation.stage !== 'accepted') {
-          response = {
-            ...accepted,
-            stage: delegation.stage,
-            ...(delegation.failureReason ? { failureReason: delegation.failureReason } : {})
+        if (request.continueThread) {
+          // The resumed thread already exists and its next run was committed atomically.
+          current.pump?.()
+          if (!waitMode) return response
+        } else {
+          const { delegationId } = delegationReservation(caller.sessionKey, request.clientRequestId)
+          let completed: Awaited<ReturnType<typeof completeDelegation>> | undefined
+          let completionError: unknown
+          try {
+            completed = await completeDelegation(current.sink, delegationId, {
+              expectedAcceptanceSeq: accepted.seq,
+              pump: () => current.pump?.(),
+              workspaceKeyFor: workspaceKeyForCwd,
+              prepareTrustGate,
+              ...(current.conversationStore ? { conversationStore: current.conversationStore } : {})
+            })
+          } catch (error) {
+            completionError = error
           }
-        }
-        if (!waitMode || response.stage === 'failed') return response
-        if (response.stage === 'accepted') {
-          // A transient creation retry leaves the accepted task without a run to wait on. Release
-          // the reserved waiter before handing off to async delivery so a recovered child's
-          // result still queues a wake instead of being suppressed by a stale waiter.
-          releaseReservation()
-          syncDeliveriesSafely()
-          return {
-            ...response,
-            wait: { stage: 'accepted', timedOut: false, next: 'async', reason: 'creation_pending' }
+          // Deleting and re-accepting the same request reuses its task ID. Only the acceptance
+          // sequence identifies which creation and eventual wake this caller is waiting for.
+          const expired = () => ({ ...accepted, stage: 'failed' as const, failureReason: '原委派记录已失效，无法继续跟踪此任务' })
+          if (completed?.outcome === 'failed' && !completed.delegation) return expired()
+          let delegation = completed?.delegation
+          try {
+            const latest = current.sink.getDelegation(delegationId)
+            if (!latest || delegationAcceptanceSeq(current.sink, latest) !== accepted.seq) return expired()
+            delegation = latest
+          } catch { /* a temporary read error cannot invalidate the last confirmed stage */ }
+          if (delegation && delegation.stage !== 'accepted') {
+            response = {
+              ...accepted,
+              stage: delegation.stage,
+              ...(delegation.failureReason ? { failureReason: delegation.failureReason } : {})
+            }
           }
-        }
-        if (completionError) {
-          releaseReservation()
-          syncDeliveriesSafely()
-          return {
-            ...response,
-            waitError: {
-              code: 'orchestration_unavailable',
-              message: completionError instanceof Error ? completionError.message : 'delegation_completion_unavailable'
+          if (!waitMode || response.stage === 'failed') return response
+          if (response.stage === 'accepted') {
+            // A transient creation retry leaves the accepted task without a run to wait on. Release
+            // the reserved waiter before handing off to async delivery so a recovered child's
+            // result still queues a wake instead of being suppressed by a stale waiter.
+            releaseReservation()
+            syncDeliveriesSafely()
+            return {
+              ...response,
+              wait: { stage: 'accepted', timedOut: false, next: 'async', reason: 'creation_pending' }
+            }
+          }
+          if (completionError) {
+            releaseReservation()
+            syncDeliveriesSafely()
+            return {
+              ...response,
+              waitError: {
+                code: 'orchestration_unavailable',
+                message: completionError instanceof Error ? completionError.message : 'delegation_completion_unavailable'
+              }
             }
           }
         }

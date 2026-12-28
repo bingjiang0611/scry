@@ -14,7 +14,8 @@ import { AuthorityMcpTrustGate } from './orchestration-trust-gate'
 import { acceptSessionDelegate, delegationReservation } from './session-delegation'
 import { submitAgentWake } from './agent-wake'
 import { cancelWakeRun } from './session-delegation-model'
-import { buildWakeRecords } from './session-delegation-delivery'
+import { buildWakeRecords, readDelegationTask, syncDelegationDeliveriesForParent } from './session-delegation-delivery'
+import { submitCommand, toggleMessaging } from './message-approval'
 
 const roots: string[] = []
 
@@ -81,16 +82,20 @@ function pendingRunStart(sink: EventSink, runId: string): string {
   return (JSON.parse(row!.payload) as { body: { inline: string } }).body.inline
 }
 
-function dispatchRun(authority: DaemonOrchestrationAuthority, runId: string): void {
-  const detail = pendingRunStart(authority.sink, runId)
-  expect(authority.hooks.beforeDispatch({
+function checkDispatch(authority: DaemonOrchestrationAuthority, runId: string, detail = pendingRunStart(authority.sink, runId),
+  isPeerAuthorized: (peer: string) => boolean = () => true) {
+  return authority.hooks.beforeDispatch({
     runId,
     detail,
     grantScope: 'local',
-    isPeerAuthorized: () => true,
+    isPeerAuthorized,
     authorizeWorkspace: (cwd) => cwd,
     isProviderAuthenticating: () => false
-  })).toEqual({ ok: true })
+  })
+}
+
+function dispatchRun(authority: DaemonOrchestrationAuthority, runId: string): void {
+  expect(checkDispatch(authority, runId)).toEqual({ ok: true })
 }
 
 function settleRun(sink: EventSink, runId: string): void {
@@ -167,6 +172,135 @@ async function completeDelegationCreate(
   expect(row).toBeDefined()
   expect(await authority.hooks.createDelegation!({ effectId: row!.effectId, payload: row!.payload, attempts: 0 })).toBe('done')
 }
+
+async function projectFollowup(authority: DaemonOrchestrationAuthority, cwd: string, peer?: string) {
+  const { sink } = authority
+  const target = { provider: 'codex', profile: null, cwd }
+  const identity = { sessionKey: 'parent', providerSessionKey: 'p-parent', runId: 'parent-run-id', hop: 0, grantId: '' }
+  execCommand(sink, 'session.create', 'project', { ...target, sessionKey: 'parent', conversationId: 'parent' })
+  bindNativeSession(sink, { ...target, sessionId: 'native-parent' }, 'parent')
+  if (peer) sink.authorizeActor(`peer:${peer}`)
+  const start = (runId: string) => execCommand(sink, 'run.submit', runId, {
+    ...target, sessionKey: 'parent', runId, claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'full_access'
+  }, peer ? `peer:${peer}` : 'user:local', peer ? 'remote' : 'local')
+  start(identity.runId)
+  const first = await acceptDelegation(authority, 'initial')
+  await completeDelegationCreate(authority, first.delegationId)
+  const { childSessionKey, grantId, target: original } = sink.getDelegation(first.delegationId)!
+  dispatchRun(authority, first.taskId)
+  bindNativeSession(sink, { ...target, sessionId: 'native-child' }, childSessionKey)
+  settleRun(sink, first.taskId)
+  expect(readDelegationTask(sink, { caller: identity, taskId: first.taskId })).toMatchObject({ confirmed: true })
+  settleRun(sink, identity.runId)
+  const caller = { ...identity, runId: 'current-parent' }
+  start(caller.runId)
+  const follow = (runId: string) => {
+    const command = submitCommand(sink, {
+      runId, identity: caller, permissionMode: original.permissionMode, target,
+      request: { targetSessionKey: childSessionKey, message: 'Continue the task', clientRequestId: runId },
+      targetWorkspaceKey: original.workspaceKey, callerWorkspaceKey: original.workspaceKey,
+      grantId: grantId!, at: Date.now()
+    })
+    authority.prepareTrustGate(runId, target.provider, cwd, { persist: false, wakeParent: target })
+    expect(sink.execute({ ...command, commandId: `project-followup:${sha256Hex(runId)}` }).kind).toBe('accepted')
+    expect(JSON.parse(pendingRunStart(sink, runId))).toMatchObject({ resume: 'native-child' })
+  }
+  const taskId = 'new-task'
+  follow(taskId)
+  return { taskId, caller, childSessionKey, grantId, target, start, follow }
+}
+
+it.each(['revoke', 'disable', 'archive', 'takeover', 'rebind', 'changed-detail', 'parent-takeover', 'missing-source', 'unpair'] as const)(
+  'project follow-up refuses a pending start after %s and records no delivery',
+  async change => {
+    const { userDataDir, workspace } = fixtureRoot('project-followup')
+    const authority = await openAuthority(userDataDir)
+    try {
+      const { sink } = authority
+      const peer = change === 'unpair' ? 'a'.repeat(64) : undefined
+      const { taskId, caller, childSessionKey, grantId, target, start } = await projectFollowup(authority, workspace, peer)
+      if (change === 'revoke') {
+        execCommand(sink, 'session_message.revoke', 'revoke', { grantId })
+        execCommand(sink, 'session_message.grant', 'replacement', { callerSessionKey: 'parent', targetSessionKey: childSessionKey })
+      } else if (change === 'disable') toggleMessaging(sink, Date.now(), childSessionKey, false)
+      else if (change === 'archive') execCommand(sink, 'session.archive', 'archive-child', { sessionKey: childSessionKey })
+      else if (change === 'takeover') {
+        execCommand(sink, 'run.submit', 'takeover', {
+          ...target, sessionKey: childSessionKey, runId: 'takeover', claimMode: 'queued', permissionMode: 'full_access'
+        })
+      } else if (change === 'rebind') bindNativeSession(sink, { ...target, sessionId: 'other-child' }, childSessionKey)
+      else if (change === 'missing-source') {
+        sink.handle.db.prepare("UPDATE orch_p_session SET lineage=json_remove(lineage,'$.source') WHERE session_key=?")
+          .run(childSessionKey)
+      } else if (change === 'parent-takeover') {
+        settleRun(sink, caller.runId)
+        start('next-parent')
+        settleRun(sink, 'next-parent')
+      }
+      const detail = pendingRunStart(sink, taskId)
+      const body = change === 'changed-detail' ? detail.replace('Continue the task', 'Other task') : detail
+      expect(checkDispatch(authority, taskId, body, candidate => candidate !== peer))
+        .toMatchObject({ ok: false, action: 'fail' })
+      expect(sink.getRun(taskId)?.lifecycle).toBe('cancelled')
+      expect(sink.getTurnByRunId(taskId)?.delivery).toBe('not_sent')
+      expect(sink.listEvents().some(event => event.runId === taskId && event.type === 'run.dispatched')).toBe(false)
+    } finally {
+      await authority.close()
+    }
+  }
+)
+
+it('project follow-up keeps the wake baseline through settlement and releases it after the result is claimed and its wake is cancelled', async () => {
+  const { userDataDir, workspace } = fixtureRoot('followup-wake')
+  const authority = await openAuthority(userDataDir)
+  const spy = vi.spyOn(AuthorityMcpTrustGate.prototype, 'prepareIfAbsent')
+  try {
+    const { sink } = authority
+    const { taskId, caller, childSessionKey, follow } = await projectFollowup(authority, workspace)
+    const gate = spy.mock.contexts[0] as AuthorityMcpTrustGate
+    const has = (key: string) => gate.hasAuthorizationBaseline(key, 'codex', workspace)
+    dispatchRun(authority, taskId)
+    settleRun(sink, taskId)
+    expect(has(`delegation-wake:${taskId}`)).toBe(true)
+    syncDelegationDeliveriesForParent(sink, caller.runId)
+    const [wake] = buildWakeRecords(sink, caller.runId)
+    expect(sink.getRun(wake.runId)?.lifecycle).toBe('queued')
+    expect(readDelegationTask(sink, { caller, taskId })).toMatchObject({ confirmed: true })
+    expect(sink.getRun(wake.runId)?.lifecycle).toBe('cancelled')
+    expect(has(`delegation-wake:${taskId}`)).toBe(false)
+    expect(has(taskId)).toBe(true)
+    follow('another-task')
+    settleRun(sink, caller.runId)
+    dispatchRun(authority, 'another-task')
+    settleRun(sink, 'another-task')
+    expect(has('delegation-wake:another-task')).toBe(true)
+    deleteSession(sink, childSessionKey, workspace)
+    expect(has('delegation-wake:another-task')).toBe(false)
+    expect(has('another-task')).toBe(false)
+    expect(has(taskId)).toBe(false)
+  } finally {
+    spy.mockRestore()
+    await authority.close()
+  }
+})
+
+it('project follow-up cannot recapture an admitted baseline after restart', async () => {
+  const { userDataDir, workspace } = fixtureRoot('followup-restart')
+  let authority = await openAuthority(userDataDir)
+  try {
+    const { taskId, caller } = await projectFollowup(authority, workspace)
+    settleRun(authority.sink, caller.runId)
+    await authority.close()
+    authority = await openAuthority(userDataDir)
+    expect(authority.sink.getRun(taskId)?.lifecycle).toBe('cancelled')
+    expect(authority.sink.getTurnByRunId(taskId)?.delivery).toBe('not_sent')
+    expect(authority.prepareTrustGate(taskId, 'codex', workspace, { persist: false, wakeParent: { provider: 'codex', cwd: workspace } }))
+      .toBeUndefined()
+    expect(authority.sink.getMeta(`mcp-trust-baseline:${taskId}`)).toBeUndefined()
+  } finally {
+    await authority.close()
+  }
+})
 
 it('F11/F14: deleting a session removes its persisted ordinary-run baselines without dropping live peers', async () => {
   const { userDataDir, workspace } = fixtureRoot('baseline-cleanup')

@@ -359,7 +359,9 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
 
   async function delegate(call: ToolCallContext): Promise<ToolResult> {
     const args = argsObject(call.args)
-    unknownKeys(args, ['clientRequestId', 'task', 'title', 'providerId', 'agentProfileId', 'model', 'effort', 'mode'])
+    unknownKeys(args, ['clientRequestId', 'task', 'title', 'continueThread', 'providerId', 'agentProfileId', 'model', 'effort', 'mode'])
+    const continueThread = stringArg(args, 'continueThread', 32)
+    if (continueThread !== undefined && !/^[a-f0-9]{32}$/.test(continueThread)) return toolError('invalid_request', 'continueThread invalid')
     const clientRequestId = stringArg(args, 'clientRequestId', SESSION_DELEGATION_LIMITS.clientRequestIdChars, true) as string
     const task = stringArg(args, 'task', SESSION_DELEGATION_LIMITS.taskBytes, true) as string
     if (Buffer.byteLength(task, 'utf8') > SESSION_DELEGATION_LIMITS.taskBytes) {
@@ -390,6 +392,7 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
         clientRequestId,
         task,
         ...(title !== undefined ? { title } : {}),
+        ...(continueThread !== undefined ? { continueThread } : {}),
         ...(providerId !== undefined ? { providerId } : {}),
         ...(agentProfileId !== undefined ? { agentProfileId } : {}),
         ...(model !== undefined ? { model } : {}),

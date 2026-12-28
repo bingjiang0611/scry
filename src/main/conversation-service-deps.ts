@@ -105,7 +105,7 @@ export interface ManagedConversationStart {
 export interface ConversationServiceDeps {
   store: ConversationStore
   readProjection?: ReadConversationProjection
-  projectCoordinator?: (rootId: string, cwd: string, ledgerRunId: string) => string | undefined
+  projectCoordinator?: (rootId: string, cwd: string, ledgerRunId: string, prompt: string) => string | undefined
   resolveContinuationKey: (context: { providerId: ProviderId; cwd: string; agentProfileId?: string }) => Promise<string>
   supportsHistoricalInput: (providerId: ProviderId) => boolean
   /**

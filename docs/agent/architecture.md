@@ -73,6 +73,7 @@ React renderer
 
 - **项目主对话**由 `ConversationStore.openProjectMain` 在同一宿主的 ownership 临界区按 canonical cwd 找回或创建，持久身份是带 `projectMain` 标记的随机会话 ID。桌面从 `conversation:projectChat` 进入，配对端从 `projectChat` 进入。首次明确打开可建空对话。带 `rootId` 的读取和恢复只能查找。会话列表从同一份目录元数据识别主会话。
 - **任务与权限**由 `src/daemon/project-chat.ts` 校验项目、会话文件和当前投影，`project-chat-tasks.ts` 按主会话归属读取直接委派的状态。查看列表不会领取结果。协调说明只随允许使用会话工具的主对话人工输入交给 Provider。查看历史不会把这些说明写成用户输入。主对话后续轮次不会取得原运行专属的领取、回答或停止权。
+- **项目续派**由 `project-routing.ts` 按待处理事项和公开标题与本轮请求的相关性排序。Agent 决定是否把当轮 `continueThread` 交回 `scry_session_delegate`。宿主在受理与派发时复核线程、原授权和原生绑定。通过后用 `run.submit` 发起新的受管任务，沿用原执行配置，独立记录父运行、任务回执和唤醒。项目列表按原始建档身份导航，按最近受管任务显示进度。普通追加消息不参与归并。
 - **远端操作**通过 `projectHistory` 读取有界的可见历史，通过 `projectSubmit` 和已有的意图账本发起受管运行。主机在受理和派发时核对目标和设备权限。用户直接追问执行对话沿用该会话，不重开原委派。普通会话、自动唤醒和 Fleet 计划保留原有执行路径。
 
 - **进程分工**：自 S3 起只有 daemon 运行 Provider；Electron main 经 daemon 本地通道控制，并保留 App 自己的投影（[ADR 035](../adr/035-host-runtime-composition.md)）。daemon 存活与登录服务分开（[ADR 039](../adr/039-daemon-service-lifecycle.md)）。

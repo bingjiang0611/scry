@@ -19,6 +19,7 @@ export interface SessionDelegateModelRequest {
 export interface SessionDelegateRequest {
   clientRequestId: string
   task: string
+  continueThread?: string
   title?: string
   providerId?: string
   agentProfileId?: string

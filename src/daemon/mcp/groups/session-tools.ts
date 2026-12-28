@@ -97,6 +97,7 @@ const delegateSchema = {
     clientRequestId: { type: 'string', minLength: 1, maxLength: SESSION_DELEGATION_LIMITS.clientRequestIdChars },
     task: { type: 'string', minLength: 1, maxLength: SESSION_DELEGATION_LIMITS.taskBytes },
     title: { type: 'string', minLength: 1, maxLength: SESSION_DELEGATION_LIMITS.titleChars },
+    continueThread: { type: 'string', pattern: '^[a-f0-9]{32}$' },
     providerId: { type: 'string', minLength: 1, maxLength: 80 },
     agentProfileId: { type: 'string', minLength: 1, maxLength: SESSION_DELEGATION_LIMITS.profileChars },
     model: {
@@ -143,7 +144,7 @@ export const SESSION_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'scry_session_delegate',
     description:
-      'Start one independent delegated task in a new child session. Only the explicit `task` text is sent as the child first turn; parent history, summaries and native session identifiers are never copied. `clientRequestId` is the idempotency key and is required. Optional target Provider, Profile, model, effort and mode (`async` default, or `wait`). In `wait` mode the call returns the result body or blocker in `wait` while the accepted task identity stays at the top level; a timeout or lost wait returns `next: \"async\"` and an unconsumed result is delivered by wake.',
+      'Delegate a task. By default start a new child with only `task`, never parent history. For related work pass the exact `continueThread` from this project turn to resume that idle child with a new taskId. Omit target overrides on resume. Required `clientRequestId` deduplicates retries. New threads accept Provider, Profile, model and effort. Default async. In wait mode the result or blocker is in `wait`, identity at top level. Timeout switches to async wake for unread results.',
     inputSchema: delegateSchema,
     annotations: { ...WRITE, idempotentHint: true }
   },

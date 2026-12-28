@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
+import { bindNativeSession } from '../host-runtime/orchestration/native-session-bindings'
 import type { OrchestrationCommand } from '../host-runtime/orchestration/orchestrator-commands'
 import type { AgentCallerIdentity } from '../shared/session-messaging'
 import { acceptSessionDelegate, completeDelegation, delegationReservation } from './session-delegation'
@@ -64,6 +65,48 @@ afterEach(() => {
 })
 
 describe('project task snapshots', () => {
+  it('keeps urgent decisions while surfacing related work beyond the six newest threads', async () => {
+    const question = await delegate('确认发布范围')
+    command('run.effect_result', { runId: question.firstRunId, step: 'question_opened', questionId: 'scope' })
+    await delegate('工作台定时任务入口')
+    for (let i = 0; i < 7; i++) await delegate('Other ' + i, true)
+    const note = projectCoordinatorNote(sink, root, cwd, first, '把定时任务放在工作台。PRIVATE QUESTION')!
+    expect(note).not.toContain('PRIVATE QUESTION')
+    expect(note).toContain('工作台定时任务入口')
+    expect(note).toContain('确认发布范围')
+    expect(note.indexOf('确认发布范围')).toBeLessThan(note.indexOf('工作台定时任务入口'))
+    expect(note).toContain('Other 6')
+    expect(note).not.toContain('Other 2')
+    expect(note.match(/"title":/g)).toHaveLength(6)
+    expect(note).not.toContain('"continueThread"')
+  })
+
+  it.each(['takeover', 'revoked', 'disabled', 'archive'])('withdraws the hint after %s even for a claimed result', async change => {
+    const { childSessionKey: key, firstRunId: taskId } = await delegate('定时任务入口')
+    bindNativeSession(sink, { sessionId: 'private-id', provider, profile: null, cwd }, key)
+    command('run.effect_result', { runId: taskId, step: 'settled' })
+    expect(readDelegationTask(sink, { caller, taskId })).toMatchObject({ confirmed: true })
+    const note = () => projectCoordinatorNote(sink, root, cwd, first)
+    expect(note()).toContain('"continueThread"')
+    expect(note()).not.toContain('private-id')
+    if (change === 'takeover') {
+      const local = randomUUID()
+      start(key, local)
+      command('run.effect_result', { runId: local, step: 'settled' })
+    } else if (change === 'disabled') toggleMessaging(sink, Date.now(), key, false)
+    else if (change === 'archive') command('session.archive', { sessionKey: key })
+    else command('session_message.revoke', { grantId: sink.getRun(taskId)?.grantId })
+    expect(note()).not.toContain('"continueThread"')
+  })
+
+  it('limits direct answers to discussion and does not offer a busy thread for another edit', async () => {
+    await delegate('工作台定时任务入口')
+    const note = projectCoordinatorNote(sink, root, cwd, first)!
+    expect(note).toContain('小改动也要委派')
+    expect(note).toContain('工作台定时任务入口')
+    expect(note).not.toContain('"continueThread"')
+  })
+
   it('keeps receipts untouched, including a queued result, and exposes only the direct child in this cwd', async () => {
     const { firstRunId: taskId, childSessionKey } = await delegate('Review changes')
     const answer = sink.bodyStore.prepareBody('PRIVATE RESULT', true)

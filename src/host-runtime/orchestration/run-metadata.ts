@@ -4,6 +4,10 @@ import { DELEGATION_WAKE_REF_LIMIT, type RunSelectionMetadata } from './types'
 /** Command ids the host generates for managed delegation wakes. */
 export const DELEGATION_WAKE_COMMAND_PREFIX = 'agent-wake:delegation:'
 
+export function isProjectFollowup(commandId: string | null | undefined): boolean {
+  return !!commandId && /^project-followup:[a-f0-9]{64}$/.test(commandId)
+}
+
 const EFFORT_MAX_CHARS = 64
 const WAKE_REF_MAX_CHARS = 512
 
