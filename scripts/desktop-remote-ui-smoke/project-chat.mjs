@@ -74,12 +74,34 @@ export async function runProjectChat(driver) {
   await wait('document.body.innerText.includes("Task report")', 'task while Activity is visible')
   const rootMarkedOnChild = await read(`document.querySelector('${entry}')?.getAttribute('aria-current') === 'true'`)
   await click('.sb-activity-toggle')
+  await click('#sidebar-pane-view-scheduling')
+  const sched = '.sb-sched-proj[data-sched-project="remote:fixture-connection:/fixture/project-a"]'
+  const schedMain = `${sched} .sb-proj-head`
+  const schedToggle = `${sched} .sb-proj-toggle`
+  const schedThread = `${sched} .sb-sched-thread`
+  await wait(`Boolean(document.querySelector(${JSON.stringify(schedThread)}))`, 'scheduling lists the remote task')
+  check(await read(`document.querySelector(${JSON.stringify(schedThread)})?.textContent.includes('等待回答')`), 'scheduling hides the real task status')
+  check(await read(`getComputedStyle(document.querySelector(${JSON.stringify(schedThread + ' .sb-sched-thread-title')})).textOverflow === 'ellipsis' && Boolean(document.querySelector(${JSON.stringify(schedThread)})?.getAttribute('title'))`), 'scheduling thread titles do not truncate with a tooltip')
+  await click(schedMain)
+  await wait(`document.body.innerText.includes("Phone completed") && ${composerValue} === 'draft in root'`, 'scheduling main with saved draft')
+  await wait(`document.querySelector(${JSON.stringify(schedMain)})?.getAttribute('aria-current') === 'page'`, 'scheduling main selected')
+  await click(schedToggle)
+  await wait(`document.querySelector(${JSON.stringify(schedToggle)})?.getAttribute('aria-expanded') === 'false' && document.querySelector(${JSON.stringify(schedMain)})?.getAttribute('aria-current') === 'page'`, 'arrow only folds scheduling threads')
+  await click(schedToggle)
+  await wait(`document.querySelector(${JSON.stringify(schedToggle)})?.getAttribute('aria-expanded') === 'true'`, 'scheduling threads reopen')
+  await click(schedThread)
+  await wait(`document.body.innerText.includes("Task report")`, 'scheduling opens full child conversation')
+  await wait(`document.querySelector(${JSON.stringify(schedThread)})?.getAttribute('aria-current') === 'true'`, 'scheduling child active')
+  check(!await read(`document.querySelector(${JSON.stringify(schedMain)})?.getAttribute('aria-current') === 'page'`), 'scheduling marks main current on child')
+  await click(schedMain)
+  await wait(`document.body.innerText.includes("Phone completed") && ${composerValue} === 'draft in root'`, 'return to main from scheduling child')
+  await click('#sidebar-pane-view-sessions')
   await checkLatestLocalSelection(driver)
   check(!rootMarkedOnChild, 'Activity reports the parent as current while viewing a child')
   const after = await fixture()
   check(after.localStarts === 0 && after.submitInputs.length === sent, 'Navigation or insertion sent a prompt')
   return { projectChat: { idleRefresh: true, taskMetaPrompt: true, distinctDrafts: true, noDispatch: true,
-    activityOpensRoot: true, activeThread: true, latestSelection: true } }
+    activityOpensRoot: true, activeThread: true, latestSelection: true, schedulingMain: true, schedulingFold: true, schedulingChild: true } }
 }
 
 async function checkLatestLocalSelection({ read, wait, click, check }) {

@@ -358,3 +358,286 @@
 @media (forced-colors: active) {
   :root .sidebar .sb-sess .sb-sesstext { color: CanvasText; }
 }
+
+/* 会话 / 调度 分区与按项目 / 按动态 轻量切换。 */
+.sidebar .scroll-row:has(> .sb-mode-tabs) {
+  flex: none;
+  padding: 0 var(--space-2);
+}
+
+.sidebar .sb-mode-tabs {
+  gap: var(--space-4);
+  width: 100%;
+}
+
+.sidebar .sb-mode-tabs [role='tab'] {
+  height: 32px;
+  font: var(--weight-medium) var(--text-md)/1 var(--font-ui);
+}
+
+.sidebar .sb-list-header {
+  justify-content: flex-start;
+}
+
+.sb-viewswitch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-0_5);
+  padding: var(--space-0_5);
+  border-radius: var(--r-sm);
+  background: var(--surface-muted);
+}
+
+.sb-viewswitch .sb-projects-toggle,
+.sb-viewswitch .sb-activity-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: auto;
+  height: auto;
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  box-shadow: none;
+  color: var(--dim2);
+  font: var(--weight-medium) var(--text-xs)/1 var(--font-ui);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sb-viewswitch .sb-projects-toggle:hover,
+.sb-viewswitch .sb-activity-toggle:hover {
+  background: transparent;
+  color: var(--fg);
+}
+
+.sb-viewswitch .sb-projects-toggle[aria-pressed='true'],
+.sb-viewswitch .sb-activity-toggle[aria-pressed='true'] {
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--border3);
+  color: var(--fg);
+}
+
+.sb-viewswitch .sb-projects-toggle .ico,
+.sb-viewswitch .sb-activity-toggle .ico {
+  width: 14px;
+  height: 14px;
+}
+
+.sb-viewswitch .sb-activity-live-dot {
+  position: static;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  box-shadow: none;
+}
+
+/* 调度：按执行机分组的项目树与主对话工作线程。 */
+.sb-sched-host {
+  margin-bottom: var(--space-2);
+}
+
+.sb-sched-host-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--dim2);
+  font: var(--weight-medium) var(--text-xs)/1 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sb-sched-host-head:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.sb-sched-host-head:disabled {
+  cursor: default;
+}
+
+.sb-sched-host-head .ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.sb-sched-host-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-sched-host-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--dim3);
+}
+
+.sb-sched-host-dot[data-state='connected'] {
+  background: var(--ok);
+}
+
+.sb-sched-host-dot[data-state='disconnected'] {
+  background: var(--dim3);
+}
+
+.sb-sched-rule {
+  flex: 1;
+  height: 1px;
+  background: var(--border3);
+}
+
+.sb-sched-host-body {
+  padding-top: var(--space-1);
+}
+
+.sb-sched-proj .sb-proj-head .pname {
+  min-width: 0;
+}
+
+.sb-sched-proj.sb-remote-proj .sb-proj-toggle + .sb-proj-head .sb-project-folder {
+  display: inline-flex;
+}
+
+.sb-sched-proj.has-child-selection > .sb-proj-row .sb-proj-head {
+  color: var(--fg);
+}
+
+.sb-sched-threads {
+  padding: 0 var(--space-2) var(--space-1) 28px;
+}
+
+.sb-sched-thread-row + .sb-sched-thread-row {
+  margin-top: var(--space-0_5);
+}
+
+.sb-sched-thread {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--dim);
+  font: var(--weight-regular) var(--text-sm)/1 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sb-sched-thread:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.sb-sched-thread.active {
+  background: var(--selected-soft);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--selected-line) 52%, transparent);
+}
+
+.sb-sched-thread.is-unavailable {
+  cursor: default;
+}
+
+.sb-sched-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--dim3);
+}
+
+.sb-sched-dot[data-tone='active'] {
+  background: var(--accent);
+}
+
+.sb-sched-dot[data-tone='attention'] {
+  background: var(--warn);
+}
+
+.sb-sched-dot[data-tone='done'] {
+  background: var(--ok);
+}
+
+.sb-sched-dot[data-tone='stopped'] {
+  background: var(--bad, var(--warn));
+}
+
+.sb-sched-thread-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-sched-thread-status {
+  flex: none;
+  max-width: 8ch;
+  overflow: hidden;
+  color: var(--dim2);
+  font: var(--text-xs)/1 var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-sched-thread-row[data-tone='attention'] .sb-sched-thread-status {
+  color: var(--warn);
+}
+
+.sb-sched-hint,
+.sb-sched-empty,
+.sb-sched-more {
+  padding: var(--space-1) var(--space-2);
+  color: var(--dim2);
+  font: var(--text-xs)/1.4 var(--font-ui);
+}
+
+.sb-sched-error {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  color: var(--bad, var(--warn));
+  font: var(--text-xs)/1.4 var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.sb-sched-retry {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sb-sched-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  color: var(--dim2);
+  font: var(--text-sm)/1.4 var(--font-ui);
+}

@@ -93,3 +93,40 @@ export const SIDEBAR_PROJECT_COPY = {
   reveal: '在 Finder 中显示',
   removeHint: '只会移除 Scry 中的项目入口，不会删除目录、Git 仓库、会话历史或分析数据。'
 } as const
+
+export const SIDEBAR_TAB_COPY = {
+  label: '侧栏分区',
+  sessions: '会话',
+  scheduling: '调度',
+  views: '会话视图',
+  byProject: '按项目',
+  byActivity: '按动态',
+  projectsViewLabel: '按项目查看会话',
+  activityViewLabel: '按动态查看会话',
+  searchSessions: '搜索会话或项目',
+  searchScheduling: '搜索项目或工作线程'
+} as const
+
+export const SIDEBAR_SCHEDULING_COPY = {
+  localHost: '本机',
+  hosts: '执行机',
+  loadFailed: (reason: string) => `未能读取工作线程：${reason}`,
+  loading: '正在读取工作线程…',
+  emptyThreads: '还没有工作线程',
+  emptyProjects: '还没有可调度的项目',
+  emptySearch: (query: string) => `没有与「${query}」匹配的项目或工作线程`,
+  clearSearch: '清除搜索',
+  openMain: (name: string) => `打开 ${name} 主对话`,
+  expandThreads: (name: string, host: string) => `展开 ${name} 的工作线程 · ${host}`,
+  collapseThreads: (name: string, host: string) => `收起 ${name} 的工作线程 · ${host}`,
+  newOrdinary: (name: string, host: string) => `在 ${name} 新建普通会话 · ${host}`,
+  openTask: (title: string, project: string, host: string) => `打开工作线程：${title} · ${project} · ${host}`,
+  taskUnavailable: '暂时无法打开此会话',
+  retry: '重试',
+  more: '仅显示部分工作线程',
+  partialSearch: '仅搜索了部分工作线程',
+  hostExpanded: (host: string) => `收起 ${host}`,
+  hostCollapsed: (host: string) => `展开 ${host}`,
+  hostConnected: '已连接',
+  hostState: (label: string) => `执行机：${label}`
+} as const

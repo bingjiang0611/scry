@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { RemoteTarget } from '../app-types'
+import type { ProjectChatTask } from '@shared/project-chat'
 import { remoteDraftKey } from '../components/RemoteChatShared'
 import { composerDraftKey, type ComposerDraft } from '../composer-drafts'
 import { sessionComposerDraftKey } from '../app-model'
@@ -42,6 +43,20 @@ describe('visible composer ownership when opening the prompt library', () => {
     expect(bindRemoteProject(next, remote, task)).toBe(next)
     expect(bindRemoteProject(next, remote, undefined)).toBe(next)
     expect(bindRemoteProject(ordinary, remote, main)).toBe(ordinary)
+  })
+
+  it('tracks the explicitly selected task and clears it when returning to main', () => {
+    const taskRow: ProjectChatTask = { taskId: 'task', parentRunId: 'run', title: 'worker', status: 'pending', conversationId: 'worker' }
+    const assigned = bindRemoteProject(remote, remote, task, taskRow)!
+    expect(assigned.projectTask).toEqual(taskRow)
+    // A component cleanup only unbinds the active target; the last explicit choice survives remount.
+    const unbound = bindRemoteProject(assigned, remote, undefined)!
+    expect(unbound.projectChat).toBeUndefined()
+    expect(unbound.projectTask).toEqual(taskRow)
+    const mainSelected = bindRemoteProject(assigned, remote, main, undefined)!
+    expect(mainSelected.projectTask).toBeUndefined()
+    const otherTask = bindRemoteProject(assigned, remote, task, { ...taskRow, conversationId: 'other', taskId: 'other' })!
+    expect(otherTask.projectTask?.conversationId).toBe('other')
   })
 
   it('retains ordinary remote session keys', () => {
