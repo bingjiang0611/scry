@@ -136,6 +136,9 @@ export async function verifyWorkspacePlan(
   if (state.head !== plan.head || (state.branch ? `refs/heads/${state.branch}` : null) !== plan.branchRef)
     throw new Error('准备后的目标分支或 HEAD 已变化；不会启动 Provider')
   if (state.writeBlocker) throw new Error(state.writeBlocker)
-  const prepared = { operationId, repositoryId: target.id, cwd, worktreeId: tree.id, head: state.head, branchRef: tree.branchRef }
+  const prepared: PreparedWorkspace = {
+    operationId, repositoryId: target.id, cwd, worktreeId: tree.id, head: state.head, branchRef: tree.branchRef,
+    worktreeKind: target.gitDir === target.commonDir ? 'main' : 'linked'
+  }
   return { target, prepared }
 }

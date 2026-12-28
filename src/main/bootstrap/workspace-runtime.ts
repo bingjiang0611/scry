@@ -20,8 +20,10 @@ export function createWorkspaceRuntime(deps: {
   let projectStoreInstance: ReturnType<typeof createProjectStore> | undefined
   const projectStore = () => projectStoreInstance ??= createProjectStore(deps.appUserDataDir)
   const isUnboundChat = (cwd: string): boolean => isUnboundChatDirectory(deps.appUserDataDir, cwd)
-  const isPreparedTarget = (canonical: string): boolean =>
-    deps.isPreparedTarget ? deps.isPreparedTarget(canonical) : deps.isPreparedWorktree?.(canonical) === true
+  const isPreparedTarget = (canonical: string): boolean => {
+    const prepared = deps.isPreparedTarget ? deps.isPreparedTarget(canonical) : deps.isPreparedWorktree?.(canonical) === true
+    return prepared && !projectStore().load().some(project => project.cwd === canonical && project.removedAt)
+  }
   const rememberProject = (cwd: string): void => {
     const canonical = canonicalExistingDirectory(cwd)
     // A dedicated unbound-chat directory is a conversation workspace, not a project.

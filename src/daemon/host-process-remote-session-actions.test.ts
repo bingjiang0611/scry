@@ -485,6 +485,7 @@ describe('daemon remote session actions & bridged workbench shell ops (W17)', ()
       expect(renamed.catalogSnapshot.projects.find((p: { path: string }) => p.path === workspace)?.label).toBe('Rate Native')
       expect((await remote({ op: 'projectAction', cwd: workspace, action: { kind: 'remove' } })).projectAction).toBe(true)
       expect(createProjectStore(userDataDir).load().find((p) => p.cwd === workspace)?.removedAt).toBeTypeOf('number')
+      expect((await remote({ op: 'projectAction', cwd: workspace, action: { kind: 'pin', pinned: true } })).error).toBeTruthy()
 
       expect((await remote({ op: 'projectAction', cwd: linked, action: { kind: 'pin', pinned: true } })).error).toBe('invalid_project_action')
     } finally {

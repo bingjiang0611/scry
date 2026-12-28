@@ -88,6 +88,7 @@ describe('prepareWorkspace with real Git', { timeout: 15_000 }, () => {
     expect(prepared.cwd).toBe(cwd)
     expect(prepared.dependencies).toBeUndefined()
     expect(service.store.isPreparedWorktree(cwd)).toBe(false)
+    expect(service.store.isPreparedTarget(cwd)).toBe(false)
     expect(prepared.operationId).toBe(workspace.operationId)
     expect(await service.prepareWorkspace(input)).toEqual(prepared)
     expect(await readFile(join(cwd, 'base.txt'), 'utf8')).toBe('source dirty\n')
@@ -351,8 +352,10 @@ describe('prepareWorkspace with real Git', { timeout: 15_000 }, () => {
       }
     } })
     expect(preparedMain.cwd).toBe(cwd)
+    expect(preparedMain.worktreeKind).toBe('main')
     expect(service.store.isPreparedWorktree(cwd)).toBe(false)
     expect(service.store.isPreparedTarget(cwd)).toBe(true)
+    expect(service.preparedWorkspaceSource(cwd)).toBeUndefined()
     const runtime = createWorkspaceRuntime({
       appUserDataDir: userData, loadSessions: () => [],
       isPreparedWorktree: path => service.store.isPreparedWorktree(path),
@@ -374,6 +377,8 @@ describe('prepareWorkspace with real Git', { timeout: 15_000 }, () => {
       }
     } })
     expect(preparedLinked.cwd).toBe(linked)
+    expect(preparedLinked.worktreeKind).toBe('linked')
     expect(service.store.isPreparedWorktree(linked)).toBe(true)
+    expect(service.preparedWorkspaceSource(linked)).toBe(cwd)
   })
 })

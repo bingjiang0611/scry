@@ -71,6 +71,7 @@ export interface PreparedWorkspace {
   worktreeId: string
   branchRef: string | null
   head: string | null
+  worktreeKind?: 'linked' | 'main'
 }
 
 export const WORKSPACE_START_CANCELLED_CODE = 'workspace_start_cancelled'
