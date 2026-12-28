@@ -93,4 +93,37 @@ describe('managed worktree directory grants', () => {
 
     expect(runtime.resolveRemoteProjectDirectory(child)).toBe(realpathSync(child))
   })
+
+  it('authorizes a prepared main checkout without hiding it as a worktree', () => {
+    const userData = join(root, 'user-data')
+    const main = join(root, 'repo')
+    const sibling = join(root, 'sibling')
+    for (const directory of [main, sibling]) mkdirSync(directory, { recursive: true })
+    let freshPrepare = false
+    const runtime = createWorkspaceRuntime({
+      appUserDataDir: userData, loadSessions: () => [],
+      isPreparedWorktree: () => false,
+      isPreparedTarget: (canonical, after) => canonical === realpathSync(main) && (after === undefined || freshPrepare)
+    })
+
+    expect(runtime.resolveKnownProjectDirectory(main)).toBe(realpathSync(main))
+    expect(runtime.resolveRemoteProjectDirectory(main)).toBe(realpathSync(main))
+    expect(() => runtime.resolveRemoteProjectDirectory(sibling)).toThrow('工作目录不在 Scry 已授权项目内')
+    expect(runtime.knownProjectDirectories()).toEqual(new Set())
+    expect(runtime.remoteProjectRoots()).toEqual([])
+
+    runtime.projectStore().remember(main)
+    runtime.projectStore().remove(main)
+    expect(() => runtime.resolveKnownProjectDirectory(main)).toThrow('尚未通过 Scry 目录选择器授权')
+    expect(() => runtime.resolveRemoteProjectDirectory(main)).toThrow('工作目录不在 Scry 已授权项目内')
+    expect(runtime.projectRemovedAt(main)).toBeTypeOf('number')
+    expect(runtime.knownProjectDirectories()).toEqual(new Set())
+
+    freshPrepare = true
+    expect(runtime.resolveKnownProjectDirectory(main)).toBe(realpathSync(main))
+    expect(runtime.resolveRemoteProjectDirectory(main)).toBe(realpathSync(main))
+    expect(runtime.projectRemovedAt(main)).toBeUndefined()
+    expect(runtime.knownProjectDirectories()).toContain(realpathSync(main))
+    expect(runtime.remoteProjectRoots()).toEqual([realpathSync(main)])
+  })
 })

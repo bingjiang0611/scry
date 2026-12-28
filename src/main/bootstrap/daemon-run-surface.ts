@@ -150,7 +150,11 @@ function preparedWorkspace(value: unknown): PreparedWorkspace | undefined {
     typeof worktreeId !== 'string' || (branchRef !== null && typeof branchRef !== 'string') ||
     (head !== null && typeof head !== 'string')) return undefined
   const dependencies = parseWorkspaceDependencyResult(value.dependencies)
-  return { operationId, repositoryId, cwd, worktreeId, branchRef, head, ...(dependencies ? { dependencies } : {}) }
+  const worktreeKind = value.worktreeKind === 'linked' || value.worktreeKind === 'main' ? value.worktreeKind : undefined
+  return {
+    operationId, repositoryId, cwd, worktreeId, branchRef, head,
+    ...(worktreeKind ? { worktreeKind } : {}), ...(dependencies ? { dependencies } : {})
+  }
 }
 
 /**

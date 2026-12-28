@@ -22,7 +22,7 @@ function invalid(): never {
 
 function ensureRoot({ workspace, userDataDir }: Dependencies, cwd: string) {
   if (isUnboundChatPath(userDataDir, cwd) || isManagedWorktreePath(userDataDir, cwd) ||
-      workspace.isPreparedWorktree(cwd) || workspace.projectStore().load().some(row => row.cwd === cwd && row.removedAt)) invalid()
+      workspace.isPreparedWorktree(cwd) || workspace.projectRemovedAt(cwd) !== undefined) invalid()
   try {
     if (workspace.resolveKnownProjectDirectory(cwd) !== cwd) invalid()
   } catch {

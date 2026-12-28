@@ -44,6 +44,7 @@ export function assertWorkspaceJournal(value: unknown): asserts value is Workspa
     if (!target || target.cwd !== plan.cwd || target.head !== plan.head ||
       target.branchRef !== plan.branchRef || target.worktreeId !== plan.worktreeId ||
       (target.dependencies !== undefined && (plan.write !== 'create' || !parseWorkspaceDependencyResult(target.dependencies))) ||
+      (target.worktreeKind !== undefined && target.worktreeKind !== 'linked' && target.worktreeKind !== 'main') ||
       !/^[a-f0-9]{64}$/.test(target.repositoryId) || typeof target.operationId !== 'string')
       throw new Error('工作区目标日志不完整')
   }

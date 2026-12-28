@@ -440,4 +440,107 @@ describe('daemon remote session actions & bridged workbench shell ops (W17)', ()
       await host.dispose()
     }
   }, 30_000)
+
+  it('keeps a main checkout manageable when an earlier prepare from a linked worktree recorded it as a target, while a real linked worktree stays invalid', async () => {
+    const userDataDir = tempDir()
+    const daemonStateDirectory = tempDir()
+    const workspace = realpathSync(tempDir())
+    const linked = realpathSync(tempDir())
+    const commonDir = join(workspace, '.git')
+    mkdirSync(join(commonDir, 'worktrees', 'linked'), { recursive: true })
+    writeFileSync(join(linked, '.git'), `gitdir: ${join(commonDir, 'worktrees', 'linked')}\n`)
+    const operationId = '11111111-1111-4111-8111-111111111111'
+    const linkedOperationId = '22222222-2222-4222-8222-222222222222'
+    const journal = (id: string, cwd: string, sourceId: string, targetId: string) => ({
+      version: 1, commonDir, acknowledged: true, requestHash: 'a'.repeat(64),
+      operation: { id, repositoryId: sourceId, action: 'prepareWorkspace', status: 'succeeded', message: 'prepared', startedAt: Date.now() },
+      intent: { workspace: {
+        phase: 'prepared',
+        plan: { cwd, head: null, branchRef: null, worktreeId: 'b'.repeat(24), write: 'none' },
+        prepared: { operationId: id, repositoryId: targetId, cwd, worktreeId: 'b'.repeat(24), head: null, branchRef: null }
+      } }
+    })
+    mkdirSync(join(userDataDir, 'source-control', 'operations'), { recursive: true })
+    writeFileSync(join(userDataDir, 'source-control', 'operations', `${operationId}.json`),
+      JSON.stringify(journal(operationId, workspace, 'c'.repeat(64), 'd'.repeat(64))))
+    writeFileSync(join(userDataDir, 'source-control', 'operations', `${linkedOperationId}.json`),
+      JSON.stringify(journal(linkedOperationId, linked, 'c'.repeat(64), 'e'.repeat(64))))
+    const host = await createDaemonHostProcess({
+      userDataDir, daemonStateDirectory, appPath: process.cwd(), resourcesPath: tempDir(),
+      appVersion: '0.2.250', isPackaged: false, createOutputStore: () => new MemoryOutputStore()
+    })
+    try {
+      await host.service.beginDesktopPairing()
+      const status = host.service.desktopStatus()
+      if (!status.enabled) throw new Error('desktop listener did not enable')
+      const peer = await pairRemoteDesktop(host.service)
+      const remote = (req: Record<string, unknown>) => callTcp(status.runPort, host.service.caCertificatePEM, peer.certPEM, peer.keyPEM, req)
+
+      const snapshot = await remote({ op: 'catalogSnapshot' })
+      expect(snapshot.catalogSnapshot.projects).toEqual([])
+
+      expect((await remote({ op: 'projectAction', cwd: workspace, action: { kind: 'pin', pinned: true } })).projectAction).toBe(true)
+      expect((await remote({ op: 'projectAction', cwd: workspace, action: { kind: 'rename', name: 'Rate Native' } })).projectAction).toBe(true)
+      const renamed = await remote({ op: 'catalogSnapshot' })
+      expect(renamed.catalogSnapshot.projects.find((p: { path: string }) => p.path === workspace)?.label).toBe('Rate Native')
+      expect((await remote({ op: 'projectAction', cwd: workspace, action: { kind: 'remove' } })).projectAction).toBe(true)
+      expect(createProjectStore(userDataDir).load().find((p) => p.cwd === workspace)?.removedAt).toBeTypeOf('number')
+      expect((await remote({ op: 'projectAction', cwd: workspace, action: { kind: 'pin', pinned: true } })).error).toBeTruthy()
+
+      expect((await remote({ op: 'projectAction', cwd: linked, action: { kind: 'pin', pinned: true } })).error).toBe('invalid_project_action')
+    } finally {
+      await host.dispose()
+    }
+  }, 30_000)
+
+  it('revives a removed main checkout once a fresh prepare journal supersedes its removal', async () => {
+    const userDataDir = tempDir()
+    const daemonStateDirectory = tempDir()
+    const workspace = realpathSync(tempDir())
+    mkdirSync(join(workspace, '.git'), { recursive: true })
+    const startedAt = Date.now()
+    const operationId = '33333333-3333-4333-8333-333333333333'
+    mkdirSync(join(userDataDir, 'source-control', 'operations'), { recursive: true })
+    writeFileSync(join(userDataDir, 'source-control', 'operations', `${operationId}.json`), JSON.stringify({
+      version: 1, commonDir: join(workspace, '.git'), acknowledged: true, requestHash: 'a'.repeat(64),
+      operation: { id: operationId, repositoryId: 'c'.repeat(64), action: 'prepareWorkspace', status: 'succeeded', message: 'prepared', startedAt },
+      intent: { workspace: {
+        phase: 'prepared',
+        plan: { cwd: workspace, head: null, branchRef: null, worktreeId: 'b'.repeat(24), write: 'none' },
+        prepared: { operationId, repositoryId: 'd'.repeat(64), cwd: workspace, worktreeId: 'b'.repeat(24), head: null, branchRef: null, worktreeKind: 'main' }
+      } }
+    }))
+    writeFileSync(join(userDataDir, 'projects.json'), JSON.stringify([
+      { cwd: workspace, lastOpenedAt: startedAt - 2_000, removedAt: startedAt - 1_000 }
+    ]))
+    const host = await createDaemonHostProcess({
+      userDataDir, daemonStateDirectory, appPath: process.cwd(), resourcesPath: tempDir(),
+      appVersion: '0.2.250', isPackaged: false, createOutputStore: () => new MemoryOutputStore()
+    })
+    try {
+      await host.service.beginDesktopPairing()
+      const status = host.service.desktopStatus()
+      if (!status.enabled) throw new Error('desktop listener did not enable')
+      const peer = await pairRemoteDesktop(host.service)
+      const remote = (req: Record<string, unknown>) => callTcp(status.runPort, host.service.caCertificatePEM, peer.certPEM, peer.keyPEM, req)
+
+      const snapshot = await remote({ op: 'catalogSnapshot' })
+      expect(snapshot.catalogSnapshot.projects.map((project: { path: string }) => project.path)).toEqual([workspace])
+      expect(snapshot.catalogSnapshot.removedProjectPaths).toBeUndefined()
+
+      expect((await remote({ op: 'projectAction', cwd: workspace, action: { kind: 'rename', name: 'Fresh Main' } })).projectAction).toBe(true)
+      expect((await remote({ op: 'projectAction', cwd: workspace, action: { kind: 'pin', pinned: true } })).projectAction).toBe(true)
+      const renamed = await remote({ op: 'catalogSnapshot' })
+      expect(renamed.catalogSnapshot.projects.find((project: { path: string }) => project.path === workspace)?.label).toBe('Fresh Main')
+      expect(createProjectStore(userDataDir).load().find((project) => project.cwd === workspace)?.removedAt).toBeUndefined()
+
+      expect((await remote({ op: 'projectAction', cwd: workspace, action: { kind: 'remove' } })).projectAction).toBe(true)
+      const removed = await remote({ op: 'catalogSnapshot' })
+      expect(removed.catalogSnapshot.projects).toEqual([])
+      expect(createProjectStore(userDataDir).load().find((project) => project.cwd === workspace)?.removedAt).toBeTypeOf('number')
+      expect((await remote({ op: 'projectAction', cwd: workspace, action: { kind: 'pin', pinned: true } })).error).toBeTruthy()
+    } finally {
+      await host.dispose()
+    }
+  }, 30_000)
 })

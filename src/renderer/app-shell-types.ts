@@ -43,7 +43,7 @@ export interface AppShellProps {
   pickConversation: (conversation: ConversationSummary) => boolean
   desktopConnections: ReturnType<typeof useDesktopConnections>
   remoteTarget: RemoteTarget | null
-  onProjectTargetChange: (target?: import('@shared/project-chat').ProjectChatTarget) => void
+  onProjectTargetChange: (target?: import('@shared/project-chat').ProjectChatTarget, task?: import('@shared/project-chat').ProjectChatTask) => void
   remoteQueueStore: import('./remote-prompt-queue').RemotePromptQueueStore
   setRemoteDraft: (key: string, value: string) => void
   scrollRef: RefObject<HTMLDivElement>

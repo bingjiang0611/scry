@@ -2,27 +2,13 @@ import { useId, useState } from 'react'
 import type { ProjectChatSnapshot, ProjectChatTask } from '@shared/project-chat'
 import type { ProviderId } from '@shared/provider'
 import { PROJECT_CHAT_COPY as copy } from '../constants/project-chat-copy'
-import { uiProviderLabel } from '../constants/provider-copy'
-import { hideFilesystemPaths, visibleTaskTitle } from '../task-title'
+import { projectTaskDetail, projectTaskNeedsAttention, projectTaskStatus, projectTaskTitle } from '../project-chat-task'
 import { Disclosure } from './Disclosure'
 import { Button } from './primitives/Button'
 import { Icon } from './primitives/Icon'
 import { IconButton } from './primitives/IconButton'
 import { Notice } from './primitives/Notice'
 import './project-chat-summary.css'
-
-function needsAttention(task: ProjectChatTask): boolean {
-  return Boolean(task.blocker) || task.status === 'blocked'
-}
-
-function taskStatus(task: ProjectChatTask): string {
-  if (task.blocker) return copy.blocker[task.blocker]
-  if (task.status === 'waiting') {
-    if (task.waitingFor === 'background') return copy.background
-    if (task.activeRunId) return copy.working
-  }
-  return copy.status[task.status] ?? copy.status.unknown
-}
 
 export function ProjectChatSummary({ snapshot, onOpenTask, onRefresh, error, providerId }: {
   snapshot?: ProjectChatSnapshot
@@ -34,15 +20,15 @@ export function ProjectChatSummary({ snapshot, onOpenTask, onRefresh, error, pro
   const listId = useId()
   const [expanded, setExpanded] = useState<boolean>()
   const tasks = snapshot?.tasks ?? []
-  const blocked = tasks.filter(needsAttention)
-  const rest = tasks.filter(task => !needsAttention(task))
+  const blocked = tasks.filter(projectTaskNeedsAttention)
+  const rest = tasks.filter(task => !projectTaskNeedsAttention(task))
   const open = expanded ?? blocked.length > 0
   const unsupported = (snapshot?.activeRunId ? snapshot.providerId : providerId ?? snapshot?.providerId) === 'claude'
   const limitation = snapshot?.delegationDisabled ? copy.disabled : unsupported ? copy.claude : undefined
   if (!tasks.length && !error && !limitation) return null
   const counts = new Map<string, number>()
   for (const task of rest) {
-    const status = taskStatus(task)
+    const status = projectTaskStatus(task)
     counts.set(status, (counts.get(status) ?? 0) + 1)
   }
   return <section className="project-chat-summary" aria-label={copy.tasks}>
@@ -65,12 +51,11 @@ export function ProjectChatSummary({ snapshot, onOpenTask, onRefresh, error, pro
       <div id={listId}>
         <Disclosure open={open}>{() => <ul className="project-chat-tasks">
           {[...blocked, ...rest].map(task => {
-            const title = hideFilesystemPaths(visibleTaskTitle(task.title, 'task', task.taskId))
-            const detail = [task.providerId && uiProviderLabel(task.providerId), taskStatus(task),
-              task.delivery && copy.delivery[task.delivery]].filter(Boolean).join(' · ')
+            const title = projectTaskTitle(task)
+            const detail = projectTaskDetail(task)
             const body = <>
               <span className="project-chat-task-title" title={title}>{title}</span>
-              <span className={needsAttention(task) ? 'project-chat-attention' : 'project-chat-task-state'}>{detail}</span>
+              <span className={projectTaskNeedsAttention(task) ? 'project-chat-attention' : 'project-chat-task-state'}>{detail}</span>
             </>
             return <li key={task.taskId} data-task-id={task.taskId} data-parent-run-id={task.parentRunId}>
               {task.conversationId
