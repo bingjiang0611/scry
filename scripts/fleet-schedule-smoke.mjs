@@ -185,6 +185,15 @@ async function click(id, selector, index) {
   await runCli(args)
 }
 
+async function openFleetPage(id) {
+  await waitFor(id, { selector: '.sb-workbench-toggle', timeoutMs: 30_000 })
+  const expanded = await evalValue(id, `document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'true'`)
+  if (!expanded) await click(id, '.sb-workbench-toggle')
+  await waitFor(id, { expr: `document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer')?.getAnimations({ subtree: true }).length === 0` })
+  await click(id, '[data-nav="fleet"]')
+  await waitFor(id, { selector: '.fleet-page' })
+}
+
 async function typeInto(id, selector, text) {
   await runCli(['ui', 'type', id, text, '--selector', selector, '--timeout', '20000', '--clear'])
 }
@@ -503,9 +512,7 @@ async function main() {
     check(expectedAt > Date.now() + 60_000, 'planned once trigger is not in the future')
 
     // 1. Enter Fleet from the sidebar and create a future one-shot schedule.
-    await waitFor(id, { selector: '.sb-fleet-entry', timeoutMs: 30_000 })
-    await click(id, '.sb-fleet-entry')
-    await waitFor(id, { selector: '.fleet-page' })
+    await openFleetPage(id)
     check((await textOf(id, '.fleet-page h1')).length > 0, 'fleet page header is missing')
     const availability = await evalValue(id, `(() => {
       const button = document.querySelector('.fleet-head-actions .btn.primary');
@@ -582,9 +589,7 @@ async function main() {
     // 4. Restart the App and read the state back through the UI and SQLite.
     const restarted = await runCli(['app', 'restart', id], { timeoutMs: 180_000 })
     check(restarted.data?.id === id, `app restart returned a different instance: ${String(restarted.data?.id)}`)
-    await waitFor(id, { selector: '.sb-fleet-entry', timeoutMs: 30_000 })
-    await click(id, '.sb-fleet-entry')
-    await waitFor(id, { selector: '.fleet-page' })
+    await openFleetPage(id)
     await waitFor(id, { selector: '.fleet-card[data-state="active"]', timeoutMs: 25_000 })
     const cardAfterRestart = await readCard(id)
     check(cardAfterRestart?.name === scheduleName && cardAfterRestart?.state === 'active', `card mismatch after restart: ${JSON.stringify(cardAfterRestart)}`)

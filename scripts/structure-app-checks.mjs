@@ -170,7 +170,7 @@ export async function exerciseStructureApp(cdp, evaluate, options = {}) {
     await wait(`${page}?.effect.getTiming().duration === 400`)
     await idle()
     await capture(`${theme}-analytics`)
-    await click('.sb-nav .sb-navitem:last-child')
+    await click('.sb-nav .sb-navitem[data-nav="meta-prompts"]')
     await wait(`document.querySelector('.meta-prompts-view') != null`)
     await idle()
     await capture(`${theme}-meta-prompts`)

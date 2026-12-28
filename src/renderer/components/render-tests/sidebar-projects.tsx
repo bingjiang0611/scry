@@ -536,4 +536,41 @@ describe('Sidebar 项目分组', () => {
     expect(activeNavHtml).toContain('class="sb-workbench-toggle" aria-expanded="true"')
     expect(activeNavHtml).toContain('class="sb-workbench-drawer" data-open="true"')
   })
+
+  it('定时任务入口收在工作台抽屉内，激活时才自动展开', () => {
+    const closedHtml = renderToStaticMarkup(
+      <Sidebar
+        projects={[]}
+        activeCwd={null}
+        onNewChat={() => {}}
+        onPick={() => {}}
+        onTogglePin={() => {}}
+        onArchive={() => {}}
+        onAnalytics={() => {}}
+        onFleet={() => {}}
+        onSettings={() => {}}
+      />
+    )
+    expect(closedHtml).toContain('class="sb-workbench-toggle" aria-expanded="false"')
+    expect(closedHtml).not.toContain('class="sb-workbench-drawer" data-open="true"')
+    expect(closedHtml).toContain('data-nav="fleet"')
+
+    const openHtml = renderToStaticMarkup(
+      <Sidebar
+        projects={[]}
+        activeCwd={null}
+        onNewChat={() => {}}
+        onPick={() => {}}
+        onTogglePin={() => {}}
+        onArchive={() => {}}
+        onAnalytics={() => {}}
+        onFleet={() => {}}
+        fleetActive
+        onSettings={() => {}}
+      />
+    )
+    expect(openHtml).toContain('class="sb-workbench-toggle" aria-expanded="true"')
+    expect(openHtml).toContain('class="sb-workbench-drawer" data-open="true"')
+    expect(openHtml).toContain('class="sb-navitem active" data-nav="fleet"')
+  })
 })

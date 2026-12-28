@@ -1200,11 +1200,13 @@ describe('fleet sidebar navigation', () => {
     />
   )
 
-  it('shows a primary schedules entry with active state and unread badge', async () => {
+  it('puts the schedules entry in the workbench drawer with active state and unread badge', async () => {
     request.mockResolvedValueOnce({ notifications: [], nextCursor: null, total: 0, unread: 3 })
     await refreshFleetUnreadBadge()
     const html = sidebar()
-    expect(html).toContain('class="sb-fleet-entry is-active"')
+    expect(html).toContain('class="sb-workbench-drawer" data-open="true"')
+    expect(html).toContain('class="sb-navitem active" data-nav="fleet"')
+    expect(html).not.toContain('sb-fleet-entry')
     expect(html).toContain('aria-current="page"')
     expect(html).toContain(zh.nav.label)
     expect(html).toContain(`aria-label="${zh.nav.unread(3)}"`)
@@ -1221,7 +1223,7 @@ describe('fleet sidebar navigation', () => {
     request.mockResolvedValueOnce({ notifications: [], nextCursor: null, total: 0, unread: 0 })
     await refreshFleetUnreadBadge()
     const none = sidebar()
-    expect(none).not.toContain('sb-fleet-badge')
+    expect(none).not.toContain('sb-nav-badge')
   })
 
   it('renders scheduled sessions in a dedicated sidebar group, never inside project groups', async () => {
@@ -1250,7 +1252,7 @@ describe('fleet sidebar navigation', () => {
 
     setFleetLocale('en')
     const html = sidebar()
-    expect(html).toContain('class="sb-fleet-entry is-active"')
+    expect(html).toContain('class="sb-navitem active" data-nav="fleet"')
     expect(html).toContain(en.nav.label)
   })
 })
