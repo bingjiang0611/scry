@@ -20,10 +20,19 @@ export function createWorkspaceRuntime(deps: {
   let projectStoreInstance: ReturnType<typeof createProjectStore> | undefined
   const projectStore = () => projectStoreInstance ??= createProjectStore(deps.appUserDataDir)
   const isUnboundChat = (cwd: string): boolean => isUnboundChatDirectory(deps.appUserDataDir, cwd)
+  const rawRemovedAt = (canonical: string): number | undefined =>
+    projectStore().load().find(project => project.cwd === canonical && project.removedAt)?.removedAt
+  // A fresh prepare after removal supersedes removedAt only for a main checkout; linked worktrees stay run directories.
+  const projectRemovedAt = (canonical: string): number | undefined => {
+    const removedAt = rawRemovedAt(canonical)
+    if (removedAt === undefined) return undefined
+    if (!deps.isPreparedTarget) return removedAt
+    if (isManagedWorktreePath(deps.appUserDataDir, canonical) || deps.isPreparedWorktree?.(canonical)) return removedAt
+    return deps.isPreparedTarget(canonical, removedAt) ? undefined : removedAt
+  }
   const isPreparedTarget = (canonical: string): boolean => {
     if (!deps.isPreparedTarget) return deps.isPreparedWorktree?.(canonical) === true
-    const removedAt = projectStore().load().find(project => project.cwd === canonical && project.removedAt)?.removedAt
-    return deps.isPreparedTarget(canonical, removedAt)
+    return deps.isPreparedTarget(canonical, rawRemovedAt(canonical))
   }
   const rememberProject = (cwd: string): void => {
     const canonical = canonicalExistingDirectory(cwd)
@@ -40,7 +49,7 @@ export function createWorkspaceRuntime(deps: {
   }
   const knownProjectDirectories = (): Set<string> => new Set([
     ...recentStore().load(),
-    ...projectStore().load().filter((project) => !project.removedAt).map((project) => project.cwd),
+    ...projectStore().load().filter((project) => projectRemovedAt(project.cwd) === undefined).map((project) => project.cwd),
     ...deps.loadSessions().flatMap((session) => [session.cwd, session.projectCwd])
       .filter((cwd): cwd is string => !!cwd && !isUnboundChatPath(deps.appUserDataDir, cwd))
   ])
@@ -58,5 +67,5 @@ export function createWorkspaceRuntime(deps: {
   }
 
   const isPreparedWorktree = (canonical: string): boolean => deps.isPreparedWorktree?.(canonical) === true
-  return { homeDir, homeFileAccess, recentStore, projectStore, rememberProject, knownProjectDirectories, resolveKnownProjectDirectory, remoteProjectRoots, resolveRemoteProjectDirectory, isPreparedWorktree }
+  return { homeDir, homeFileAccess, recentStore, projectStore, rememberProject, knownProjectDirectories, resolveKnownProjectDirectory, remoteProjectRoots, resolveRemoteProjectDirectory, isPreparedWorktree, projectRemovedAt }
 }

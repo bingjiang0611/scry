@@ -36,6 +36,10 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
     isManagedWorktreePath(inputs.userDataDir, path) ||
     isUnboundChatPath(inputs.userDataDir, path) ||
     runtime.isPreparedWorktree?.(path) === true
+  const projectRemovedAt = (cwd: string): number | undefined => {
+    if (runtime.projectRemovedAt) return runtime.projectRemovedAt(cwd)
+    return runtime.projectStore?.().load().find((project) => project.cwd === cwd && project.removedAt)?.removedAt
+  }
   const projectRecordsByCwd = (): Map<string, import('../main/app-store-types').ProjectRecord> => {
     const records = new Map<string, import('../main/app-store-types').ProjectRecord>()
     for (const record of runtime.projectStore?.().load() ?? []) records.set(record.cwd, record)
@@ -144,7 +148,7 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
     listProjects: () => {
       const records = projectRecordsByCwd()
       return runtime.remoteProjectRoots()
-        .filter((path) => !isHiddenProjectPath(path) && !records.get(path)?.removedAt)
+        .filter((path) => !isHiddenProjectPath(path) && projectRemovedAt(path) === undefined)
         .map((path) => {
           const record = records.get(path)
           return {
@@ -158,7 +162,8 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
       listRemovedProjects: () => {
         const roots = new Set(runtime.remoteProjectRoots())
         return runtime.projectStore!().load()
-          .filter((project) => Boolean(project.removedAt) && roots.has(project.cwd) && !isHiddenProjectPath(project.cwd))
+          .filter((project) => Boolean(project.removedAt) && projectRemovedAt(project.cwd) !== undefined &&
+            roots.has(project.cwd) && !isHiddenProjectPath(project.cwd))
           .map((project) => project.cwd)
       }
     } : {}),
@@ -196,14 +201,14 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
           const label = action.name.trim()
           if (!label || label.length > 120) throw new Error('invalid_project_action')
           const existing = store.load().find((project) => project.cwd === cwd)
-          if (existing?.removedAt) return false
-          if (!existing) store.remember(cwd)
+          if (existing?.removedAt && projectRemovedAt(cwd) !== undefined) return false
+          if (!existing || existing.removedAt) store.remember(cwd)
           return store.rename(cwd, label)
         }
         if (action.kind === 'pin') {
           const existing = store.load().find((project) => project.cwd === cwd)
-          if (existing?.removedAt) return false
-          if (!existing) store.remember(cwd)
+          if (existing?.removedAt && projectRemovedAt(cwd) !== undefined) return false
+          if (!existing || existing.removedAt) store.remember(cwd)
           return store.setPinned(cwd, action.pinned)
         }
         store.remove(cwd)
@@ -252,7 +257,7 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
     sessionCatalogRevision: () => {
       const roots = canonicalRemoteProjectRoots(runtime.knownProjectDirectories())
       const removed = (runtime.projectStore?.().load() ?? [])
-        .filter((project) => Boolean(project.removedAt))
+        .filter((project) => Boolean(project.removedAt) && projectRemovedAt(project.cwd) !== undefined)
         .map((project) => project.cwd)
         .sort()
       return createHash('sha256').update(JSON.stringify([roots, removed])).digest('hex')
@@ -260,7 +265,9 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
     listSessions: () => {
       const roots = canonicalRemoteProjectRoots(runtime.knownProjectDirectories())
       const removedCwds = new Set(
-        (runtime.projectStore?.().load() ?? []).filter((project) => Boolean(project.removedAt)).map((project) => project.cwd)
+        (runtime.projectStore?.().load() ?? [])
+          .filter((project) => Boolean(project.removedAt) && projectRemovedAt(project.cwd) !== undefined)
+          .map((project) => project.cwd)
       )
       const activeRuns = runtime.runs.activeStates()
       const out: RemoteSessionRef[] = []

@@ -359,6 +359,10 @@ describe('prepareWorkspace with real Git', { timeout: 15_000 }, () => {
     expect(service.store.isPreparedTarget(cwd, preparedAt - 1)).toBe(true)
     expect(service.store.isPreparedTarget(cwd, preparedAt)).toBe(false)
     expect(service.preparedWorkspaceSource(cwd)).toBeUndefined()
+    writeFileSync(join(userData, 'projects.json'), JSON.stringify([
+      { cwd, lastOpenedAt: 1, removedAt: 1 },
+      { cwd: linked, lastOpenedAt: 1, removedAt: 1 }
+    ]))
     const runtime = createWorkspaceRuntime({
       appUserDataDir: userData, loadSessions: () => [],
       isPreparedWorktree: path => service.store.isPreparedWorktree(path),
@@ -366,7 +370,9 @@ describe('prepareWorkspace with real Git', { timeout: 15_000 }, () => {
     })
     expect(runtime.resolveKnownProjectDirectory(cwd)).toBe(cwd)
     expect(runtime.resolveRemoteProjectDirectory(cwd)).toBe(cwd)
-    expect(runtime.knownProjectDirectories()).toEqual(new Set())
+    expect(runtime.projectRemovedAt(cwd)).toBeUndefined()
+    expect(runtime.knownProjectDirectories()).toEqual(new Set([cwd]))
+    expect(runtime.projectRemovedAt(linked)).toBe(1)
 
     const fromMain = await service.workspaceChoices({ cwd, kind: 'worktrees' })
     if (fromMain.status !== 'available' || fromMain.data.page.kind !== 'worktrees') throw new Error('choices unavailable')
@@ -383,5 +389,8 @@ describe('prepareWorkspace with real Git', { timeout: 15_000 }, () => {
     expect(preparedLinked.worktreeKind).toBe('linked')
     expect(service.store.isPreparedWorktree(linked)).toBe(true)
     expect(service.preparedWorkspaceSource(linked)).toBe(cwd)
+    expect(runtime.projectRemovedAt(linked)).toBe(1)
+    expect(runtime.knownProjectDirectories()).toEqual(new Set([cwd]))
+    expect(runtime.resolveRemoteProjectDirectory(linked)).toBe(linked)
   })
 })

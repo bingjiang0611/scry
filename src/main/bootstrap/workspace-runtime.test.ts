@@ -116,9 +116,14 @@ describe('managed worktree directory grants', () => {
     runtime.projectStore().remove(main)
     expect(() => runtime.resolveKnownProjectDirectory(main)).toThrow('尚未通过 Scry 目录选择器授权')
     expect(() => runtime.resolveRemoteProjectDirectory(main)).toThrow('工作目录不在 Scry 已授权项目内')
+    expect(runtime.projectRemovedAt(main)).toBeTypeOf('number')
+    expect(runtime.knownProjectDirectories()).toEqual(new Set())
 
     freshPrepare = true
     expect(runtime.resolveKnownProjectDirectory(main)).toBe(realpathSync(main))
     expect(runtime.resolveRemoteProjectDirectory(main)).toBe(realpathSync(main))
+    expect(runtime.projectRemovedAt(main)).toBeUndefined()
+    expect(runtime.knownProjectDirectories()).toContain(realpathSync(main))
+    expect(runtime.remoteProjectRoots()).toEqual([realpathSync(main)])
   })
 })
