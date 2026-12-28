@@ -16,20 +16,22 @@ export interface ProjectChatTasksQuery {
  * host's catalog or a verified project task list.
  */
 export function useProjectChatTasks(query?: ProjectChatTasksQuery) {
-  const [result, setResult] = useState<ProjectChatRead>()
+  const [stored, setStored] = useState<{ key: string; result: ProjectChatRead }>()
   const refreshRef = useRef<() => void>()
   const connectionId = query?.connectionId
   const cwd = query?.cwd
   const rootId = query?.rootId
+  const key = query && cwd && rootId ? JSON.stringify([connectionId ?? null, cwd, rootId]) : undefined
 
   useEffect(() => {
-    if (!query || !cwd || !rootId) {
-      setResult(undefined)
+    if (!key || !cwd || !rootId) {
+      setStored(undefined)
       refreshRef.current = undefined
       return
     }
+    const currentKey = key
     const target = { cwd, rootId }
-    setResult(undefined)
+    setStored(undefined)
     const api = window.scry
     const read = async (): Promise<ProjectChatSnapshot> => {
       if (connectionId) {
@@ -39,7 +41,7 @@ export function useProjectChatTasks(query?: ProjectChatTasksQuery) {
       if (!api.conversations?.projectChat) throw new Error(PROJECT_CHAT_COPY.unsupported)
       return verifyProjectChat(await api.conversations.projectChat(target), target)
     }
-    const observer = observeProjectChat(read, setResult)
+    const observer = observeProjectChat(read, result => setStored({ key: currentKey, result }))
     refreshRef.current = observer.refresh
     const changed = (): void => { if (!document.hidden) void observer.refresh() }
     let timer: number | undefined
@@ -69,14 +71,15 @@ export function useProjectChatTasks(query?: ProjectChatTasksQuery) {
       window.removeEventListener('focus', changed)
       document.removeEventListener('visibilitychange', changed)
     }
-  }, [connectionId, cwd, rootId])
+  }, [key, connectionId, cwd, rootId])
 
+  const result = key && stored?.key === key ? stored.result : undefined
   const snapshot = result && 'snapshot' in result ? result.snapshot : undefined
   const error = result && 'error' in result ? ipcErrorMessage(result.error) : undefined
   return {
     snapshot,
     error,
-    loading: Boolean(query && cwd && rootId) && !result,
+    loading: Boolean(key) && !result,
     refresh: useCallback(() => refreshRef.current?.(), [])
   }
 }
