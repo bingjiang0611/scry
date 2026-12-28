@@ -1,11 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { LLM_METRICS, type LlmMetric, type LlmMetricSample } from '@shared/llm-performance'
-import { PROVIDER_LABELS } from '@shared/provider'
+import { uiProviderLabel } from '../constants/provider-copy'
 import { LLM_PERFORMANCE_COPY as copy } from '../constants/llm-performance-copy'
 import { useFirstReadyList } from '../hooks/useFirstReadyList'
 import { clock, day, formatMetric, metricAxisMax, type ModelDistribution, type RangeHours } from './llm-performance-data'
 
-const agentLabel = (providerId: ModelDistribution['providerId']): string => providerId ? PROVIDER_LABELS[providerId] : ''
+const agentLabel = (providerId: ModelDistribution['providerId']): string => providerId ? uiProviderLabel(providerId) : ''
 
 /** 模型对比表：表头带单位，缺值留空；已完成和运行中轮次均为零的模型不成行。 */
 export function PerfTable({ groups, selected, colorOf, gatewayOf, onSelect }: {

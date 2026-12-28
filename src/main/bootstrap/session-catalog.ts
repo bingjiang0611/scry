@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import type { ActiveRun } from '../../shared/trace'
 import type { AgentDataUpdated, AgentStartRequest } from '../../shared/runtime'
 import { createAppSessionStore, mergeProjectMetas, type AppSession, type ProjectMeta } from '../app-store'
@@ -14,6 +15,9 @@ import type { AppRunStartOptions } from './run-frontdoor'
 import type { createWorkspaceRuntime } from './workspace-runtime'
 import type { Conversation, ConversationTurn } from '../../shared/conversation'
 import type { ReadConversationProjection } from '../conversation-service-deps'
+import { createPiProfileRuntime } from './pi-profiles'
+import { verifyPiNativeSessionIdentity } from '../pi-native-history'
+import { resolveLegacyRotomBinding } from '../legacy-rotom-binding'
 
 /**
  * 该轮是否就是旧入口要写的那个原生 session：run、归档与绑定三种身份都算。
@@ -28,7 +32,7 @@ function ownsNativeSession(conversation: Conversation, turn: ConversationTurn, s
 
 export function createSessionCatalog({
   recentStore, projectStore, userDataDir, publishDataUpdated, unsettledRuns, getProviderRegistry,
-  forkManagedConversation, startAppRun, homeDir, resolveKnownProjectDirectory, projection, handoffCursor
+  forkManagedConversation, startAppRun, homeDir, resolveKnownProjectDirectory, projection, handoffCursor, projectCoordinator
 }: {
   recentStore: ReturnType<typeof createWorkspaceRuntime>['recentStore']
   projectStore: ReturnType<typeof createWorkspaceRuntime>['projectStore']
@@ -43,8 +47,9 @@ export function createSessionCatalog({
   resolveKnownProjectDirectory: (cwd: string) => string
   /** F: the handoff cursor reader the daemon supplies; absent in builds without an orchestration store. */
   handoffCursor?: ConversationServiceDeps['handoffCursor']
+  projectCoordinator?: ConversationServiceDeps['projectCoordinator']
   projection?: {
-    read(): AppSession[] | undefined
+    read(excludeConversation?: (id: string, cwd: string) => boolean): AppSession[] | undefined
     beforeMirrorWrite(previous: readonly AppSession[], next: readonly AppSession[]): void
     readConversation: ReadConversationProjection
     recordConversation(conversation: Conversation): void
@@ -65,8 +70,17 @@ export function createSessionCatalog({
       })
     return traceCatalogRecovery
   }
-  const listProjectCatalog = async (): Promise<ProjectMeta[]> => {
-    const projected = projection?.read()
+  const listProjectCatalog = async () => {
+    // A queued wake can replace lastRunId before the running turn's native binding
+    // is durable. The projection still identifies the exact conversation owner.
+    const owners = projection && await conversationStore().loadOwnership()
+    const projected = projection?.read((id, cwd) => {
+      const owner = owners?.get(id)
+      if (!owner || owner.cwd !== cwd) return false
+      if (owner.projectMain) return true
+      const parent = owner.delegation && owners?.get(owner.delegation.parentSessionKey)
+      return parent?.projectMain === true && parent.cwd === cwd
+    })
     if (!projected) void recoverTraceCatalogOnce()
     const sessionProjects = appSessionStore().listProjects(projected)
     // 无项目对话各自使用一个持久专属目录：它们是同一个「不绑定项目」分组，
@@ -161,6 +175,8 @@ export function createSessionCatalog({
     await conversationStore().assertLegacyWriteAllowed(scope, deletion)
   }
   let conversationServiceInstance: ConversationService | undefined
+  const legacyRotomProfiles = createPiProfileRuntime({ userDataDir })
+  const piSessionRoot = join(homeDir, '.pi', 'agent', 'sessions')
   const conversationService = (): ConversationService => conversationServiceInstance ??= new ConversationService({
     store: conversationStore(),
     readProjection: projection?.readConversation,
@@ -168,6 +184,20 @@ export function createSessionCatalog({
     forkNative: forkManagedConversation,
     supportsHistoricalInput: (providerId) => getProviderRegistry().get(providerId).historicalContext === true,
     ...(handoffCursor === undefined ? {} : { handoffCursor }),
+    ...(projectCoordinator ? { projectCoordinator } : {}),
+    legacyRotomBinding: (input) => resolveLegacyRotomBinding(input, {
+      resolveLegacyRotomProfile: async (id) => {
+        const profile = await legacyRotomProfiles.resolveLegacyRotomProfile(id)
+        return profile ? { id: profile.id } : undefined
+      },
+      verifyNativeSession: ({ cwd, nativeSessionId, legacyRotom }) => verifyPiNativeSessionIdentity({
+        sessionRoot: piSessionRoot, cwd, sessionId: nativeSessionId, ...(legacyRotom ? { legacyRotom: true } : {})
+      }),
+      unsettledRuns: () => unsettledRuns().map((run) => ({
+        runId: run.runId, providerId: run.providerId, agentProfileId: run.agentProfileId,
+        cwd: run.cwd, externalSessionId: run.externalSessionId
+      }))
+    }),
     supportsHistoryReader: (providerId) => getProviderRegistry().get(providerId).historyReader === true,
     startAppRun: async (request, options) => {
       const result = await startAppRun(request, options)

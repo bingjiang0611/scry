@@ -42,6 +42,9 @@ const PROVIDER_PERMISSION_EFFECTS: Readonly<Record<ProviderId, PermissionEffects
     default: { edits: 0, commands: 0, network: 0, sandbox: 1 },
     auto_accept_edits: { edits: 2, commands: 0, network: 0, sandbox: 1 },
     full_access: { edits: 2, commands: 2, network: 2, sandbox: 1 }
+  },
+  rotom: {
+    full_access: { edits: 2, commands: 2, network: 2, sandbox: 1 }
   }
 }
 
@@ -85,4 +88,38 @@ export function permissionEffectWithinCaller(
   const caller = permissionEffect(callerProvider, callerMode)
   const target = permissionEffect(targetProvider, targetMode)
   return Boolean(caller && target && effectWithinCaller(caller, target))
+}
+
+export type PermissionAdmission =
+  | { ok: true; mode: AgentPermissionMode }
+  | { ok: false; available: readonly AgentPermissionMode[]; supported: readonly AgentPermissionMode[] }
+
+export interface PermissionPolicyContext {
+  callerProvider: string | null
+  targetProvider: string | null
+}
+
+export function permissionWithinCaller(
+  callerMode: AgentPermissionMode,
+  supported: readonly AgentPermissionMode[],
+  context: PermissionPolicyContext
+): PermissionAdmission {
+  const ordered = AGENT_PERMISSION_MODES.filter((mode) => supported.includes(mode))
+  const callerEffect = permissionEffect(context.callerProvider, callerMode)
+  const eligible = ordered.filter((mode) => {
+    if (!callerEffect) return false
+    const targetEffect = permissionEffect(context.targetProvider, mode)
+    return Boolean(targetEffect && effectWithinCaller(callerEffect, targetEffect))
+  })
+  if (eligible.length === 0) return { ok: false, available: ordered, supported: ordered }
+  return { ok: true, mode: eligible[eligible.length - 1]! }
+}
+
+export function permissionEscalationMessage(
+  callerMode: AgentPermissionMode,
+  supported: readonly AgentPermissionMode[]
+): string {
+  return supported.length > 0
+    ? `目标 Provider 没有不超过发起方 "${callerMode}" 的可用权限档位（可用：${supported.join(' / ')}），拒绝提权`
+    : `目标 Provider 没有可用于发起方 "${callerMode}" 的权限档位`
 }

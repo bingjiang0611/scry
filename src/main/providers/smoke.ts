@@ -11,7 +11,7 @@ import { smokeHistoryReaderFacet, smokeReaderRead } from './smoke-history-reader
 import { emitLargeTrace, emitLongStream, emitPacedStream, isLargeTracePrompt, isLongStreamPrompt, isPacedStreamPrompt } from './smoke-paced-stream'
 import { runSmokePostToolScenarios, runSmokePromptScenarios } from './smoke-scenarios'
 
-export type SmokeFixtureProviderId = 'claude' | 'codex' | 'qoder' | 'opencode' | 'pi'
+export type SmokeFixtureProviderId = 'claude' | 'codex' | 'qoder' | 'opencode' | 'pi' | 'rotom'
 
 /** Packaged smoke-only adapter. Enabled only by the explicit test process environment. */
 export function createSmokeProviderAdapter(providerId: SmokeFixtureProviderId = 'codex'): ProviderAdapter {
@@ -103,7 +103,7 @@ export function createSmokeProviderAdapter(providerId: SmokeFixtureProviderId = 
           // Model acceptance with provider-specific receipt kinds. These receipts
           // come from the fixture, not from a native Provider run.
           if (providerId === 'codex' && request.prompt !== 'conversation unknown input') history.accepted(sessionId, 'codex_turn_start_response', `${request.runId}:provider-turn`)
-          if (providerId === 'pi') history.accepted(sessionId, 'pi_persisted_session_entry', `${request.runId}:provider-turn`)
+          if (providerId === 'pi' || providerId === 'rotom') history.accepted(sessionId, 'pi_persisted_session_entry', `${request.runId}:provider-turn`)
           if (providerId === 'qoder') history.accepted(sessionId, 'qoder_transcript_user_uuid', `${request.runId}:provider-turn`)
           if (providerId === 'opencode') history.accepted(sessionId, 'opencode_prompt_user_message', `${request.runId}:provider-turn`)
         }
@@ -217,8 +217,8 @@ export function createSmokeProviderAdapter(providerId: SmokeFixtureProviderId = 
         ...context,
         mode: 'read',
         state: 'ready',
-        data: { models: [], permissions: providerId === 'pi'
-          ? [{ id: 'full_access', label: '本机完全访问', description: 'synthetic Pi fixture; no sandbox' }]
+        data: { models: [], permissions: providerId === 'pi' || providerId === 'rotom'
+          ? [{ id: 'full_access', label: '本机完全访问', description: `synthetic ${providerId} fixture without sandbox` }]
           : [{ id: 'default', label: '默认审批', description: 'smoke fixture' }] },
         observedAt: Date.now()
       })

@@ -48,8 +48,8 @@ export async function enrollLocal(service: Awaited<ReturnType<typeof createDaemo
   return { keyPEM, certPEM: grant.certificatePEM }
 }
 
-export async function call(socketPath: string, ca: string, cert: string, key: string, request: Record<string, unknown>) {
-  const raw: Socket = netConnect(socketPath)
+export async function call(socketPath: string | number, ca: string, cert: string, key: string, request: Record<string, unknown>) {
+  const raw: Socket = typeof socketPath === 'string' ? netConnect(socketPath) : netConnect(socketPath, '127.0.0.1')
   await once(raw, 'connect')
   const socket: TLSSocket = tlsConnect({ socket: raw, ca, cert, key, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', checkServerIdentity: () => undefined })
   await once(socket, 'secureConnect')

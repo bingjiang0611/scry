@@ -11,6 +11,7 @@ import { listDesktopDirectories, selectDesktopDirectory } from '../main/remote/d
 import { createRemoteRunBinding, type RemoteRunCompletion } from '../main/remote/remote-run-binding'
 import { abandonRefusedLaunch } from '../main/remote/managed-launches'
 import type { ManagedConversationStart } from '../main/conversation-service-deps'
+import type { ProviderRunRequest } from '../main/providers/types'
 import { canonicalRemoteProjectRoots } from '../main/remote/remote-directory-browser'
 import { observeSessionStatus } from '../main/remote/remote-workspace'
 import { isManagedWorktreePath } from '../main/project-store'
@@ -95,6 +96,18 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
       messageLaunch: inputs.messageLaunch,
       ...(inputs.managedLaunches ? { managedLaunch: (runId) => inputs.managedLaunches!.take(runId) } : {}),
       startAppRun: async (input) => {
+        let nativeSessionId: string | undefined
+        let registeredCwd: string | undefined
+        const onBackgroundWake: NonNullable<ProviderRunRequest['onBackgroundWake']> = (wake) => {
+          // Only this ledger run holds the authorization. The App run ID is a trace alias.
+          if (!nativeSessionId || !registeredCwd || wake.sessionId !== nativeSessionId || wake.cwd !== registeredCwd) return
+          inputs.orchestration.wakeBackground?.({ runId: input.ledgerRunId, taskIds: wake.taskIds, reason: wake.reason })
+        }
+        let restartNote: ProviderRunRequest['restartNote']
+        if (!input.request.prompt.trimStart().startsWith('/')) {
+          try { restartNote = inputs.orchestration.restartNoteForRun?.(input.ledgerRunId) }
+          catch { /* An unreadable notice cannot block the user's own message. */ }
+        }
         const started = await runtime.startAppRun({
           ...input.request,
           commandId: input.ledgerRunId,
@@ -108,17 +121,21 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
           ledgerRunId: input.ledgerRunId,
           permissionModeOverride: input.permissionModeOverride,
           providerPrompt: input.providerPrompt,
+          restartNote,
           onTraceEvent: input.onTraceEvent,
-          onSession: input.onSession,
+          onSession: (sessionId) => {
+            nativeSessionId = sessionId
+            input.onSession?.(sessionId)
+          },
           grantScope: input.grantScope,
           ...(input.managedConversation ? { managedConversation: input.managedConversation } : {}),
           ...(input.onStarted ? { onStarted: input.onStarted } : {}),
           ...(input.onWorkspaceProgress ? { onWorkspaceProgress: input.onWorkspaceProgress } : {}),
-          // C3: detached work outlives the answered run, so the wake is submitted by the authority.
-          ...(inputs.orchestration?.wakeBackground
-            ? { onBackgroundWake: (wake: { taskIds: string[]; reason: 'continuation' | 'terminal' | 'cleared'; sessionId: string; cwd: string | undefined }) => inputs.orchestration!.wakeBackground!({ runId: input.runId, taskIds: wake.taskIds, reason: wake.reason }) }
-            : {}),
-          onRegistered: (result) => input.onRegistered?.({ cwd: result.cwd ?? input.request.cwd! })
+          ...(inputs.orchestration.wakeBackground ? { onBackgroundWake } : {}),
+          onRegistered: (result) => {
+            registeredCwd = result.cwd ?? input.request.cwd
+            input.onRegistered?.({ cwd: registeredCwd! })
+          }
         })
         return 'remoteCompletion' in started ? started.remoteCompletion : started as RemoteRunCompletion
       }
@@ -150,7 +167,7 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
     listProviderControls: (query) => runtime.getRemoteProviderDiscovery().selected(query),
     listProvidersFull: () => runtime.getRemoteProviderDiscovery().legacy(),
     listCommands: async ({ providerId, cwd, agentProfileId }) => {
-      if (!['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity'].includes(providerId) ||
+      if (!['claude', 'codex', 'qoder', 'opencode', 'pi', 'rotom', 'antigravity'].includes(providerId) ||
           !runtime.providerRegistry.isRegistered(providerId as ProviderId)) {
         return { commands: [], reason: 'unsupported_provider' }
       }

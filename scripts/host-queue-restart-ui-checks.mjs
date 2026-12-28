@@ -2,6 +2,8 @@
 // useRestartContinue hook and RestartNoteRow; this module only sends trusted clicks and releases
 // host answers, so the assertions are about what a user can see and do, not hook internals.
 export const hostQueueRestartScenarios = [
+  'read-only-note',
+  'permission-changed',
   'refusal',
   'double-press',
   'late-note',
@@ -55,7 +57,7 @@ export async function exerciseHostQueueRestart(contents, scenario) {
   })()`)
   const openA = async () => {
     await wait(`${notes('restart-session-a')} === 1`)
-    await resolveNote('restart-session-a', { resolved: true, pending: true })
+    await resolveNote('restart-session-a', { resolved: true, pending: true, canContinue: true })
     await wait(`document.querySelector('#restart-note button')?.textContent === '继续'`)
     const button = await continueButton()
     check(button?.visible === true && button.disabled === false, 'the held note must offer a visible, enabled 继续')
@@ -66,8 +68,46 @@ export async function exerciseHostQueueRestart(contents, scenario) {
   }
 
   // Both copy strings are the user-visible contract from RESTART_NOTE_COPY.
-  const refused = (reason) => `没能继续：${reason}`
+  const refused = (reason) => reason === 'orchestration_write_indeterminate'
+    ? '无法确认是否已提交。请先核对会话记录。'
+    : '提交未成功，提示已保留。请稍后重试。'
   const consumedCopy = '这条重启提示已经用过了，不会再发一次'
+
+  if (scenario === 'read-only-note' || scenario === 'permission-changed') {
+    if (scenario === 'read-only-note') {
+      await wait(`${notes('restart-session-a')} === 1`)
+      await resolveNote('restart-session-a', { resolved: true, pending: true })
+    } else {
+      await openA()
+      await pressOnce()
+      await resolvePress('restart-session-a', { ok: false, reason: 'restart_permission_unavailable' })
+    }
+    const checkHint = async () => {
+      await wait(`document.querySelector('#restart-note')?.textContent.includes('下一条消息')`)
+      const html = await read("document.querySelector('#restart-note').innerHTML")
+      check(!/重启|取消|restart_permission_unavailable/.test(html), 'an information-only note claimed a cancellation or leaked an error code')
+      check((await continueButton()) === null, 'an unverified note must not offer continuation')
+      check(await read(`(() => {
+        const frame = document.querySelector('#restart-note')
+        frame.style.width = '280px'
+        const hint = [...frame.querySelectorAll('*')].find(node => !node.children.length && node.textContent.includes('下一条消息'))
+        return hint?.getBoundingClientRect().height > 0 && hint.scrollWidth <= hint.clientWidth + 1 &&
+          frame.scrollWidth <= frame.clientWidth + 1
+      })()`), 'the ordinary-send hint must remain readable in a narrow composer')
+    }
+    await checkHint()
+    await click('#refresh')
+    await wait(`${notes('restart-session-a')} === 2`)
+    await resolveNote('restart-session-a', { resolved: true, pending: true, canContinue: false })
+    await raf()
+    await checkHint()
+    await click('#refresh')
+    await wait(`${notes('restart-session-a')} === 3`)
+    await resolveNote('restart-session-a', { resolved: true, pending: false })
+    await wait(`document.querySelector('#restart-note').childElementCount === 0`)
+    check((await counts()).presses.length === (scenario === 'read-only-note' ? 0 : 1), 'refresh must not submit a note')
+    return { scenario, neutralHint: true, noRetry: true, clearedOnConsumption: true }
+  }
 
   if (scenario === 'refusal' || scenario === 'double-press') {
     await openA()
@@ -94,7 +134,7 @@ export async function exerciseHostQueueRestart(contents, scenario) {
     // A refetch is not newer evidence than the host's refusal, and must not erase it.
     await click('#refresh')
     await wait(`${notes('restart-session-a')} === 2`)
-    await resolveNote('restart-session-a', { resolved: true, pending: true })
+    await resolveNote('restart-session-a', { resolved: true, pending: true, canContinue: true })
     await raf()
     const afterRefetch = await alert()
     check(afterRefetch?.text === refused('submit_rejected') && afterRefetch.visible, 'a refetch must not wipe the visible refusal')
@@ -107,10 +147,10 @@ export async function exerciseHostQueueRestart(contents, scenario) {
     await wait(`${notes('restart-session-a')} === 1`)
     await click('#switch-b')
     await wait(`${notes('restart-session-b')} === 1`)
-    await resolveNote('restart-session-b', { resolved: true, pending: true })
+    await resolveNote('restart-session-b', { resolved: true, pending: true, canContinue: true })
     await wait(`document.querySelector('#active-session')?.textContent === 'restart-session-b' && document.querySelector('#restart-note button')?.textContent === '继续'`)
     // Session A's read answers only after the user moved on.
-    await resolveNote('restart-session-a', { resolved: true, pending: true })
+    await resolveNote('restart-session-a', { resolved: true, pending: true, canContinue: true })
     await raf()
     const button = await continueButton()
     check(button?.text === '继续' && button.visible, 'a late answer for the old session must not replace the current offer')
@@ -124,7 +164,7 @@ export async function exerciseHostQueueRestart(contents, scenario) {
     await pressOnce()
     await click('#switch-b')
     await wait(`${notes('restart-session-b')} === 1`)
-    await resolveNote('restart-session-b', { resolved: true, pending: true })
+    await resolveNote('restart-session-b', { resolved: true, pending: true, canContinue: true })
     await wait(`document.querySelector('#restart-note button')?.textContent === '继续'`)
     // Session A's press answers only after the user moved on.
     await resolvePress('restart-session-a', { ok: true })
@@ -149,7 +189,7 @@ export async function exerciseHostQueueRestart(contents, scenario) {
     // Refetching cannot turn an unknown write into a safe one.
     await click('#refresh')
     await wait(`${notes('restart-session-a')} === 2`)
-    await resolveNote('restart-session-a', { resolved: true, pending: true })
+    await resolveNote('restart-session-a', { resolved: true, pending: true, canContinue: true })
     await raf()
     const afterRefetch = await alert()
     check(afterRefetch?.text === copy && afterRefetch.visible, 'a refetch must not hide the unknown outcome')

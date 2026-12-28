@@ -1,4 +1,5 @@
-import { PROMPT_PREVIEW_MAX_CHARS, type TurnProjectionRow } from './types'
+import { PROMPT_PREVIEW_MAX_CHARS, type RunProjectionRow, type TurnProjectionRow } from './types'
+import { isDelegationNotice } from './run-metadata'
 import type { Evidence } from '../../shared/turn-record-contracts'
 import { isRemoteSessionOutcome, normalizeSessionOutcomeValue } from '../../shared/desktop-remote'
 import type { SessionCatalogMetadata, SubscribeRequest } from '../../shared/orchestration-subscribe'
@@ -37,7 +38,8 @@ export function deviceSessionOutcome(outcome: Evidence<string> | null): unknown 
 
 export function deviceEventPayload(
   payload: Record<string, unknown>,
-  canReadCwd: (cwd: string | null) => boolean
+  canReadCwd: (cwd: string | null) => boolean,
+  run?: RunProjectionRow
 ): Record<string, unknown> {
   const display: Record<string, unknown> = {}
   for (const field of DEVICE_FIELDS) {
@@ -47,8 +49,10 @@ export function deviceEventPayload(
       display[field] = value
     }
   }
-  for (const field of ['promptPreview', 'userTextPreview']) {
-    if (typeof payload[field] === 'string') display[field] = payload[field].slice(0, PROMPT_PREVIEW_MAX_CHARS)
+  if (!run || !isDelegationNotice(run)) {
+    for (const field of ['promptPreview', 'userTextPreview']) {
+      if (typeof payload[field] === 'string') display[field] = payload[field].slice(0, PROMPT_PREVIEW_MAX_CHARS)
+    }
   }
   if (typeof payload.reason === 'string' && /^[a-z][a-z0-9_]{0,127}$/.test(payload.reason)) {
     display.reason = payload.reason
@@ -61,7 +65,8 @@ export function deviceEventPayload(
   return display
 }
 
-export function deviceTurn(turn: TurnProjectionRow): Record<string, unknown> {
+export function deviceTurn(turn: TurnProjectionRow, run?: RunProjectionRow): Record<string, unknown> {
   const { evidence: _evidence, contentRef: _contentRef, outcome, userTextPreview, ...display } = turn
-  return { ...display, outcome: deviceOutcome(outcome), userTextPreview: userTextPreview?.slice(0, PROMPT_PREVIEW_MAX_CHARS) ?? null }
+  return { ...display, outcome: deviceOutcome(outcome),
+    userTextPreview: run && isDelegationNotice(run) ? null : userTextPreview?.slice(0, PROMPT_PREVIEW_MAX_CHARS) ?? null }
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   shapeAnalyticsPanel, shapeLlmPanel, shapeMcpPanel, shapeMcpScan,
-  TOOL_PANEL_FINDING_ROWS, TOOL_PANEL_HISTORY_ROWS, TOOL_PANEL_MODEL_ROWS
+  TOOL_PANEL_FINDING_ROWS, TOOL_PANEL_HISTORY_ROWS, TOOL_PANEL_MODEL_ROWS, TOOL_PANEL_PROVIDER_ROWS
 } from './tool-panel'
 import type { LlmPerformanceHistory, LlmPerformanceSummary } from './llm-performance'
 import type { McpSnapshot } from './provider'
@@ -65,6 +65,124 @@ describe('tool panel shaping', () => {
     expect(panel.analytics?.byModel.map(row => row.approximate)).toEqual([false, false, false])
   })
 
+  it('keeps same-name non-qoder model rows distinct by agent and gateway without merging numbers or estimates', () => {
+    const panel = shapeAnalyticsPanel(analytics({
+      byModel: [
+        { provider: 'openai', agent: 'rotom', gateway: 'openai', model: 'gpt-5', ...aggregate({ costUsd: 0.1, turns: 1, tokenKnownRows: 1 }) },
+        { provider: 'openai', agent: 'pi', gateway: 'openai', model: 'gpt-5', ...aggregate({ costUsd: 0.2, turns: 2, tokenKnownRows: 2, estimatedCostRows: 1 }) },
+        { provider: 'openai', agent: 'pi', gateway: 'azure', model: 'gpt-5', ...aggregate({ costUsd: 0.25, turns: 5, tokenKnownRows: 4 }) },
+        { provider: 'codex', model: 'gpt-5', ...aggregate({ costUsd: 0.3, turns: 4, tokenKnownRows: 3 }) }
+      ] as never
+    }))
+    expect(panel.analytics?.byModel).toEqual([
+      { provider: 'codex', model: 'gpt-5', costUsd: 0.3, turns: 4, tokenKnownRows: 3, approximate: false },
+      { provider: 'openai', agent: 'pi', gateway: 'azure', model: 'gpt-5', costUsd: 0.25, turns: 5, tokenKnownRows: 4, approximate: false },
+      { provider: 'openai', agent: 'pi', gateway: 'openai', model: 'gpt-5', costUsd: 0.2, turns: 2, tokenKnownRows: 2, approximate: true },
+      { provider: 'openai', agent: 'rotom', gateway: 'openai', model: 'gpt-5', costUsd: 0.1, turns: 1, tokenKnownRows: 1, approximate: false }
+    ])
+  })
+
+  it('caps same-name model identity rows without collapsing them before truncation', () => {
+    const rows = Array.from({ length: TOOL_PANEL_MODEL_ROWS + 1 }, (_, index) => ({
+      provider: 'openai', agent: index % 2 === 0 ? 'pi' : 'rotom', gateway: 'openai', model: 'gpt-5',
+      ...aggregate({ costUsd: index })
+    })) as never[]
+    const panel = shapeAnalyticsPanel(analytics({ byModel: rows }))
+    expect(panel.analytics?.byModel).toHaveLength(TOOL_PANEL_MODEL_ROWS)
+    expect(panel.analytics?.byModelTruncated).toBe(true)
+    expect(panel.analytics?.byModel[0]).toMatchObject({ provider: 'openai', agent: 'pi', gateway: 'openai', model: 'gpt-5', costUsd: 20 })
+  })
+
+  it('keeps agent and gateway identity on provider rows without merging or zero-filling', () => {
+    const panel = shapeAnalyticsPanel(analytics({
+      byProvider: [
+        { provider: 'openai', agent: 'rotom', gateway: 'openai', ...aggregate({ costUsd: 0.1, inputTokens: 10, outputTokens: 2, turns: 1 }) },
+        { provider: 'openai', agent: 'pi', gateway: 'openai', ...aggregate({ costUsd: null, inputTokens: 20, outputTokens: null, turns: 2 }) }
+      ] as never
+    }))
+    expect(panel.analytics?.byProvider).toEqual([
+      { provider: 'openai', agent: 'rotom', gateway: 'openai', costUsd: 0.1, inputTokens: 10, outputTokens: 2, turns: 1 },
+      { provider: 'openai', agent: 'pi', gateway: 'openai', costUsd: null, inputTokens: 20, outputTokens: null, turns: 2 }
+    ])
+    expect(panel.analytics?.byProviderTruncated).toBe(false)
+  })
+
+  it('caps provider identity rows instead of provider names', () => {
+    const rows = Array.from({ length: TOOL_PANEL_PROVIDER_ROWS + 1 }, (_, index) => ({
+      provider: 'openai', agent: index % 2 === 0 ? 'pi' : 'rotom', gateway: `gw-${index}`,
+      ...aggregate({ costUsd: index })
+    })) as never[]
+    const panel = shapeAnalyticsPanel(analytics({ byProvider: rows }))
+    expect(panel.analytics?.byProvider).toHaveLength(TOOL_PANEL_PROVIDER_ROWS)
+    expect(panel.analytics?.byProviderTruncated).toBe(true)
+    expect(panel.analytics?.byProvider[0]).toMatchObject({ provider: 'openai', agent: 'pi', gateway: 'gw-0' })
+  })
+
+  it('keeps each priced qoder identity and its own estimates without counting models twice', () => {
+    const panel = shapeAnalyticsPanel(analytics({
+      totals: aggregate({ costUsd: 9.875 }),
+      byModel: [
+        { provider: 'qoder', agent: 'qoder', model: null, ...aggregate({ costUsd: 9 }) },
+        { provider: 'qoder', agent: 'rotom', gateway: 'qoder', model: 'qoder-model', ...aggregate({ costUsd: 0.5 }) }
+      ],
+      byProvider: [
+        { provider: 'qoder', agent: 'qoder', model: null, ...aggregate({ costUsd: 9, turns: 110, tokenKnownRows: 2 }) },
+        { provider: 'qoder', agent: 'pi', gateway: 'qoder', model: null, ...aggregate({ costUsd: 0.25, turns: 4, tokenKnownRows: 1, estimatedCostRows: 1 }) },
+        { provider: 'qoder', agent: 'rotom', gateway: 'other', model: null, ...aggregate({ costUsd: 0.125, turns: 2, tokenKnownRows: 0, inferredCostRows: 2 }) },
+        { provider: 'qoder', agent: 'rotom', gateway: 'qoder', model: null, ...aggregate({ costUsd: 0.5, turns: 5, tokenKnownRows: 3 }) }
+      ]
+    })).analytics!
+    expect(panel.byModel).toEqual([
+      { provider: 'qoder', agent: 'qoder', model: null, costUsd: 9, turns: 110, tokenKnownRows: 2, approximate: false },
+      { provider: 'qoder', agent: 'rotom', gateway: 'qoder', model: null, costUsd: 0.5, turns: 5, tokenKnownRows: 3, approximate: false },
+      { provider: 'qoder', agent: 'pi', gateway: 'qoder', model: null, costUsd: 0.25, turns: 4, tokenKnownRows: 1, approximate: true },
+      { provider: 'qoder', agent: 'rotom', gateway: 'other', model: null, costUsd: 0.125, turns: 2, tokenKnownRows: 0, approximate: true }
+    ])
+    expect(panel.byModel.reduce((sum, row) => sum + row.costUsd!, 0)).toBe(panel.totals.costUsd)
+  })
+
+  it('keeps qoder model cost, turns and tokens on the same cost-known rows', () => {
+    const panel = shapeAnalyticsPanel(analytics({
+      byProvider: [
+        { provider: 'qoder', agent: 'qoder', ...aggregate({ costUsd: 9, turns: 110, tokenKnownRows: 2 }) },
+        { provider: 'qoder', agent: 'pi', gateway: 'qoder', ...aggregate({ costUsd: null, turns: 5, tokenKnownRows: 3 }) }
+      ] as never
+    }))
+    expect(panel.analytics?.byModel).toEqual([{
+      provider: 'qoder', agent: 'qoder', model: null, costUsd: 9, turns: 110, tokenKnownRows: 2, approximate: false
+    }])
+    expect(panel.analytics?.byProvider.map(row => [row.agent, row.costUsd, row.turns])).toEqual([
+      ['qoder', 9, 110],
+      ['pi', null, 5]
+    ])
+  })
+
+  it('omits the qoder model row when no qoder identity has a known cost', () => {
+    const panel = shapeAnalyticsPanel(analytics({
+      byProvider: [
+        { provider: 'qoder', agent: 'qoder', ...aggregate({ costUsd: null, turns: 2 }) },
+        { provider: 'qoder', agent: 'pi', gateway: 'qoder', ...aggregate({ costUsd: null, turns: 3 }) }
+      ] as never
+    }))
+    expect(panel.analytics?.byModel).toEqual([])
+    expect(panel.analytics?.byProvider.map(row => [row.agent, row.costUsd, row.turns])).toEqual([
+      ['qoder', null, 2],
+      ['pi', null, 3]
+    ])
+  })
+
+  it('treats zero qoder cost as known and excludes cost-unknown identities from the model row', () => {
+    const panel = shapeAnalyticsPanel(analytics({
+      byProvider: [
+        { provider: 'qoder', agent: 'qoder', ...aggregate({ costUsd: 0, turns: 4, tokenKnownRows: 2 }) },
+        { provider: 'qoder', agent: 'pi', gateway: 'qoder', ...aggregate({ costUsd: null, turns: 6, tokenKnownRows: 1 }) }
+      ] as never
+    }))
+    expect(panel.analytics?.byModel).toEqual([{
+      provider: 'qoder', agent: 'qoder', model: null, costUsd: 0, turns: 4, tokenKnownRows: 2, approximate: false
+    }])
+  })
+
   it('reports running sessions grouped by model without inventing a measurement', () => {
     const running: LlmPerformanceSummary = {
       observedAt: '2026-10-21T12:00:00.000Z',
@@ -115,6 +233,29 @@ describe('tool panel shaping', () => {
     expect(scan?.findings).toHaveLength(1)
     expect(JSON.stringify(scan)).not.toContain('/Users/me/.claude.json')
     expect(JSON.stringify(scan)).not.toContain('GITHUB_TOKEN')
+    const envScan = shapeMcpScan({
+      summary: { critical: 0, high: 1, medium: 0, low: 0, info: 0, status: 'block' },
+      findings: [{
+        findingInstanceId: 'f3', title: 'Sensitive environment key is passed to MCP server: GITHUB_TOKEN',
+        severity: 'high', confidence: 'high', rule: { id: 'MCP-ENV-001' }, policy: { decision: 'block' },
+        affectedTargets: [{ targetId: 't1', role: 'subject' }],
+        recommendation: 'Remove /Users/me/secret.json before sharing'
+      }]
+    })
+    expect(envScan?.findings[0]?.title).toBe('Sensitive environment key is passed to MCP server')
+    expect(envScan?.findings[0]?.recommendation).toBe('Remove <path> before sharing')
+    expect(JSON.stringify(envScan)).not.toContain('GITHUB_TOKEN')
+    expect(JSON.stringify(envScan)).not.toContain('/Users/me/secret.json')
+    const rootScan = shapeMcpScan({
+      summary: { critical: 0, high: 1, medium: 0, low: 0, info: 0, status: 'block' },
+      findings: [{
+        findingInstanceId: 'f4', title: 'MCP server has broad filesystem root: ~/.ssh',
+        severity: 'high', confidence: 'high', rule: { id: 'MCP-FS-001' }, policy: { decision: 'block' },
+        affectedTargets: [{ targetId: 't1', role: 'subject' }]
+      }]
+    })
+    expect(rootScan?.findings[0]?.title).toBe('MCP server has broad filesystem root')
+    expect(JSON.stringify(rootScan)).not.toContain('.ssh')
     expect(shapeMcpScan({ summary: { status: 'pass' } })).toBeUndefined()
   })
 

@@ -27,11 +27,6 @@ export function useHostQueueActionWiring(input: {
   const writes = useHostQueueWrites({
     state, sessionId, refresh,
     beginEdit: beginEditRun,
-    steerQueued: async (runId: string, live: string) => {
-      const steerQueuedRun = window.scry.steerQueuedRun
-      if (typeof steerQueuedRun !== 'function') return { ok: false, reason: 'stale_preload' }
-      return await steerQueuedRun({ runId, liveRunId: live, messageId: runId })
-    },
     requeueQueued: async (runId: string) => await window.scry.releaseQueuedRun(runId),
     liveRunId,
     setError: setComposerError

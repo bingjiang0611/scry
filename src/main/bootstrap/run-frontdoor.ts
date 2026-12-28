@@ -31,6 +31,7 @@ export interface AppRunStartOptions {
   requestUserInput?: (request: AgentQuestionRequest, signal: AbortSignal) => Promise<AgentQuestionResponse>
   permissionModeOverride?: AgentPermissionMode
   providerPrompt?: string
+  restartNote?: import('../providers/types').ProviderInputNote
   onTraceEvent?: (event: import('../../shared/trace').TraceEvent) => void
   onSession?: (externalSessionId: string) => void
   /**

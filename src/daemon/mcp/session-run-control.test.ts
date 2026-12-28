@@ -40,7 +40,7 @@ function exec(type: string, commandId: string, payload: Record<string, unknown>)
 }
 
 const authority = sessionAuthorityFrom({
-  orchestration: () => ({ sink, subscribeHub: { commitSeq: 0, waitForWake: async () => undefined } }),
+  orchestration: () => ({ sink, prepareTrustGate: () => {}, subscribeHub: { commitSeq: 0, waitForWake: async () => undefined } }),
   // The live registry knows only the App id; the fake has no entry for a ledger id.
   runs: () => ({
     get: (runId) =>

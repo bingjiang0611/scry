@@ -6,6 +6,7 @@ export interface SideChatPreferences {
   model?: AgentModelRef
   effort?: string
   permissionMode: AgentPermissionMode
+  explicitControls?: true
 }
 
 const STORAGE_KEY = 'scry.side-chat-preferences.v1'
@@ -27,7 +28,8 @@ function validPreferences(value: unknown): SideChatPreferences | undefined {
   const effort = typeof item.effort === 'string' && item.effort && item.effort.length <= 240 ? item.effort : undefined
   const model = validModel(item.model)
   return { agentId: item.agentId, permissionMode: item.permissionMode,
-    ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+    ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+    ...(item.explicitControls === true ? { explicitControls: true } : {}) }
 }
 
 /** localStorage is absent outside a renderer (tests, static render); preferences are then empty. */

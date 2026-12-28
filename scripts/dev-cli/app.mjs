@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createInstanceLayout, assertWritableTarget, captureProcessIdentity, isIdentityAlive, listInstances,
   removeInstanceRecord, saveInstance, withInstanceLock, writeAtomicJson } from './registry.mjs'
 import { DevCliError, EXIT_CONFLICT, EXIT_ENV_NOT_READY, EXIT_GUARDRAIL, EXIT_UNKNOWN_TIMEOUT } from './protocol.mjs'
-import { buildCleanBaseEnv, buildProviderModeEnv, prepareElectronRuntimeRoot, readRuntimeSnapshot, unsupportedProxyKeys } from './runtime-env.mjs'
+import { buildCleanBaseEnv, buildProviderModeEnv, prepareElectronRuntimeRoot, readRuntimeSnapshot, stagedProviders, unsupportedProxyKeys } from './runtime-env.mjs'
 import { seedLockedInstance } from './seed.mjs'
 import { resolveWritableTarget } from './db.mjs'
 import { connectCdp, cdpDeadline, freePort, observerPath, observerPaths, readObserverLogs, rendererEvaluator, waitForTarget } from './observer.mjs'
@@ -21,15 +21,6 @@ import { assertRestartSafe, daemonCrash, daemonStatus, identityState, INSTANCE_E
 /** @typedef {{id: string, transport?: string, health?: {transport?: string}, [key: string]: unknown}} Descriptor */
 
 const STAGED_KEY_SHELL = '.scry-dev-credentials.sh'
-
-export const stagedProviders = Object.freeze({
-  codex: { binaries: ['codex'], policy: 'copy_auth', files: ['.codex/auth.json', '.codex/config.toml'] },
-  claude: { binaries: ['claude'], policy: 'api_key_only', files: [] },
-  qoder: { binaries: ['qodercli', 'qoder'], policy: 'copy_auth', files: ['.qoder/oauth_creds.json'] },
-  opencode: { binaries: ['opencode'], policy: 'copy_auth', files: ['.local/share/opencode/auth.json'] },
-  pi: { binaries: ['pi'], policy: 'copy_auth', files: ['.pi/agent/auth.json', '.pi/agent/settings.json', '.pi/agent/models.json'] },
-  antigravity: { binaries: ['agy', 'antigravity'], policy: 'unsupported', files: [] }
-})
 
 /** @param {string|string[]} [value] */
 const providerList = value => (Array.isArray(value) ? value : value?.split(',') ?? []).map(item => item.trim()).filter(Boolean)
@@ -206,7 +197,7 @@ async function launchApp(record, runtime) {
     if (!Array.isArray(descriptors)) throw new Error('App did not return provider descriptors')
     const providers = descriptors.map(descriptor => ({ ...descriptor, fixture: [descriptor.transport, descriptor.health?.transport].some(transport => transport === 'packaged smoke fixture') }))
     const anyFixture = providers.some(provider => provider.fixture)
-    const expected = config.smokeSet === 'default' ? ['codex'] : config.smokeSet === 'conversations' ? ['claude', 'codex', 'pi'] : ['claude', 'codex', 'opencode', 'pi', 'qoder']
+    const expected = config.smokeSet === 'default' ? ['codex'] : config.smokeSet === 'conversations' ? ['claude', 'codex', 'pi'] : ['claude', 'codex', 'opencode', 'pi', 'qoder', 'rotom']
     if (record.providerMode === 'smoke' ? JSON.stringify(providers.filter(p => p.fixture).map(p => p.id).sort()) !== JSON.stringify(expected) : anyFixture) {
       throw new DevCliError('Provider descriptors do not match the requested mode', { code: 'provider_mode_mismatch', exitCode: EXIT_GUARDRAIL, details: { requestedMode: record.providerMode, providers } })
     }

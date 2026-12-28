@@ -123,9 +123,14 @@ export async function dispatchRemoteRequest(
     if (request.op === 'attachmentCommit') {
       return await controller.attachmentCommit(fingerprint, request)
     }
-    if (request.op === 'submit' || request.op === 'submitAtLog' ||
+    if (request.op === 'submit' || request.op === 'submitAtLog' || request.op === 'projectSubmit' ||
         request.op === 'intentStatusAtLog') {
       const { intentId, knownLogId } = request
+      const projectSubmit = request.op === 'projectSubmit'
+      if (projectSubmit && (typeof request.detail !== 'string' || Object.keys(request).some(key =>
+        !['op', 'protocol', 'deviceLabel', 'keepAlive', 'intentId', 'knownLogId', 'mode', 'detail'].includes(key)))) {
+        return { error: 'invalid_request' }
+      }
       if (typeof intentId !== 'string' || (request.op === 'submitAtLog' && knownLogId === undefined) ||
           (knownLogId !== undefined && (typeof knownLogId !== 'string' || !knownLogId || knownLogId.length > 128))) {
         return { error: 'invalid_request' }
@@ -134,13 +139,14 @@ export async function dispatchRemoteRequest(
       // need the live run's control object, which the network endpoint does not own.
       const claimMode = claimModeOf(request.mode)
       if (claimMode === 'invalid') return { error: 'invalid_request' }
-      if (request.op === 'submit' || request.op === 'submitAtLog') {
+      if (request.op === 'submit' || request.op === 'submitAtLog' || projectSubmit) {
         // D2: the device states how its message reaches the session and one decision function turns
         // that into the claim mode the authority records. Steer and restart are refused above because
         // they need the live run's control object, which this endpoint does not own.
         const dispatched = await dispatchMessage(claimMode === 'queued' ? 'queue' : 'immediate', {
           submit: (mode) => controller.submitReceivedIntent(fingerprint, {
             intentId, detail: request.detail, knownLogId,
+            ...(projectSubmit ? { projectSubmit: true as const } : {}),
             ...(mode === 'queued' ? { claimMode: 'queued' as const } : claimMode ? { claimMode: 'immediate' as const } : {})
           }),
           liveRunId: () => undefined,

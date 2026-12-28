@@ -89,6 +89,7 @@ extension RemoteRunStore {
     let targetHostId: String?
     let targetId: String?
     let targetBinding: String?
+    var projectChat: G0Transport.ProjectChatTarget? = nil
 
     var scope: ExecutionTargetScope? {
       guard let gatewayHostId, let targetId, let targetBinding else { return nil }
@@ -102,6 +103,33 @@ extension RemoteRunStore {
         externalSessionId: externalSessionId, localId: nil, gatewayHostId: scope?.gatewayHostId,
         gatewayIdentity: scope?.gatewayIdentity, targetHostId: scope?.isLocal == false ? scope?.hostId : nil,
         targetId: scope?.targetId, targetBinding: scope?.binding)
+    }
+
+    func bound(to externalSessionId: String) -> SessionIdentity {
+      guard projectChat == nil else { return self }
+      return .opened(providerId: providerId, agentProfileId: agentProfileId, cwd: cwd,
+              externalSessionId: externalSessionId, scope: scope)
+    }
+
+    static func project(providerId: String, agentProfileId: String? = nil, cwd: String,
+                        projectChat: G0Transport.ProjectChatTarget, scope: ExecutionTargetScope? = nil) -> SessionIdentity {
+      SessionIdentity(providerId: providerId, agentProfileId: agentProfileId, cwd: cwd,
+        externalSessionId: nil, localId: nil, gatewayHostId: scope?.gatewayHostId,
+        gatewayIdentity: scope?.gatewayIdentity, targetHostId: scope?.isLocal == false ? scope?.hostId : nil,
+        targetId: scope?.targetId, targetBinding: scope?.binding, projectChat: projectChat)
+    }
+
+    var isProjectConversation: Bool {
+      projectChat?.isValid == true && externalSessionId == nil && localId == nil &&
+        G0Transport.validProjectPath(cwd) && !providerId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func matchesProjectRouting(_ routing: RemoteRunClient.Routing?) -> Bool {
+      if projectChat == nil { return routing?.projectChat == nil }
+      guard isProjectConversation else { return false }
+      guard let routing else { return true } // Reopening an observed host run does not require a prompt.
+      return projectChat == routing.projectChat && routing.resume == nil && routing.queueBehindRunId == nil &&
+        providerId == routing.providerId && agentProfileId == routing.agentProfileId && cwd.utf8.elementsEqual(routing.cwd.utf8)
     }
 
     static func new(providerId: String, agentProfileId: String? = nil, cwd: String,
@@ -155,7 +183,20 @@ extension RemoteRunStore {
     // false is a new, never-attempted item; nil is an older unknown state.
     // true remains retryable in-process but pauses after relaunch.
     var attempted: Bool? = false
+    // Managed queues use the conversation address. A native predecessor ID must never be synthesized.
+    var projectQueued: Bool? = nil
+    var isQueued: Bool { projectQueued == true || routing.queueBehindRunId != nil }
     var id: String { intentId }
+
+    // A follow-up can retain the phone's original local identity even after
+    // the Mac supplied a resumable session. Reopening uses the latter.
+    var reopenedIdentity: SessionIdentity? {
+      if identity.projectChat != nil || routing.projectChat != nil {
+        return identity.matchesProjectRouting(routing) ? identity : nil
+      }
+      guard let resume = routing.resume else { return identity.externalSessionId == nil ? nil : identity }
+      return identity.bound(to: resume)
+    }
   }
 
   enum DeliveryResult<Outcome> {
@@ -171,7 +212,13 @@ extension RemoteRunStore {
     let routing: RemoteRunClient.Routing?
     let identity: SessionIdentity
     let runId: String?
+    var projectGateway: String? = nil
   }
+
+  // Shown while an outbox entry has no confirmed receipt. The user can
+  // explicitly retry the same intentId (the host ledger dedupes it) or discard
+  // the entry and recover the prompt into the draft; neither action is implicit.
+  static let uncertainRecoveryNotice = "尚未确认这条消息的执行结果。已保留消息和原执行主机，不会自动改投或重发。可重新发送（同一请求 ID，Mac 会去重）或放弃并放回草稿。"
 
   // parent-facing contract for navigation and composer admission.
   var hasUnresolvedRun: Bool {
@@ -181,7 +228,9 @@ extension RemoteRunStore {
   var isBusy: Bool { hasUnresolvedRun }
   // D2: a run the host bound and has not finished. Only then can the phone add to the host queue
   // without inventing an order: the host already owns one, and the message waits behind it.
-  var canQueueBehindLiveRun: Bool { pendingSubmission == nil && runId != nil && liveHostRunId != nil }
+  var canQueueBehindLiveRun: Bool {
+    pendingSubmission == nil && runId != nil && (liveHostRunId != nil || activeSessionIdentity?.projectChat != nil)
+  }
   // A host run exists and has not reported a terminal lifecycle. Stop is a
   // request; it is offered even while reconnecting because the host may still run.
   var canStop: Bool {

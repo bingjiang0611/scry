@@ -73,14 +73,19 @@ extension G0Transport {
       return true
     }
 
-    private static let eventTypes: Set<String> = [
-      "run.intent_recorded", "run.admitted", "run.dispatched", "run.session_bound", "run.stop_requested",
+    static let eventTypes: Set<String> = [
+      "run.intent_recorded", "run.admitted", "run.queued", "run.queue_edited", "run.queue_steering",
+      "run.queue_steer_accepted", "run.queue_steer_restored", "run.queue_steer_unknown", "run.queue_held",
+      "run.queue_released", "run.dispatched", "run.session_bound", "run.stop_requested",
       "run.question_opened", "run.question_answered", "run.question_closed", "run.provider_settled",
       "run.finalized", "run.transcript_referenced", "run.settled", "run.failed", "run.cancelled",
-      "run.interrupted", "run.content_gap", "session.created", "session.renamed", "session.pinned",
+      "run.interrupted", "run.content_gap", "run.rolled_back", "run.rewind_failed", "run.rewind_requested",
+      "checkpoint.captured", "checkpoint.forgotten", "checkpoint.rollback_requested",
+      "session.created", "session.renamed", "session.pinned",
       "session.unpinned", "session.archived", "session.restored", "session.deleted", "session.forked",
+      "session.delegated", "session.delegation_ready", "session.delegation_failed", "delegation.consumed",
       "session_message.approval", "session_message.grant_recorded", "session_message.grant_revoked", "session_message.sent",
-      "session.discovered", "session.withdrawn", "session.imported", "turn.began", "turn.delivery",
+      "session.discovered", "session.withdrawn", "session.imported", "turn.began", "turn.delivery", "turn.discarded",
       "effect.voided", "host.started"
     ]
   }
@@ -106,10 +111,11 @@ extension G0Transport {
   }
 
   struct SubscriptionSessionRow: Decodable, Sendable {
-    struct Catalog: Decodable, Sendable { let nativeSessionId: String?; let preview: String? }
+    struct Catalog: Decodable, Sendable { let nativeSessionId: String?; let preview: String?; let projectCwd: String? }
     struct Outcome: Decodable, Sendable { let value: String? }
     let sessionKey: String
     let conversationId: String?
+    let projectMain: Bool?
     let cwd: String
     let provider: String?
     let profile: String?
@@ -125,10 +131,11 @@ extension G0Transport {
 
     var reference: RunSessionRef {
       RunSessionRef(sessionId: sessionKey,
-        externalSessionId: catalog == nil && conversationId == nil ? sessionKey : catalog?.nativeSessionId,
+        externalSessionId: catalog == nil && conversationId == nil && projectMain != true ? sessionKey : catalog?.nativeSessionId,
         providerId: provider ?? "legacy_unknown", agentProfileId: profile, cwd: cwd,
         label: title ?? catalog?.preview ?? "", ts: ts, pinnedAt: pinnedAt, isActive: activeRunId != nil,
-        archivedAt: archivedAt, lastRunOutcome: lastRunOutcome?.value, needsDesktopApproval: needsDesktopApproval)
+        archivedAt: archivedAt, lastRunOutcome: lastRunOutcome?.value, needsDesktopApproval: needsDesktopApproval,
+        projectCwd: catalog?.projectCwd, projectMain: projectMain, conversationId: conversationId)
     }
   }
 
@@ -166,7 +173,8 @@ extension G0Transport {
       guard state == "recorded" || state == "dispatched", let provider else { return nil }
       let remote = origin == "remote"
       let requests = questions ?? []
-      return LiveRun(origin: remote ? "remote" : "mac", runId: remote ? runId : (traceRunId ?? runId),
+      let controlID = remote || origin == "agent" ? runId : (traceRunId ?? runId)
+      return LiveRun(origin: remote ? "remote" : "mac", runId: controlID,
         providerId: provider, agentProfileId: profile, cwd: cwd, externalSessionId: externalSessionId,
         prompt: promptPreview ?? "", state: stopState == "requested" ? "stopping" : requests.isEmpty ? "running" : "waiting",
         questions: requests)

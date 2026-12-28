@@ -32,6 +32,12 @@ extension RemoteRunStore {
     checks.append(("draft.renewedGrantIsSeparate", model.composerDraft(for: .newTask(renewed)).wrappedValue.text.isEmpty))
     let store = coordinator.store(for: a)
     let other = coordinator.store(for: b)
+    coordinator.selectFilter(.target(b))
+    let toolTarget = coordinator.toolPanelScope
+    checks.append(("panel.filterChoosesActualSource", toolTarget.label == b.label && coordinator.store(for: toolTarget) === other))
+    coordinator.selectFilter(.all)
+    checks.append(("panel.allNamesOneHost", coordinator.toolPanelScope == a && coordinator.selectedStore === store))
+    checks.append(("panel.openSourceStaysBound", coordinator.store(for: toolTarget) === other && coordinator.selectedScope == a))
     store.catalog = .loaded([.init(sessionId: "same", externalSessionId: "same", providerId: "pi", agentProfileId: "profile-a", cwd: "/repo", label: "Mac2 session", ts: 1)])
     other.catalog = .loaded([.init(sessionId: "same", externalSessionId: "same", providerId: "pi", agentProfileId: "profile-b", cwd: "/repo", label: "Mac3 session", ts: 2)])
     coordinator.rebuildHomeSessions()
@@ -48,16 +54,25 @@ extension RemoteRunStore {
     model.composerDraft(for: .conversation(identity)).wrappedValue.text = "private profile A"
     model.bindDraft(externalSessionId: "same-session", to: identity)
     checks.append(("draft.profilesIsolated", model.composerDraft(for: .conversation(profileB)).wrappedValue.text.isEmpty))
-    checks.append(("followUp.doesNotReuseAnotherProfile", followUpIdentity(current: identity, providerId: "pi", cwd: "/repo", originalResume: "same-session", scope: a, agentProfileId: "profile-b") == profileB))
     checks.append(("identity.restoresFinalHostNotGateway", identity.scope?.hostId == a.hostId && identity.scope?.gatewayIdentity == gateway))
     let followUp = RemoteRunStore(connections: connections, historyDisk: disk, stateDirectory: directory.appendingPathComponent("follow-up"), targetScope: a)
     followUp.activeSessionIdentity = identity; followUp.liveExternalSessionId = "old-profile-a-session"
+    checks.append(("followUp.doesNotReuseAnotherProfile", followUp.composerIdentity(for: profileB) == profileB))
+    followUp.chosen = .init(path: "/repo", label: "repo")
     followUp.chosenProvider = .init(id: "pi", label: "Pi B", available: true, agentProfileId: "profile-b")
+    followUp.providerControlsLoaded = true
+    followUp.providerControlsCwd = "/repo"
     followUp.updateTargetAvailability(true)
-    let queued = followUp.submitFollowUp(prompt: "offline fixture", providerId: "pi", agentProfileId: "profile-b", cwd: "/repo", resume: "same-session")
+    let otherTarget = SessionIdentity.opened(providerId: "pi", agentProfileId: "profile-b", cwd: "/repo",
+                                              externalSessionId: "same-session", scope: renewed)
+    checks.append(("followUp.rejectsDifferentTargetGrant",
+      !followUp.submitFollowUp(prompt: "must not move", to: otherTarget) && followUp.outbox.isEmpty))
+    let queued = followUp.submitFollowUp(prompt: "offline fixture", to: profileB)
     for task in followUp.deliveryTasks.values { task.cancel() }
     followUp.deliveryTasks = [:]
-    checks.append(("followUp.routingDoesNotResumeAnotherProfile", queued && followUp.outbox.first?.routing.resume == "same-session" && followUp.activeSessionIdentity == profileB))
+    checks.append(("followUp.routingDoesNotResumeAnotherProfile",
+      queued && followUp.outbox.first?.routing.resume == "same-session" &&
+      followUp.outbox.first?.routing.agentProfileId == "profile-b" && followUp.activeSessionIdentity == profileB))
     let listing = try JSONDecoder().decode(G0Transport.WorkspaceResult.self,
       from: Data(#"{"action":"list","listing":{"entries":[],"truncated":false}}"#.utf8))
     var workspaceTargets: [G0Transport.ExecutionTargetBinding?] = []

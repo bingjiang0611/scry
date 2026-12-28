@@ -339,6 +339,17 @@ describe('scry_session_wait', () => {
     expect(payload(result)).toMatchObject({ timedOut: false, next: 'end_turn', seq: 7 })
   })
 
+  it('stops waiting when the request signal aborts instead of re-waiting in a loop', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const fake = source()
+    const result = await group({ source: fake }).handle(
+      call('scry_session_wait', { sessionKey: 'sess-b', timeoutMs: 500 }, { signal: controller.signal })
+    )
+    expect(payload(result)).toMatchObject({ timedOut: false, next: 'call_again' })
+    expect(fake.waitForChange).not.toHaveBeenCalled()
+  })
+
   it('reports a timeout as call_again and never scans on a timer', async () => {
     let clock = 0
     const fake = source({ waitForChange: vi.fn(async (ms: number) => { clock += ms }) })
@@ -455,6 +466,24 @@ describe('scry_session_interrupt', () => {
       scope: 'run'
     })
     expect(payload(result)).toMatchObject({ status: 'interrupt_requested' })
+  })
+
+  it('validates a task interrupt compatibility reason without forwarding it', async () => {
+    const core = commands()
+    const result = await group({ commands: core }).handle(
+      call('scry_session_interrupt', { taskId: 'task-1', reason: 'caller secret text' })
+    )
+    expect(result.isError).toBeUndefined()
+    expect(core.interrupt).toHaveBeenCalledWith({ caller: CALLER, taskId: 'task-1', scope: 'run' })
+    expect(payload(result)).toMatchObject({ status: 'interrupt_requested' })
+
+    const longCore = commands()
+    const long = await group({ commands: longCore }).handle(
+      call('scry_session_interrupt', { taskId: 'task-1', reason: 'x'.repeat(501) })
+    )
+    expect(long.isError).toBe(true)
+    expect(payload(long).code).toBe('invalid_request')
+    expect(longCore.interrupt).not.toHaveBeenCalled()
   })
 
   it('passes the session scope through and reports the cancelled runs', async () => {

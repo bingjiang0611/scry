@@ -21,12 +21,12 @@ final class ComposerDeadEndUITests: XCTestCase {
     let folder = app.buttons["project-control"]
     XCTAssertTrue(folder.waitForExistence(timeout: 10), "no folder control on the new-session composer")
     folder.tap()
-    // The listing must replace the reading state; the regression was an endless
-    // spinner because the sheet never issued a request.
-    let listed = app.buttons["scry"].waitForExistence(timeout: 10) ||
-      app.staticTexts["没能读取文件夹"].waitForExistence(timeout: 10)
-    XCTAssertTrue(listed, "folder sheet never left 读取文件夹…")
+    let directory = app.buttons.containing(.staticText, identifier: "/Users/demo/Projects/scry").firstMatch
+    XCTAssertTrue(directory.waitForExistence(timeout: 10))
+    XCTAssertTrue(directory.isHittable)
     XCTAssertFalse(app.staticTexts["读取文件夹…"].exists)
+    directory.tap()
+    XCTAssertTrue(app.buttons.containing(.staticText, identifier: "/Users/demo/Projects/scry/apps").firstMatch.waitForExistence(timeout: 5))
   }
 
   func testBlockedSendExplainsItselfAndRecovers() {
@@ -40,6 +40,29 @@ final class ComposerDeadEndUITests: XCTestCase {
     XCTAssertTrue(recover.waitForExistence(timeout: 10), "the block offers no recovery that can succeed")
     recover.tap()
     XCTAssertTrue(reason.waitForNonExistence(timeout: 15), "恢复默认设置 left the send blocked")
+  }
+
+  func testFailedRotomControlsRetryKeepsDraftAndRequiresPermission() {
+    launch("chat", extra: ["-uiMockRotomControlsRetry"])
+    XCTAssertTrue(app.staticTexts["所选 Provider 设置不可用"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["使用默认设置"].exists)
+    let retry = app.buttons["重试"]
+    XCTAssertTrue(retry.waitForExistence(timeout: 5))
+    let input = app.descendants(matching: .any)["message-input"].firstMatch
+    input.tap()
+    input.typeText("Rotom retry")
+    app.buttons["收起键盘"].tap()
+    XCTAssertFalse(app.buttons["send-button"].isEnabled)
+    retry.tap()
+    XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+    let access = app.buttons["permission-recovery-button"]
+    XCTAssertTrue(access.waitForExistence(timeout: 5))
+    XCTAssertTrue(access.label.contains("本机完全访问"))
+    XCTAssertFalse(app.buttons["send-button"].isEnabled)
+    XCTAssertEqual(input.value as? String, "Rotom retry")
+    access.tap()
+    XCTAssertTrue(app.buttons["send-button"].isEnabled)
+    XCTAssertEqual(input.value as? String, "Rotom retry")
   }
 
   func testNativeModelPickerExposesAutomaticModel() {

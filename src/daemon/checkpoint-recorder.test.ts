@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -66,17 +66,30 @@ describe('checkpoint recorder', () => {
     } finally { handle.close() }
   })
 
-  it('restores the worktree and then marks the run rolled back', async () => {
+  it.each(['normal', 'same index timestamp'])('restores the worktree and then marks the run rolled back (%s)', async (timing) => {
     const cwd = repo()
     const handle = sink()
     try {
       settledRun(handle, 'run-1', cwd)
-      await recordRunCheckpoint(handle, git, { runId: 'run-1', cwd }, 100)
-      writeFileSync(join(cwd, 'a.txt'), 'two\n')
+      expect(await recordRunCheckpoint(handle, git, { runId: 'run-1', cwd }, 100)).toMatchObject({ status: 'captured' })
+      const tracked = join(cwd, 'a.txt')
+      const stamp = 1_700_000_000
+      if (timing === 'same index timestamp') {
+        gitIn(cwd, ['config', 'core.trustctime', 'false'])
+        gitIn(cwd, ['config', 'core.checkStat', 'minimal'])
+        utimesSync(tracked, stamp, stamp)
+        gitIn(cwd, ['update-index', '--refresh'])
+        utimesSync(join(cwd, '.git', 'index'), stamp, stamp)
+      }
+      writeFileSync(tracked, 'two\n')
+      if (timing === 'same index timestamp') utimesSync(tracked, stamp, stamp)
       writeFileSync(join(cwd, 'b.txt'), 'added\n')
       const restored = await applyRunRollback(handle, git, { runId: 'run-1', cwd, managed: true, reason: 'user' }, 200)
-      expect(restored.status).toBe('restored')
-      expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('one\n')
+      expect(restored.status, restored.status === 'unavailable' ? restored.reason : undefined).toBe('restored')
+      expect(gitIn(cwd, ['show', 'refs/scry/checkpoint-safety/run-1:a.txt'])).toBe('two\n')
+      expect(readFileSync(tracked, 'utf8')).toBe('one\n')
+      expect(readFileSync(join(cwd, 'b.txt'), 'utf8')).toBe('added\n')
+      expect(gitIn(cwd, ['show', ':a.txt'])).toBe('one\n')
       expect(handle.getRun('run-1')).toMatchObject({ lifecycle: 'rolled_back', rolledBackAt: 200 })
     } finally { handle.close() }
   })

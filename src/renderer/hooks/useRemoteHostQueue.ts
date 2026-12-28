@@ -25,6 +25,7 @@ export function useRemoteHostQueue(
   const providerId = context?.providerId
   const agentProfileId = context?.agentProfileId
   const externalSessionId = context?.externalSessionId
+  const projectChat = context?.projectChat
   useEffect(() => {
     const unsubscribe = window.scry.onDesktopRemoteUpdate?.((update) => {
       if (update.connectionId === connectionId && (update.runs || update.stale)) setRevision((value) => value + 1)
@@ -33,12 +34,13 @@ export function useRemoteHostQueue(
   }, [connectionId])
   useEffect(() => {
     // The queue belongs to one session: an answer for another scope must not be shown as this one's.
-    if (!connected || !cwd || !providerId || !externalSessionId) {
+    if (!connected || !cwd || !providerId || (!externalSessionId && !projectChat)) {
       setState({ status: 'idle', items: [] })
       return
     }
     let live = true
-    const scope: DesktopRemoteContext = { cwd, providerId, externalSessionId, ...(agentProfileId ? { agentProfileId } : {}) }
+    const scope: DesktopRemoteContext = { cwd, providerId, ...(projectChat ? { projectChat } : { externalSessionId }),
+      ...(agentProfileId ? { agentProfileId } : {}) }
     void bridge().queue(connectionId, scope).then(
       (answer) => {
         if (live) setState({ status: 'ready', items: hostQueueItems(hostQueueEntries(answer.rows)) })
@@ -48,6 +50,6 @@ export function useRemoteHostQueue(
       }
     )
     return () => { live = false }
-  }, [connected, connectionId, cwd, providerId, agentProfileId, externalSessionId, revision])
+  }, [connected, connectionId, cwd, providerId, agentProfileId, externalSessionId, projectChat, revision])
   return state
 }

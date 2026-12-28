@@ -85,7 +85,7 @@ export async function exerciseSideChatExecution({ cdp, evaluate, check, ipcCount
 
   // Every registered Provider is a real send target: the old three-Provider guard refused
   // Qoder/OpenCode here, and that refusal is exactly what this run must never accept again.
-  const conversationProviders = ['codex', 'claude', 'qoder', 'opencode', 'pi:0123456789abcdef']
+  const conversationProviders = ['codex', 'claude', 'qoder', 'opencode', 'pi:0123456789abcdef', 'rotom:default']
   const receipts = []
   let turns = 0
   const sendChildPrompt = async (prompt) => {
@@ -118,7 +118,11 @@ export async function exerciseSideChatExecution({ cdp, evaluate, check, ipcCount
     const run = runs.at(-1)
     check(run !== undefined, `Provider ${provider} never reached the fixture: ${json({ prompts: readJsonLines(inputsPath).map(entry => entry.prompt).slice(-3) })}`)
     check(run.providerId === provider.split(':')[0], `the child did not run the chosen Provider: ${json(run)}`)
+    if (provider.includes(':')) {
+      check(run.agentProfileId === provider, `the child changed its selected profile: ${json(run)}`)
+    }
     const last = page.turns.at(-1)
+    check(last.runId === run.runId, `${provider} turn was not recorded under its actual run`)
     const delivery = last.delivery
     const nativeTurnId = last.history?.providerTurnId ?? last.archive?.providerTurnId ?? null
     check(delivery.status === 'accepted', `${provider} input was not accepted: ${json(delivery)}`)
@@ -154,7 +158,7 @@ export async function exerciseSideChatExecution({ cdp, evaluate, check, ipcCount
       status: last.status ?? null, prompt, toolEvidence })
   }
 
-  // The parent must stay exactly as it was while five Providers run inside its children.
+  // The parent must stay exactly as it was while its children run.
   const parentFixtureRunsBefore = readJsonLines(inputsPath).filter(run => run.prompt === 'side chat parent turn').length
   const parentBodyBefore = await evaluate(`document.querySelector('#main-pane .chat-body')?.textContent ?? null`)
   for (const provider of conversationProviders) {
@@ -191,9 +195,19 @@ export async function exerciseSideChatExecution({ cdp, evaluate, check, ipcCount
   check(isolation.childWorkspacePicker === false,
     `the child composer offered a workspace control of its own: ${json(isolation)}`)
   await capture('side-chat-child-isolation')
-  await capture('side-chat-five-provider-sends')
+  await capture('side-chat-provider-sends')
 
   const afterAll = await conversation(childId)
+  const recorded = [...afterAll.turns]
+  let cursor = afterAll.nextBeforeOrdinal
+  while (cursor !== undefined) {
+    const older = await evaluate(`window.scry.conversations.read(${json(childId)}, ${json(cursor)})`)
+    check(older.turns.length > 0 && older.turns.at(-1).ordinal < recorded[0].ordinal, 'older page did not advance')
+    recorded.unshift(...older.turns)
+    cursor = older.nextBeforeOrdinal
+  }
+  check(json(recorded.map(turn => turn.runId)) === json(receipts.map(receipt => receipt.runId)),
+    'paginated child history must preserve each run exactly once in send order')
   check(afterAll.summary.title.startsWith('side chat write codex1'),
     `the child title must follow the first question: ${json(afterAll.summary.title)}`)
   check(afterAll.summary.title.length <= 120, 'the derived title must be truncated')
@@ -220,7 +234,7 @@ export async function exerciseSideChatExecution({ cdp, evaluate, check, ipcCount
     receipts,
     providerSessions: [...providerSessions],
     title: afterAll.summary.title,
-    childTurns: afterAll.turns.length,
+    childTurns: afterAll.summary.turnCount,
     parentNativeSession: parentRun.sessionId,
     isolation,
     workspaceEvidence: readJsonLines(callsPath).filter(call => call.operation === 'run').length,
@@ -282,5 +296,5 @@ export async function verifySideChatRestart({ cdp, evaluate, check, documentEpoc
   check(restored.composerValue === expectedComposerValue,
     `a restored child must show exactly its durable draft: ${json({ restored, expectedComposerValue })}`)
   const page = await evaluate(`window.scry.conversations.read(${json(childId)})`)
-  return { ...restored, turns: page.turns.length, revision: page.summary.revision, activeRunId: page.summary.activeRunId ?? null }
+  return { ...restored, turns: page.summary.turnCount, revision: page.summary.revision, activeRunId: page.summary.activeRunId ?? null }
 }

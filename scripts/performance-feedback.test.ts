@@ -37,6 +37,57 @@ describe('performance feedback contract', () => {
     expect(new Set(catalogue.paths.flatMap(path => path.benchmarks))).toEqual(new Set(Object.keys(policy.scenarios)))
   })
 
+  it('accepts only the approved Rotom expansion and a complete same-source control', () => {
+    const base = benchmark()
+    const head = benchmark()
+    head.revision = 'rotom'
+    const before = base.results['analytics.stats']
+    const after = head.results['analytics.stats']
+    for (const [from, to, status] of [
+      [6, 7, 'pass'], [7, 7, 'pass'], [6, 6, 'regressed'], [7, 6, 'regressed'],
+      [5, 7, 'regressed'], [7, 8, 'regressed'], [8, 7, 'regressed']
+    ] as const) {
+      before.counters.providers = from
+      after.counters.providers = to
+      const report = comparePerformance(base, head, policy)
+      expect(report.rows.find(row => row.scenario === 'analytics.stats' && row.metric === 'providers'))
+        .toMatchObject({ baseline: from, candidate: to, ceiling: 7, status })
+      expect(report.passed).toBe(status === 'pass')
+    }
+    before.counters.providers = 6
+    const unapproved = structuredClone(policy)
+    delete unapproved.scenarios['analytics.stats'].raise
+    expect(comparePerformance(base, head, unapproved).passed).toBe(false)
+    expect(comparePerformance(base, { ...head, revision: base.revision }, policy).passed).toBe(false)
+    expect(comparePerformance(base, { ...head, revision: undefined }, policy).passed).toBe(false)
+    before.outcome = 'unavailable'
+    expect(comparePerformance(base, head, policy).passed).toBe(false)
+  })
+
+  it('keeps the analytics workload, other counter checks and both timing limits during expansion', () => {
+    const base = benchmark()
+    const head = benchmark()
+    head.revision = 'rotom'
+    const before = base.results['analytics.stats']
+    const after = head.results['analytics.stats']
+    before.counters.providers = 6
+    after.counters.providers = 7
+    expect(comparePerformance(base, head, policy).passed).toBe(true)
+    before.counters.days--
+    expect(comparePerformance(base, head, policy).passed).toBe(false)
+    before.counters.days++
+    after.counters.resultRows--
+    expect(comparePerformance(base, head, policy).passed).toBe(false)
+    after.counters.resultRows++
+    for (const [baseline, ceiling] of [[1, 11], [80, 100]]) {
+      before.durationMs.fill(baseline)
+      after.durationMs.fill(ceiling)
+      expect(comparePerformance(base, head, policy).passed).toBe(true)
+      after.durationMs.fill(ceiling + 0.01)
+      expect(comparePerformance(base, head, policy).passed).toBe(false)
+    }
+  })
+
   it('keeps the documented sub-10 ms noise floor and still fails a larger drift', () => {
     const base = benchmark()
     const head = structuredClone(base)

@@ -65,7 +65,6 @@ struct RootView: View {
   // new-session page injects `targets.newTaskStore` for itself.
   private var run: RemoteRunStore { model.route == .newSession ? targets.newTaskStore : targets.selectedStore }
   @Environment(\.scenePhase) private var scenePhase
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var transition = ConversationTransition()
   @State private var viewportWidth: CGFloat = 0
 
@@ -76,6 +75,8 @@ struct RootView: View {
       switch model.route {
       case .home, .newSession: WorkspaceShell(focusComposer: model.route == .newSession)
       case .chat: ChatView()
+      case let .projectChat(location):
+        ProjectChatView(location: location).id(location)
       case .pair: PairView()
       case .transcript:
         // A session switch inside this route (the waiting-decision banner)
@@ -87,7 +88,10 @@ struct RootView: View {
           SessionTranscriptView().id(identity)
         }
       case .settings: SettingsView()
-      case let .toolPanel(kind): ToolPanelView(kind: kind)
+      case let .toolPanel(kind, scope):
+        ToolPanelView(kind: kind, panelHost: scope.label)
+          .environment(targets.store(for: scope))
+          .id(scope.id)
       case .fleet: FleetSchedulesView()
       case .notifications: FleetNotificationsView()
       }
@@ -174,12 +178,14 @@ struct RootView: View {
     .onChange(of: run.focusedQuestionIdentity) { _, id in model.showRunQuestion = model.canShowWorkspace && id != nil }
     .sheet(isPresented: Binding(get: { model.canShowWorkspace && model.showRunQuestion }, set: { model.showRunQuestion = $0 })) {
       if model.canShowWorkspace, let request = run.pendingQuestions.first {
+        let owner = run
+        let presented = owner.questionIdentity(request)
         RemoteQuestionSheet(request: request, subtitle: SheetCopy.context(title: questionSessionTitle,
           provider: (request.providerId ?? run.activeSessionIdentity?.providerId).map(ConnectionCopy.providerLabel)),
           submitting: run.questionAnswering, error: run.questionError,
-          onAnswer: { if model.canShowWorkspace { run.answerPendingQuestion(answers: $0) } },
-          onCancel: { if model.canShowWorkspace { run.answerPendingQuestion(answers: [:], cancel: true) } })
-          .id(run.questionIdentity(request))
+          onAnswer: { model.answerPresentedQuestion(presented, owner: owner, answers: $0) },
+          onCancel: { model.answerPresentedQuestion(presented, owner: owner, answers: [:], cancel: true) })
+          .id(presented)
       }
     }
     .simultaneousGesture(
@@ -196,17 +202,13 @@ struct RootView: View {
     // Route replacement can remove a focused TextField while the system is
     // resizing for its keyboard. An implicit animation of the entire root
     // loops SwiftUI layout on iOS 26.5; keep page replacement unanimated.
-    .animation(reduceMotion ? nil : Motion.animation(.page, reduceMotion: false), value: model.canShowWorkspace)
     // The run channel is the honest source of reachability: reflect a real
     // successful/failed host exchange into the paired link status so the UI never
     // shows "offline" while sending actually works.
-    .onChange(of: run.reachable) { if run.targetScope == nil, let ok = run.reachable { model.markReachable(ok) } }
-    .onChange(of: run.connectionObservation) { _, observation in if run.targetScope == nil { model.markObservation(observation) } }
-    .onChange(of: run.liveExternalSessionId) {
-      if let external = run.liveExternalSessionId, let identity = run.activeSessionIdentity {
-        model.bindDraft(externalSessionId: external, to: identity)
-      }
+    .onChange(of: run.reachable) { _, reachable in
+      if run.targetScope == nil, let ok = reachable { model.markReachable(ok) }
     }
+    .onChange(of: run.connectionObservation) { _, observation in if run.targetScope == nil { model.markObservation(observation) } }
     // iOS suspends sockets in the background; drop tunnels explicitly so the
     // next request opens a fresh one instead of waiting on a dead connection.
     .onChange(of: scenePhase) { _, phase in
@@ -225,7 +227,7 @@ struct RootView: View {
       default: break
       }
     }
-    .onChange(of: model.canShowWorkspace) { paired in
+    .onChange(of: model.canShowWorkspace) { _, paired in
       model.showRunQuestion = paired && !run.pendingQuestions.isEmpty
       if paired { resumeRecoveredRun(); targets.foregrounded() } else { targets.backgrounded() }
     }
@@ -262,6 +264,10 @@ struct RootView: View {
   private var focusedRunOnScreen: Bool {
     switch model.route {
     case .chat: return true
+    case let .projectChat(location):
+      guard targets.selectedScope == location.scope, let identity = run.activeSessionIdentity,
+            let target = identity.projectChat, identity.cwd == location.cwd else { return false }
+      return location.target.map { $0 == target } ?? (target.conversationId == target.rootId)
     case .transcript:
       guard !model.readOnlyTranscript, let s = model.openedSession else { return false }
       return run.activeSessionIdentity == s.identity
@@ -283,6 +289,6 @@ struct RootView: View {
     // transcript/new-task checks do not silently exercise ChatView instead.
     guard !ProcessInfo.processInfo.arguments.contains("-uiPreview") else { return }
     #endif
-    if model.canShowWorkspace, run.hasRecoverableRun { model.route = .chat }
+    if model.canShowWorkspace, run.hasRecoverableRun { model.returnToRun(scope: targets.selectedScope) }
   }
 }

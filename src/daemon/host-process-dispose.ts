@@ -51,14 +51,16 @@ export async function attachHostProcessOrchestration<
   attached = authority
   // C3: the answered run ended while Provider-native work continued. The wake reuses C4's pump: a
   // queued agent run is an outbox row, and nothing drains it unless something pumps.
-  authority.hooks.wakeBackground = (wake) => { wakeBackgroundSession(authority.sink, wake, input.pumpDispatcher) }
+  authority.hooks.wakeBackground = (wake) => {
+    wakeBackgroundSession(authority.sink, wake, input.pumpDispatcher, Date.now(), authority.prepareTrustGate)
+  }
   // A restart re-arms exactly the items that are still pending; a stored item that already resumed
   // is not resumed again.
   usageLimits.pump()
-  // C4: the background work the previous process was waiting on is gone; the next turn of that
-  // session is told so once.
+  // C4: only a recorded loss is known. Its background work may have outlived the transport.
   try {
-    storeRestartBackgroundNotes(authority.sink.handle.db, findRestartBackgroundNotes(authority.sink.handle.db))
+    const db = authority.sink.handle.db
+    storeRestartBackgroundNotes(db, findRestartBackgroundNotes(db, options.userDataDir))
   } catch (error) {
     log(`[scry] restart background note failed: ${(error as Error).message}`)
   }

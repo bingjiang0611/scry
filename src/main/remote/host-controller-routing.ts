@@ -1,8 +1,11 @@
 // Parsing and bounds for device intent details. A malformed or oversized detail is
 // denied before any Provider run. Split from host-controller.ts by responsibility.
+import { isAbsolute, normalize } from 'node:path'
 import { RemoteRunDenied } from './remote-run-policy'
+import { isProjectChatTarget } from '../../shared/project-chat'
+import { isProviderId } from '../../shared/provider'
 import { decodedBase64ByteLength, isAgentPermissionMode, isSupportedImageMimeType, MODEL_VALUE_MAX_CHARS } from '../../shared/runtime'
-import { normalizeAgentStartRequest } from '../../shared/runtime-provider'
+import { isPiAgentProfileId, isRotomAgentProfileId, normalizeAgentStartRequest, runtimeProviderForAgentId } from '../../shared/runtime-provider'
 import type { AgentStartRequest } from '../../shared/runtime'
 import type { WorkspaceStartSelection } from '../../shared/workspace-selection'
 import { parseWorkspaceStartSelection } from '../../shared/workspace-selection-input'
@@ -58,17 +61,40 @@ function parseAttachments(value: unknown, local: boolean): RemoteIntentAttachmen
   })
 }
 
-export function stampAttachmentPeer(peer: string, detail: string | undefined): { detail: string | undefined; referenced: boolean } {
+export function stampAttachmentPeer(peer: string, detail: string | undefined): {
+  detail: string | undefined; referenced: boolean; project?: true
+} {
   if (typeof detail !== 'string') return { detail, referenced: false }
   try {
     const value = JSON.parse(detail) as Record<string, unknown>
     const attachments = value && Array.isArray(value.attachments) ? value.attachments : []
-    if (!attachments.some((item) => item && typeof item === 'object' && 'attachmentId' in item)) return { detail, referenced: false }
-    return { detail: JSON.stringify({ ...value, attachmentPeer: peer }), referenced: true }
+    const project = value?.projectChat === undefined ? {} : { project: true as const }
+    if (!attachments.some((item) => item && typeof item === 'object' && 'attachmentId' in item)) return { detail, referenced: false, ...project }
+    return { detail: JSON.stringify({ ...value, attachmentPeer: peer }), referenced: true, ...project }
   } catch { return { detail, referenced: false } }
 }
 
 const CONVERSATION_ID = /^[A-Za-z0-9._:-]{1,128}$/
+
+const PROJECT_FIELDS = new Set([
+  'projectChat', 'providerId', 'agentProfileId', 'cwd', 'prompt', 'modelId', 'modelProviderId',
+  'effort', 'permissionMode', 'runtimeProvider', 'attachments', 'attachmentPeer'
+])
+
+function parseProjectChat(routing: Record<string, unknown>, cwd: string, local: boolean): RemoteIntentRouting['projectChat'] {
+  if (routing.projectChat === undefined) return
+  if (local || !isProjectChatTarget(routing.projectChat) || Object.keys(routing).some(key => !PROJECT_FIELDS.has(key)) ||
+      !isAbsolute(cwd) || cwd.includes('\0') || cwd.length > 16_384 || normalize(cwd) !== cwd ||
+      (typeof routing.prompt === 'string' && routing.prompt.includes('\0')) ||
+      [routing.modelId, routing.modelProviderId, routing.effort].some(value =>
+        typeof value === 'string' && (value.trim() !== value || value.includes('\0'))) ||
+      !isProviderId(routing.providerId) || (routing.modelProviderId !== undefined && routing.modelId === undefined) ||
+      (routing.providerId === 'pi' ? !isPiAgentProfileId(routing.agentProfileId) :
+        routing.providerId === 'rotom' ? !isRotomAgentProfileId(routing.agentProfileId) : routing.agentProfileId !== undefined)) {
+    throw new RemoteRunDenied('invalid_target')
+  }
+  return routing.projectChat
+}
 
 /**
  * A conversation run (daemon mode `conversation:send`) names the turn whose launch the
@@ -128,6 +154,13 @@ export function parseRouting(detail: string | undefined, scope: 'local' | 'remot
   if (routing.permissionMode !== undefined && !isAgentPermissionMode(routing.permissionMode)) {
     throw new RemoteRunDenied('invalid_target')
   }
+  if (routing.runtimeProvider !== undefined) {
+    const expectedRuntime = runtimeProviderForAgentId(routing.providerId)
+    if (typeof routing.runtimeProvider !== 'string' || routing.runtimeProvider.length === 0 || routing.runtimeProvider.length > 64 ||
+        !expectedRuntime || routing.runtimeProvider !== expectedRuntime) {
+      throw new RemoteRunDenied('invalid_target')
+    }
+  }
   if (routing.attachmentPeer !== undefined && (typeof routing.attachmentPeer !== 'string' || !SHA256.test(routing.attachmentPeer))) throw new RemoteRunDenied('invalid_target')
   // A fresh session in a prepared workspace (switch, new or existing worktree): the
   // selection is parsed here and prepared by the host under the ledger run's identity,
@@ -139,7 +172,12 @@ export function parseRouting(detail: string | undefined, scope: 'local' | 'remot
   // Turn boundaries (edit-last-message fork / restart) do travel, but only from the
   // App, and through the App's own schema: the shared normalizer is the single place
   // that decides whether a boundary is trustworthy.
-  const boundary = local && (routing.forkLastTurn !== undefined || routing.restartLastTurn !== undefined)
+  const editing = routing.forkLastTurn !== undefined || routing.restartLastTurn !== undefined
+  if (editing && (!local || workspace || routing.conversation !== undefined ||
+    (routing.resume !== undefined && routing.resume !== routing.expectedExternalSessionId))) {
+    throw new RemoteRunDenied('invalid_target')
+  }
+  const boundary = editing
     ? normalizeAgentStartRequest({
         prompt: typeof routing.prompt === 'string' ? routing.prompt : '',
         providerId: routing.providerId as AgentStartRequest['providerId'],
@@ -151,11 +189,16 @@ export function parseRouting(detail: string | undefined, scope: 'local' | 'remot
       })
     : undefined
   const conversation = parseConversationMarker(routing.conversation, local)
+  const projectChat = parseProjectChat(routing, cwd, local)
   const attachments = parseAttachments(routing.attachments, local)
   if (routing.prompt !== undefined && typeof routing.prompt !== 'string') throw new RemoteRunDenied('invalid_target')
   if (routing.prompt === '' && attachments.length === 0) throw new RemoteRunDenied('invalid_target')
+  if (projectChat && !attachments.length && !(typeof routing.prompt === 'string' && routing.prompt.trim())) {
+    throw new RemoteRunDenied('invalid_target')
+  }
   return {
     cwd,
+    ...(projectChat ? { projectChat } : {}),
     providerId: routing.providerId,
     ...(typeof routing.agentProfileId === 'string' ? { agentProfileId: routing.agentProfileId } : {}),
     ...(typeof routing.prompt === 'string' ? { prompt: routing.prompt } : {}),
@@ -163,6 +206,7 @@ export function parseRouting(detail: string | undefined, scope: 'local' | 'remot
     ...(typeof routing.modelProviderId === 'string' ? { modelProviderId: routing.modelProviderId } : {}),
     ...(typeof routing.effort === 'string' ? { effort: routing.effort } : {}),
     ...(isAgentPermissionMode(routing.permissionMode) ? { permissionMode: routing.permissionMode } : {}),
+    ...(typeof routing.runtimeProvider === 'string' ? { runtimeProvider: routing.runtimeProvider } : {}),
     ...(workspace ? { workspace } : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(typeof routing.resume === 'string' && routing.resume.length > 0 && routing.resume.length <= 128 ? { resume: routing.resume } : {}),

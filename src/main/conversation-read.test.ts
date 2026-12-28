@@ -40,6 +40,20 @@ function depsOf(conversation: Conversation, bodyText?: string) {
 }
 
 describe('D6/G7: unified conversation page budget', () => {
+  it('recognizes a pending queued command only when the projected active run matches this turn', () => {
+    const conversation = conversationOf(1)
+    const turn = conversation.turns[0] as DispatchedConversationTurn
+    turn.delivery = { status: 'pending' }
+    delete turn.archive
+    const summary = (activeRunId: string | null) => conversationSummary(conversation, new Set(), {
+      activeRunId, revSeq: 1, legacy: false, title: null, archivedAt: null, pinnedAt: null, turnOrdinals: () => new Map()
+    })
+    expect(summary(turn.commandId).blockedReason).toBe('当前轮仍在投递')
+    expect(summary(turn.runId).blockedReason).toBe('当前轮仍在投递')
+    expect(summary('unrelated').blockedReason).toContain('没有可关联的运行')
+    expect(summary(null).blockedReason).toContain('没有可关联的运行')
+  })
+
   it('serves the newest 10 turns on the first page', async () => {
     const conversation = conversationOf(60)
     const page = await readConversationPage(depsOf(conversation) as never, new Set(), conversation.id)

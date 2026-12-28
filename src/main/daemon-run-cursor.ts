@@ -1,6 +1,7 @@
 import type { ActiveRun, TraceEvent } from '../shared/trace'
 import type { AgentQuestionRequest } from '../shared/runtime'
 import type { DesktopRemoteContext, DesktopTraceCursor } from '../shared/desktop-remote'
+import { TERMINAL_RUN_LIFECYCLE_NAMES } from '../shared/orchestration-subscribe'
 import type { PerformanceTrace } from './performance-timing'
 import { refusedView } from './daemon-run-admission'
 import { isConversationRunId } from './daemon-run-evidence'
@@ -59,7 +60,8 @@ export function usesScopedRunDelivery(cursor: RunCursor): boolean {
 export function view(cursor: RunCursor): ActiveRun | null {
   // A run refused before the daemon registered it has no snapshot; its ledger failure is the view.
   if (!cursor.latest) return refusedView(cursor)
-  const terminal = cursor.lifecycle === 'settled' || cursor.lifecycle === 'failed' || cursor.lifecycle === 'cancelled' || cursor.lifecycle === 'interrupted'
-  const done = terminal || cursor.latest.done
-  return { ...cursor.latest, done, pendingQuestions: done ? [] : [...cursor.pendingQuestions.values()] }
+  const terminal = cursor.lifecycle !== null && TERMINAL_RUN_LIFECYCLE_NAMES.includes(cursor.lifecycle)
+  // A live snapshot can report Provider completion before the host commits the archive.
+  const done = terminal || (cursor.latest.done && !cursor.latest.localFinalizing)
+  return { ...cursor.latest, done, pendingQuestions: terminal || cursor.latest.done ? [] : [...cursor.pendingQuestions.values()] }
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { isStickyNotice, NOTICE_DURATION_MS, type BackgroundNotice, type BackgroundNoticeKind } from '../background-notices'
 import { BACKGROUND_NOTICE_COPY as copy } from '../constants/copy'
 import { rememberOrigin } from '../shared-element'
+import { hideFilesystemPaths, isRedactionPlaceholder } from '../task-title'
 import { Icon } from './primitives/Icon'
 import { IconButton } from './primitives/IconButton'
 import './background-notices.css'
@@ -73,8 +74,10 @@ export function BackgroundNotices({ notices, onOpen, onDismiss }: {
     onFocus={() => setFocused(true)}
     onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false) }}>
     {notices.map((notice) => {
-      const title = notice.title.trim() || copy.untitled
+      const rawTitle = notice.title.trim()
+      const title = rawTitle && !isRedactionPlaceholder(rawTitle) ? hideFilesystemPaths(rawTitle) : copy.untitled
       return <article key={notice.key} className="background-notice" data-kind={notice.kind}
+        data-attribution={notice.attribution}
         role={isStickyNotice(notice.kind) ? 'alert' : 'status'}>
         <button type="button" className="background-notice-open" title={copy.open(title)} onClick={(event) => {
           // The panel continues out of this notice instead of appearing over it.
@@ -85,6 +88,7 @@ export function BackgroundNotices({ notices, onOpen, onDismiss }: {
           <b>{copy.kind[notice.kind]}</b>
           <span className="background-notice-title">{title}</span>
           <small>{notice.projectName}</small>
+          {notice.attribution && <em className="background-notice-source">{notice.attribution}</em>}
         </button>
         <IconButton size="sm" label={copy.dismiss(title)} onClick={() => onDismiss(notice.key)}><Icon name="x" /></IconButton>
       </article>

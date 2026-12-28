@@ -7,7 +7,7 @@ function nativeCustomAnswerOption(event: JsonRecord): string | undefined {
   return typeof last === 'string' && /^(?:\d+[.)、]\s*)?Type something\.?$/i.test(last.trim()) ? last : undefined
 }
 
-export function questionFromExtension(runId: string, event: JsonRecord): AgentQuestionRequest | null {
+export function questionFromExtension(runId: string, event: JsonRecord, providerId: import('../../shared/provider').ProviderId = 'pi'): AgentQuestionRequest | null {
   const id = typeof event.id === 'string' ? event.id : ''
   const method = String(event.method ?? '')
   if (!id || !['select', 'confirm', 'input', 'editor'].includes(method)) return null
@@ -58,7 +58,7 @@ export function questionFromExtension(runId: string, event: JsonRecord): AgentQu
   return {
     runId,
     questionId: id,
-    providerId: 'pi',
+    providerId,
     questionKind: 'clarification',
     source: `pi_extension_ui:${method}`,
     questions: [{

@@ -4,6 +4,7 @@ import {
   loadStoredConversation,
   parseStoredSessionSelection,
   persistSessionSelection,
+  sessionSelectionAfterTurnDone,
   readStoredSessionSelection
 } from './session-restore'
 
@@ -59,6 +60,13 @@ describe('stored session selection', () => {
     expect(readStoredSessionSelection(storage)).toEqual(storedConversation)
     expect(Object.keys(JSON.parse(storage.getItem(SESSION_SELECTION_STORAGE_KEY)!)).sort())
       .toEqual(['conversationId', 'cwd', 'providerId', 'sessionId'])
+  })
+
+  it('remembers the exact project root when restoring an open work thread', () => {
+    const storage = storageOf()
+    const thread = { ...storedConversation, projectRootId: 'project-root' }
+    persistSessionSelection(thread, storage)
+    expect(readStoredSessionSelection(storage)).toEqual(thread)
   })
 
   it('keeps records written before conversations were remembered readable', () => {
@@ -122,5 +130,16 @@ describe('remembered conversation restore', () => {
       return conversationSummary()
     })).toBeNull()
     expect(reads).toBe(0)
+  })
+
+  it('accepts a remembered Rotom session and keeps Rotom when a turn records its Provider', () => {
+    const stored = parseStoredSessionSelection(JSON.stringify({
+      cwd: '/work/rotom', sessionId: 'rotom-session', providerId: 'rotom', agentProfileId: 'rotom:default'
+    }))
+    expect(stored).toEqual({ cwd: '/work/rotom', sessionId: 'rotom-session', providerId: 'rotom', agentProfileId: 'rotom:default' })
+    expect(sessionSelectionAfterTurnDone(
+      { runId: 'run', sessionId: 'rotom-session', providerId: 'rotom', agentProfileId: 'rotom:default' },
+      'run', { cwd: '/work/rotom', providerId: 'claude' }
+    )).toMatchObject({ providerId: 'rotom', agentProfileId: 'rotom:default' })
   })
 })

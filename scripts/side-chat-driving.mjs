@@ -140,7 +140,8 @@ export function sideChatDriver({ cdp, evaluate, check, ipcCountsPath, inputsPath
     while (Date.now() < deadline) {
       const page = await conversation(id)
       const last = page.turns.at(-1)
-      if (page.turns.length === total && !page.summary.activeRunId && last && (last.delivery.status === 'accepted' || last.delivery.status === 'not_sent')) return page
+      if (page.summary.turnCount === total && last?.ordinal === total && !page.summary.activeRunId &&
+        (last.delivery.status === 'accepted' || last.delivery.status === 'not_sent')) return page
       await new Promise(resolve => setTimeout(resolve, 100))
     }
     const page = await conversation(id)

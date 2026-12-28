@@ -25,6 +25,19 @@ function adapter(id: 'claude' | 'codex'): ProviderAdapter {
 }
 
 describe('ProviderRegistry', () => {
+  it('keeps ordinary fork authority separate from read access and never upgrades disabled controls', () => {
+    const codex = adapter('codex')
+    const disabled = new ProviderRegistry([codex], { disabledProviders: new Set(['codex']) })
+    expect(disabled.get('codex')).toBe(codex)
+    expect(() => disabled.forFork('codex', 'full_access')).toThrow('SCRY_DISABLED_PROVIDERS')
+    const fixed = new ProviderRegistry([codex], { runControlsEnabled: false })
+    expect(() => fixed.forFork('codex', 'full_access')).toThrow('SCRY_RUN_CONTROLS')
+    expect(fixed.forFork('codex', 'default')).toBe(codex)
+    const active = new ProviderRegistry([codex])
+    expect(active.forFork('codex', undefined)).toBe(codex)
+    expect(active.forFork('codex', 'full_access')).toBe(codex)
+  })
+
   it('rejects duplicate provider ids', () => {
     expect(() => new ProviderRegistry([adapter('claude'), adapter('claude')])).toThrow('duplicate provider adapter')
   })

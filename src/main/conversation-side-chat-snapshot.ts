@@ -243,7 +243,7 @@ export async function sideChatPlanRefs(
  * omitted, and the two sets are exactly complementary.
  */
 export function sideChatContextPositions(
-  conversation: Pick<Conversation, 'sideChat' | 'turns' | 'fork'>,
+  conversation: Pick<Conversation, 'sideChat' | 'turns' | 'fork' | 'bindings'>,
   bindingId: string | undefined
 ): { covered: number[]; missing: number[] } {
   const snapshot = conversation.sideChat?.snapshot

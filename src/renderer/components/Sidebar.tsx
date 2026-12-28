@@ -1,8 +1,8 @@
 import type { SessionSaveState } from '../session-save-state'
 // 会话行的置顶与存档是行内 hover 按钮；删除只在设置的「已存档会话」里发生，这里没有删除入口。
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { relTime } from '../format'
-import { sidebarActivity } from '../sidebar-activity'
+import { conversationQuestionRunId, sidebarActivity } from '../sidebar-activity'
 import { SIDEBAR_ACTIVITY_COPY as activityCopy, SIDEBAR_PROJECT_COPY as projectCopy } from '../constants/copy'
 import { SidebarActivity } from './SidebarActivity'
 import { SessionRow } from './SidebarSessionRow'
@@ -18,6 +18,7 @@ import { EmptyState } from './primitives/EmptyState'
 import { DelayedSkeletonRows } from './primitives/Skeleton'
 import type { ProjectMeta, SessionMeta } from '../env'
 import type { SessionProviderId } from '@shared/provider'
+import type { SessionCollaboration } from '@shared/session-messaging-ipc'
 import type { CatalogHealth } from '@shared/provider'
 import { sessionMatchesSelection } from '../session-selection'
 import { SessionRenameMenu, type SessionMenuTarget } from './SessionRename'
@@ -48,8 +49,10 @@ export const Sidebar = memo(function Sidebar({
   activeCwd,
   activeSessionId = null,
   activeConversationId,
+  activeProjectMain,
   onPickConversation,
   activeProviderId,
+  collaboration,
   activeAgentProfileId,
   draftStore,
   runningRunIds = new Set<string>(),
@@ -69,6 +72,7 @@ export const Sidebar = memo(function Sidebar({
   onArchiveConversation,
   onRenameConversation,
   onNewProjectChat,
+  onOpenProjectChat,
   onToggleProjectPin,
   onRenameProject,
   onRemoveProject,
@@ -101,6 +105,7 @@ export const Sidebar = memo(function Sidebar({
   activeRemote = null,
   onPickRemoteSession,
   onNewRemoteProjectChat,
+  onOpenRemoteProjectChat,
   onArchiveRemoteSession,
   onArchivedRemoteSession,
   onRemovedRemoteProject
@@ -110,8 +115,10 @@ export const Sidebar = memo(function Sidebar({
   activeCwd: string | null
   activeSessionId?: string | null
   activeConversationId?: string
+  activeProjectMain?: boolean
   onPickConversation?: (conversation: ConversationSummary) => void
   activeProviderId?: SessionProviderId
+  collaboration?: SessionCollaboration
   activeAgentProfileId?: string
   draftStore?: ComposerDraftStore
   runningRunIds?: ReadonlySet<string>
@@ -131,6 +138,7 @@ export const Sidebar = memo(function Sidebar({
   onArchiveConversation?: (conversation: ConversationSummary) => Promise<void>
   onRenameConversation?: (conversation: ConversationSummary, title: string) => Promise<void>
   onNewProjectChat?: (cwd: string) => void
+  onOpenProjectChat?: (cwd: string) => Promise<void>
   onToggleProjectPin?: (project: ProjectMeta) => void
   onRenameProject?: (project: ProjectMeta, name: string) => void | Promise<void>
   onRemoveProject?: (project: ProjectMeta) => void | Promise<void>
@@ -165,6 +173,7 @@ export const Sidebar = memo(function Sidebar({
   activeRemote?: ActiveRemoteLocation | null
   onPickRemoteSession?: (connectionId: string, session: RemoteSessionRef) => void
   onNewRemoteProjectChat?: (connectionId: string, cwd: string) => void
+  onOpenRemoteProjectChat?: (connectionId: string, cwd: string) => void
   onArchiveRemoteSession?: (connectionId: string, session: RemoteSessionRef) => void
   onArchivedRemoteSession?: (connectionId: string, session: RemoteSessionRef) => void
   onRemovedRemoteProject?: (connectionId: string, cwd: string) => void
@@ -183,6 +192,22 @@ export const Sidebar = memo(function Sidebar({
       anchor: context ? pointerAnchor(event.clientX, event.clientY, trigger) : trigger
     })
   }, [])
+  // When a notice leaves, Chromium clamps scrollTop to the larger viewport.
+  // Keep just enough space below the last row to hold the row under the mouse.
+  const listTail = useRef<HTMLDivElement>(null)
+  const hasNotices = backgroundNotices.length > 0
+  const releaseListPosition = useCallback(() => {
+    if (listTail.current) listTail.current.style.height = ''
+  }, [])
+  const holdListPosition = useCallback(() => {
+    const tail = listTail.current
+    const list = tail?.parentElement
+    if (!tail || !list || (!hasNotices && !tail.style.height)) return
+    const top = list.scrollTop
+    if (top <= 0 || !list.matches(':hover')) return releaseListPosition()
+    const remaining = list.scrollHeight - tail.offsetHeight - top
+    tail.style.height = `max(0px, 100% - ${remaining}px)`
+  }, [hasNotices, releaseListPosition])
   const [q, setQ] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const searchInput = useRef<HTMLInputElement>(null)
@@ -200,6 +225,7 @@ export const Sidebar = memo(function Sidebar({
   }
   // 侧栏视图必须跨 renderer 重载保留：崩溃后主进程自动 reload 会重挂全部组件。
   const [view, setViewState] = useState<SidebarView>(() => readStoredSidebarView(browserStorage()))
+  useLayoutEffect(holdListPosition, [view, q, holdListPosition])
   const setView = useCallback((next: SidebarView): void => {
     persistSidebarView(next, browserStorage())
     setViewState(next)
@@ -271,13 +297,17 @@ export const Sidebar = memo(function Sidebar({
     onPick={onPick} onTogglePin={onTogglePin} onArchive={onArchive}
     saveState={sessionSaves?.get(sessionKey(cwd, session))}
     onMenu={onRenameSession ? openSessionMenu : undefined} />
-  const renderConversation = (conversation: ConversationSummary) => <SidebarConversationRow
-    key={conversation.id} conversation={conversation} motionKey={view === 'projects' ? `conversation:${conversation.id}` : undefined}
-    active={activeConversationId === conversation.id} draftStore={draftStore}
-    unread={unreadSessionKeys.has(conversationAttentionKey(conversation.id))}
-    waitingForAnswer={Boolean(conversation.activeRunId && waitingQuestionRunIds.has(conversation.activeRunId))}
-    backgroundWork={conversationBackgroundWork(backgroundWorkByRun, conversation.id, conversation.lastTurn?.runId)}
-    onPick={onPickConversation} onTogglePin={onTogglePinConversation} onArchive={onArchiveConversation} onRename={onRenameConversation} />
+  const renderConversation = (conversation: ConversationSummary) => {
+    const questionRunId = conversationQuestionRunId(conversation)
+    return <SidebarConversationRow
+      key={conversation.id} conversation={conversation} motionKey={view === 'projects' ? `conversation:${conversation.id}` : undefined}
+      active={activeConversationId === conversation.id} draftStore={draftStore}
+      unread={unreadSessionKeys.has(conversationAttentionKey(conversation.id))}
+      waitingForAnswer={Boolean(questionRunId && waitingQuestionRunIds.has(questionRunId))}
+      backgroundWork={conversationBackgroundWork(backgroundWorkByRun, conversation.id, conversation.lastTurn?.runId)}
+      onPick={onPickConversation} onTogglePin={conversation.projectMain ? undefined : onTogglePinConversation}
+      onArchive={onArchiveConversation} onRename={onRenameConversation} />
+  }
   const activityToggleLabel = view === 'activity' ? projectCopy.returnToProjects : projectCopy.activityView
   return (
     <aside className="sidebar" id={id} aria-label="会话导航" data-sidebar-view={view}>
@@ -371,7 +401,9 @@ export const Sidebar = memo(function Sidebar({
           {view === 'projects' && hasLiveActivity && <span className="sb-activity-live-dot" aria-hidden="true" />}
         </button>
       </div>
-      <SessionHoverProvider><div className="sb-list" role="tabpanel" id={`${tabId}-panel`} aria-label={view === 'projects' ? projectCopy.projects : activityCopy.activity} tabIndex={0}>
+      <SessionHoverProvider><div className="sb-list" role="tabpanel" id={`${tabId}-panel`} aria-label={view === 'projects' ? projectCopy.projects : activityCopy.activity} tabIndex={0}
+        onPointerEnter={holdListPosition} onScroll={holdListPosition}
+        onPointerLeave={releaseListPosition} onPointerCancel={releaseListPosition}>
         {view === 'projects' && onOpenFleetSession && onOpenAllFleetSessions && (
           <SidebarFleetSessions copy={fleetCopy} onOpenSession={onOpenFleetSession} onOpenAll={onOpenAllFleetSessions} />
         )}
@@ -399,15 +431,21 @@ export const Sidebar = memo(function Sidebar({
         </> : <>
           <SidebarProjects projects={projects} projectsError={projectsError ?? null} canShowEmpty={canShowEmpty} q={q} remoteGroups={remoteGroups} showRemote={showRemote}
             onClearSearch={clearSearch} onChooseFolder={onChooseFolder} onRetryProjects={onRetryProjects}
-            activeCwd={activeCwd} activeSessionId={activeSessionId} collapsed={collapsed} toggle={toggle}
+            activeCwd={activeCwd} activeSessionId={activeSessionId} activeConversationId={activeConversationId}
+            activeProviderId={activeProviderId} activeAgentProfileId={activeAgentProfileId}
+            collapsed={collapsed} toggle={toggle}
+            activeProjectMain={activeProjectMain} onOpenProjectChat={onOpenProjectChat}
             onNewProjectChat={onNewProjectChat} openProjectMenu={openProjectMenu}
+            collaboration={collaboration}
             renderSession={renderSession} renderConversation={renderConversation}
             renderRemoteProject={(project) => <SidebarRemoteProjects key={project.key} groups={[project]}
               draftStore={draftStore} active={activeRemote} collapsed={collapsed} onToggle={toggle}
+              onOpenProjectChat={onOpenRemoteProjectChat}
               onPickSession={onPickRemoteSession!} onNewProjectChat={onNewRemoteProjectChat!}
               onArchiveSession={onArchiveRemoteSession} onArchivedSession={onArchivedRemoteSession}
               onRemovedProject={onRemovedRemoteProject} />} />
         </>}
+        <div key={`${view}:${q}`} ref={listTail} aria-hidden="true" />
       </div></SessionHoverProvider>
 
       {sessionMenu && onRenameSession && (

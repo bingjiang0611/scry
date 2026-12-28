@@ -24,6 +24,8 @@
 | `desktopRemote:liveRun` | main | `—` | — | — | DesktopRemoteClient：本 App 连接其他宿主的客户端 |
 | `desktopRemote:pair` | main | `—` | — | — | DesktopRemoteClient：本 App 连接其他宿主的客户端 |
 | `desktopRemote:projectAction` | main | `—` | — | — | DesktopRemoteClient：本 App 连接其他宿主的客户端 |
+| `desktopRemote:projectChat` | main | `—` | — | — | DesktopRemoteClient：按已配对的连接与目录打开或复核远端项目主对话 |
+| `desktopRemote:projectHistory` | main | `—` | — | — | DesktopRemoteClient：读取已核实归属的远端项目对话历史 |
 | `desktopRemote:providerControls` | main | `—` | — | — | DesktopRemoteClient：本 App 连接其他宿主的客户端 |
 | `desktopRemote:queue` | main | `—` | — | — | DesktopRemoteClient：本 App 连接其他宿主的客户端 |
 | `desktopRemote:resolveIntent` | main | `—` | — | — | DesktopRemoteClient：本 App 连接其他宿主的客户端 |

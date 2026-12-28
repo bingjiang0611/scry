@@ -6,6 +6,15 @@ import type { SessionMessageLimitKind } from '../../shared/session-messaging-lim
 
 export const MAX_PAYLOAD_BYTES = 16 * 1024
 export const INLINE_BODY_MAX_BYTES = 16 * 1024
+/** Managed delegation wakes carry at most this many structural ref keys. */
+export const DELEGATION_WAKE_REF_LIMIT = 8
+
+/** The model and effort a run was started with, kept for same-profile delegation inheritance. */
+export interface RunSelectionMetadata {
+  modelId?: string
+  modelProviderId?: string
+  effort?: string
+}
 export const PROMPT_PREVIEW_MAX_CHARS = 200
 export const USER_TEXT_PREVIEW_MAX_CHARS = 512
 export const DEFAULT_PENDING_TTL_MS = 60_000
@@ -96,6 +105,10 @@ export type OrchestrationEventType =
   | 'session_message.grant_recorded'
   | 'session_message.grant_revoked'
   | 'session_message.sent'
+  | 'session.delegated'
+  | 'session.delegation_ready'
+  | 'session.delegation_failed'
+  | 'delegation.consumed'
 
 export const ORCHESTRATION_EVENT_TYPE_LIST: readonly OrchestrationEventType[] = [
   'run.intent_recorded',
@@ -147,7 +160,11 @@ export const ORCHESTRATION_EVENT_TYPE_LIST: readonly OrchestrationEventType[] = 
   'session_message.approval',
   'session_message.grant_recorded',
   'session_message.grant_revoked',
-  'session_message.sent'
+  'session_message.sent',
+  'session.delegated',
+  'session.delegation_ready',
+  'session.delegation_failed',
+  'delegation.consumed'
 ]
 
 export const ORCHESTRATION_EVENT_TYPES: ReadonlySet<OrchestrationEventType> = new Set(
@@ -287,8 +304,46 @@ export interface TurnProjectionRow {
   author: TurnAuthor
 }
 
+/** Durable delegated-task row. Acceptance inserts it; the host creation effect advances it. */
+export interface DelegationProjectionRow {
+  delegationId: string
+  parentSessionKey: string
+  parentRunId: string
+  callerActor: string
+  clientRequestId: string
+  intentSha256: string
+  childSessionKey: string
+  firstRunId: string
+  title: string
+  body: PreparableDelegationBody
+  taskSha256: string
+  target: {
+    providerId: string
+    agentProfileId: string | null
+    runtimeProvider: string | null
+    model?: { id: string; providerId?: string }
+    effort?: string
+    permissionMode: AgentPermissionMode
+    cwd: string
+    workspaceKey: string
+  }
+  callerPermissionMode: AgentPermissionMode
+  hop: number
+  stage: 'accepted' | 'ready' | 'dispatching' | 'failed'
+  grantId: string | null
+  acceptedAt: number
+  readyAt: number | null
+  failureReason: string | null
+}
+
+type PreparableDelegationBody = {
+  storage: 'inline' | 'external'
+  sha256: string
+  bytes: number
+  inline?: string
+}
+
 export interface RunProjectionRow {
-  intentCommandId?: string | null
   runId: string
   appRunId?: string
   sessionKey: string | null
@@ -332,6 +387,14 @@ export interface RunProjectionRow {
   queueSteerEvidence?: HostSteerEvidence | null
   /** The permission tier the run actually started with, recorded so a later agent send can compare. */
   permissionMode?: AgentPermissionMode | null
+  /** Structured selection recorded at start, independent of the prunable detail body. */
+  modelId?: string | null
+  modelProviderId?: string | null
+  effort?: string | null
+  /** Managed delegation wakes only: the ref keys the wake owns, independent of prompt text. */
+  delegationRefs?: string[] | null
+  /** The command that recorded this run's intent; identifies managed delegation wakes. */
+  intentCommandId?: string | null
 }
 
 export interface InteractionProjectionRow {
@@ -400,6 +463,9 @@ export interface AgentCommandIdentity {
   workspaceKey: string
 }
 
+/** Why a grant was revoked: an explicit user action, an automatic revocation, or an unprovable legacy row. */
+export type GrantRevocationSource = 'explicit' | 'automatic' | 'unknown'
+
 /** One row of the per-session-pair grant table. Absent or revoked means deny. */
 export interface SessionMessageGrantRow {
   grantId: string
@@ -407,6 +473,10 @@ export interface SessionMessageGrantRow {
   targetSessionKey: string
   createdAt: number
   revokedAt: number | null
+  /** Durable revocation reason; messaging toggles never reset it. Null while the grant is active. */
+  revocationSource: GrantRevocationSource | null
+  /** Mutable messaging projection: 1 blocks sends after an explicit revoke; toggles reset it. */
+  blockRequests?: number
 }
 
 /** A ceiling the messaging path counted against; the row is what makes the count observable. */

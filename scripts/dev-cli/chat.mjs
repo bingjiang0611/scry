@@ -41,7 +41,8 @@ export const chatProviders = ({ repoRoot, id }) => withUiSession(repoRoot, id, a
 
 /** @param {Options & {provider: string, profile?: string, cwd?: string}} options */
 export const chatControls = options => withUiSession(options.repoRoot, options.id, async session => {
-  const context = { providerId: options.provider, ...(options.profile ? { agentProfileId: options.profile } : {}), cwd: workspaceOf(options, options.cwd) }
+  const target = await targetFor(session, { provider: options.provider, profile: options.profile })
+  const context = { ...target, cwd: workspaceOf(options, options.cwd) }
   const catalog = await session.rpc('runControls', [context])
   return { ...catalog, context, proofChannel: rpcProof }
 })
@@ -219,15 +220,21 @@ async function attachValidatedImages(root, images, attach) {
   }
 }
 
-/** @param {UiSession} session @param {SendOptions} options @param {ConversationPage} [page] */
+/** @param {UiSession} session @param {Pick<SendOptions, 'provider'|'profile'|'model'|'effort'|'permission'>} options @param {ConversationPage} [page] */
 async function targetFor(session, { provider, profile, model, effort, permission }, page) {
   const binding = page?.bindings.find(item => item.id === page.turns.at(-1)?.bindingId)
-  const providerId = provider ?? binding?.providerId ?? (await session.rpc('detectFast')).find(agent => !agent.unavailableReason)?.id?.split(':')[0]
+  const profileProvider = profile?.startsWith('rotom:') ? 'rotom' : profile?.startsWith('pi:') ? 'pi' : undefined
+  if (provider && profileProvider && provider !== profileProvider) {
+    throw new DevCliError('Provider and profile do not match', { code: 'invalid_provider' })
+  }
+  const providerId = provider ?? profileProvider ?? binding?.providerId ??
+    (await session.rpc('detectFast')).find(agent => !agent.unavailableReason)?.id?.split(':')[0]
   if (!providerId) throw new DevCliError('No available Provider; specify --provider', { code: 'provider_missing' })
   let agentProfileId = profile ?? (binding?.providerId === providerId ? binding.agentProfileId : undefined)
-  if (providerId === 'pi' && !agentProfileId) {
-    const agents = (await session.rpc('detectFast')).filter(agent => (agent.id === 'pi' || agent.id.startsWith('pi:')) && agent.agentProfileId && !agent.unavailableReason)
-    if (agents.length !== 1) throw new DevCliError('Pi needs an exact registered profile', { code: 'provider_profile_ambiguous' })
+  if ((providerId === 'pi' || providerId === 'rotom') && !agentProfileId) {
+    const agents = (await session.rpc('detectFast')).filter(agent =>
+      (agent.id === providerId || agent.id.startsWith(`${providerId}:`)) && agent.agentProfileId && !agent.unavailableReason)
+    if (agents.length !== 1) throw new DevCliError(`${providerId} needs an exact registered profile`, { code: 'provider_profile_ambiguous' })
     agentProfileId = agents[0].agentProfileId
   }
   return { providerId, ...(agentProfileId ? { agentProfileId } : {}),
@@ -307,7 +314,7 @@ async function dispatchUi(options, input, intent, path, root) {
       steps.push(await uiSelectProject({ ...scope, cwd }))
       steps.push(await uiNewChat({ ...scope, cwd, convId }))
       if (provider || profile) {
-        const selection = await uiSelectProvider({ ...scope, provider: provider ?? 'pi', profile })
+        const selection = await uiSelectProvider({ ...scope, provider, profile })
         steps.push(selection)
         target = selection.state
       }

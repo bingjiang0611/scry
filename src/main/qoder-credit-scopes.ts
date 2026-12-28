@@ -9,7 +9,7 @@ export const QODER_CREDIT_SCOPES_SQL = `SELECT u.run_id runId, r.external_sessio
   MAX(CASE WHEN u.usage_kind='credits' AND u.cost_unit='credits' THEN u.metadata_json END) creditMetadata,
   MIN(u.bucket_start) tsStart FROM usage_ledger u
   JOIN session_refs r ON r.scry_session_id=u.session_id
-  WHERE u.provider='qoder' AND r.provider_id IN ('qoder','pi') AND u.run_id IS NOT NULL
+  WHERE u.provider='qoder' AND r.provider_id IN ('qoder','pi','rotom') AND u.run_id IS NOT NULL
     AND u.bucket_start>=? AND u.bucket_start<?
   GROUP BY u.run_id, r.external_session_id, r.cwd, r.provider_id ORDER BY tsStart DESC`
 
@@ -23,7 +23,7 @@ export function qoderCreditScope(row: QoderCreditScope & { creditMetadata: strin
     knownRequests: creditUsage.value!.knownRequests,
     missingRequests: creditUsage.value!.missingRequests,
     matchedTurns: creditUsage.value!.knownRequests + creditUsage.value!.missingRequests > 0 ? 1 : 0, totalTurns: 1,
-    source: scope.providerId === 'pi' ? 'pi_qoder_credit_observation' : 'qoder_recorded_usage',
+    source: scope.providerId === 'pi' || scope.providerId === 'rotom' ? 'pi_qoder_credit_observation' : 'qoder_recorded_usage',
     completeness: 'partial', omissionReason: creditUsage.omissionReason
   } }
 }

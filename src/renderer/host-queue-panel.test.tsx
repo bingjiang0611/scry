@@ -2,10 +2,31 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { HostQueuePanel } from './components/chat-view/HostQueuePanel'
 import { HOST_QUEUE_COPY } from './constants/host-queue-copy'
+import { hostQueueItems } from './hooks/host-queue-model'
 
 // D1: three states a user must be able to tell apart — the host's queue, a queue the host has no
 // record of, and a queue that could not be read. Only the first may look like a list.
 describe('HostQueuePanel', () => {
+  it('shows a delegation update in the row and tooltip without hiding matching user or Agent text', () => {
+    const prompt = '（委派结果通知）请按 taskId 读取并核验。ref:question:child@1'
+    const row = {
+      runId: 'wake', position: 1, origin: 'agent', promptPreview: prompt, promptText: prompt,
+      attachmentCount: 0, steerState: null, steerEvidence: null, held: true
+    }
+    const items = hostQueueItems([{ ...row, delegationNotice: true }])
+    const html = renderToStaticMarkup(<HostQueuePanel state={{ status: 'ready', items }} />)
+    expect(html).toContain('title="任务进展等待当前对话接收"')
+    expect(html).toContain('>任务进展等待当前对话接收<')
+    expect(html).not.toContain('taskId')
+    expect(html).not.toContain('ref:question:')
+    expect(html).toContain(HOST_QUEUE_COPY.held)
+    expect(html).toContain(HOST_QUEUE_COPY.fromAgent)
+    for (const origin of ['agent', 'local', 'remote']) {
+      const [ordinary] = hostQueueItems([{ ...row, origin }])
+      expect(ordinary).toMatchObject({ text: prompt, promptText: prompt })
+    }
+  })
+
   it('renders the host order with position, text and the held note', () => {
     const html = renderToStaticMarkup(<HostQueuePanel state={{ status: 'ready', items: [
       { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条',
@@ -126,10 +147,11 @@ describe('HostQueuePanel steer states', () => {
     steer: () => undefined, remove: () => undefined, requeue: () => undefined }
 
   it('marks a pending steer and keeps its actions disabled', () => {
-    const html = renderToStaticMarkup(<HostQueuePanel actions={actions}
-      state={{ status: 'ready', items: [item({ steerState: 'pending' })] }} />)
+    const html = renderToStaticMarkup(<HostQueuePanel actions={actions} onRelease={() => {}}
+      state={{ status: 'ready', items: [item({ steerState: 'pending', held: true })] }} />)
     expect(html).toContain('is-steer-pending')
     expect(html).toContain(HOST_QUEUE_COPY.steerPending)
+    expect(html).not.toContain(HOST_QUEUE_COPY.releaseLabel(1))
   })
 
   it('says an unknown receipt blocks the messages behind it and offers requeue and delete', () => {

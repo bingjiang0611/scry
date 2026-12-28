@@ -33,7 +33,7 @@ export async function stopObservedBackgroundTask(payload: unknown, lookup: (runI
   if (!run) return denied
   // A finished run has no live control handle; that is a missing capability, not an invalid target.
   if (run.state.done) return { status: 'unavailable', message: '本轮已结束，不能停止该后台任务。' }
-  if (run.state.providerId !== 'qoder' && run.state.providerId !== 'pi') return denied
+  if (run.state.providerId !== 'qoder' && run.state.providerId !== 'pi' && run.state.providerId !== 'rotom') return denied
   const work = latestBackgroundWork(run.state.items)
   const task = taskOf(work, taskId, typeof attemptId === 'string' ? attemptId : undefined)
   if (!work || work.phase === 'inactive' || !task || task.stopState) return denied
@@ -53,7 +53,7 @@ export async function inspectObservedBackgroundTask(payload: unknown, lookup: (r
     (childId !== undefined && (typeof childId !== 'string' || !childId || childId.length > 256))) return denied
   const run = lookup(runId)
   if (!run) return denied
-  if (run.state.providerId !== 'qoder' && run.state.providerId !== 'pi') return denied
+  if (run.state.providerId !== 'qoder' && run.state.providerId !== 'pi' && run.state.providerId !== 'rotom') return denied
   const work = latestBackgroundWork(run.state.items)
   const task = taskOf(work, taskId, typeof attemptId === 'string' ? attemptId : undefined)
   if (!work || !task) return denied

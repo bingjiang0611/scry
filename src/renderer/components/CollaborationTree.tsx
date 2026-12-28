@@ -1,7 +1,22 @@
-import { COLLABORATION_STATUS_PRIORITY, type CollaborationMember } from '@shared/session-messaging-ipc'
+import type { CollaborationMember } from '@shared/session-messaging-ipc'
 import { SIDEBAR_SESSION_COPY } from '../constants/sidebar-copy'
 import { COLLABORATION_COPY as COPY } from '../constants/session-messaging-copy'
 import type { CollaborationControls } from '../hooks/useSessionCollaboration'
+import {
+  collaborationActiveCount,
+  collaborationCollaboratorCount,
+  collaborationCounts,
+  collaborationDelegation,
+  collaborationMemberName,
+  collaborationMemberView,
+  collaborationRootTask,
+  collaborationStatus,
+  collaborationStatusLabel,
+  collaborationTask,
+  collaborationTitle,
+  memberRowKey
+} from '../collaboration-model'
+import { taskIdentitySuffix } from '../task-title'
 import { Button } from './primitives/Button'
 import { Icon } from './primitives/Icon'
 import { ProviderGlyph } from './ProviderGlyph'
@@ -11,7 +26,7 @@ export function CollaborationEntry({ controls }: { controls: CollaborationContro
   const { tree, current, open, showAgents } = controls
   const root = tree?.members[0]
   if (!root || !tree) return null
-  const count = new Set(tree.members.slice(1).map(member => member.sessionKey).filter(key => key !== root.sessionKey)).size
+  const count = collaborationCollaboratorCount(tree)
   return <>
     {root.sessionKey !== current && <Button size="sm" variant="quiet" disabled={!root.target} onClick={() => void open(root)}>
       <Icon name="undo" />{COPY.back}
@@ -23,73 +38,81 @@ export function CollaborationEntry({ controls }: { controls: CollaborationContro
 export function CollaborationTree({ controls }: { controls: CollaborationControls }) {
   const { tree, current, open, selectRoot, selecting, error, stop, stopping } = controls
   if (!tree) return error ? <p role="status">{error}</p> : null
-  const [root, ...others] = tree.members
-  const rowKey = (member: CollaborationMember) => member.rowId ?? member.sessionKey
-  const children = new Map<string, CollaborationMember[]>()
-  const collaborators = new Map<string, CollaborationMember>()
+  const [rootRaw, ...othersRaw] = tree.members
+  if (!rootRaw) return null
+  const root = collaborationMemberView(rootRaw)
+  const others = othersRaw.map(collaborationMemberView)
+  const rowKey = (member: CollaborationMember) => memberRowKey(member)
+  const children = new Map<string, typeof others>()
   for (const member of others) {
-    const key = member.parentRowId ?? member.parentKey ?? root.sessionKey
+    const parentKey = member.parentRowId ?? member.parentKey ?? root.sessionKey
+    // Hosts may reference the parent by row id or session key; resolve it to
+    // the parent row's row key so cycles cannot attach a row to itself again.
+    const parent = [root, ...others].find(candidate =>
+      candidate !== member && (rowKey(candidate) === parentKey || candidate.sessionKey === parentKey))
+    const key = parent ? rowKey(parent) : parentKey
     const rows = children.get(key) ?? []
     rows.push(member)
     children.set(key, rows)
-    if (member.sessionKey !== root.sessionKey) {
-      const currentMember = collaborators.get(member.sessionKey)
-      const priority = COLLABORATION_STATUS_PRIORITY[member.status]
-      const currentPriority = currentMember ? COLLABORATION_STATUS_PRIORITY[currentMember.status] : -1
-      if (!currentMember || priority > currentPriority || (priority === currentPriority && member.at > currentMember.at)) {
-        collaborators.set(member.sessionKey, member)
-      }
-    }
   }
-  const counts = new Map<string, number>()
-  for (const member of collaborators.values()) {
-    const label = COPY.status[member.status]
-    counts.set(label, (counts.get(label) ?? 0) + 1)
-  }
-  const title = (row: CollaborationMember) => row.title || row.task || COPY.untitled
+  const collaborators = collaborationCollaboratorCount(tree)
+  const counts = collaborationCounts(tree)
+  const active = collaborationActiveCount(tree)
   const otherRoots = tree.activeRoots.filter(candidate => candidate.rootId !== tree.rootId)
   const branch = (member: CollaborationMember): React.JSX.Element => {
-    const { sessionKey, provider, status, task } = member
+    const { sessionKey, provider, target } = member
+    const status = collaborationStatus(member)
     const selected = sessionKey === current
-    const name = provider === 'legacy_unknown' ? SIDEBAR_SESSION_COPY.legacy : SIDEBAR_SESSION_COPY.providers[provider]
+    const name = provider === 'legacy_unknown' ? SIDEBAR_SESSION_COPY.legacy : collaborationMemberName(member)
+    const rowTitle = collaborationTitle(member)
+    const task = collaborationTask(member)
+    const delegation = collaborationDelegation(member)
+    const taskSuffix = taskIdentitySuffix(delegation.taskId)
     const rows = children.get(rowKey(member))
     return <li key={rowKey(member)}>
       <Button className="collab-member" variant="quiet" aria-current={selected ? 'page' : undefined}
-        disabled={selected || !member.target} title={member.target ? title(member) : COPY.unavailable} onClick={() => void open(member)}>
+        disabled={selected || !target} title={target ? rowTitle : COPY.unavailable} onClick={() => void open(member)}
+        data-status={status} data-task-id={delegation.taskId} data-parent-run-id={delegation.parentRunId}
+        data-grant-id={delegation.grantId}>
         {provider === 'legacy_unknown' ? <Icon name="agents" /> : <ProviderGlyph provider={provider} />}
         <span className="collab-info">
-          <strong>{title(member)}</strong>
+          <strong>{rowTitle}</strong>
           <span>{name}{member === root && ` · ${COPY.root}`}{selected && <b> · {COPY.current}</b>}</span>
-          {task && task !== title(member) && <span title={task}>{task}</span>}
-          {!member.target && !selected && <span>{COPY.unavailable}</span>}
+          {task && <span title={task}>{task}</span>}
+          {delegation.taskId && taskSuffix && <span className="collab-delegation" title={delegation.taskId}>
+            派发任务 <code>{taskSuffix}</code>{delegation.parentRunId && <em> · 父运行 {taskIdentitySuffix(delegation.parentRunId)}</em>}
+          </span>}
+          {!target && !selected && <span>{COPY.unavailable}</span>}
         </span>
-        <span className="collab-state" data-state={status}>{COPY.status[status]}</span>
-        {!selected && member.target && <Icon name="chevronRight" />}
+        <span className="collab-state" data-state={status}>{collaborationStatusLabel(status)}</span>
+        {!selected && target && <Icon name="chevronRight" />}
       </Button>
       {rows && <ul>{rows.map(branch)}</ul>}
     </li>
   }
   return <section className="collab-tree" aria-label={COPY.title}>
     <header><strong>{COPY.title}</strong>
-      {tree.pending > 0 && <Button size="sm" disabled={stopping || selecting} onClick={() => void stop()}>
+      {active > 0 && <span className="collab-active" role="status">{COPY.activeTasks(active)}</span>}
+      {active > 0 && <Button size="sm" disabled={stopping || selecting} onClick={() => void stop()}>
         <Icon name="square" />{stopping ? COPY.stopping : COPY.stop}
       </Button>}
     </header>
-    <div className="collab-counts">{COPY.total(collaborators.size)}{[...counts].map(([label, count]) => <span key={label}>{count} {label}</span>)}</div>
+    <div className="collab-counts">{COPY.total(collaborators)}{counts.map(({ status, label, count }) =>
+      <span key={status} data-state={status}>{count} {label}</span>)}</div>
     {error && <p role="alert">{error}</p>}
     {otherRoots.length > 0 && <div className="collab-roots"><strong>{COPY.otherRoots}</strong>
       {otherRoots.map(candidate => <Button key={candidate.rootId} variant="quiet" size="sm"
         onClick={() => selectRoot(candidate.rootId)}>
-        <span>{candidate.task || COPY.untitled}</span>
+        <span>{collaborationRootTask(candidate)}</span>
         <span className="collab-state">{COPY.activeTasks(candidate.pending)}</span>
       </Button>)}
     </div>}
     <ul>{branch(root)}</ul>
     <div className="collab-activity"><strong>{COPY.recent}</strong>
-      {others.sort((a, b) => b.at - a.at).slice(0, 3).map(row => <Button variant="quiet" size="sm" key={rowKey(row)}
+      {[...others].sort((a, b) => b.at - a.at).slice(0, 3).map(row => <Button variant="quiet" size="sm" key={rowKey(row)}
         disabled={row.sessionKey === current || !row.target} onClick={() => void open(row)}>
         <time title={new Date(row.at).toLocaleString()}>{new Date(row.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}</time>
-        <span>{title(row)}</span>{COPY.status[row.status]}
+        <span>{collaborationTitle(row)}</span>{collaborationStatusLabel(collaborationStatus(row))}
       </Button>)}
     </div>
   </section>

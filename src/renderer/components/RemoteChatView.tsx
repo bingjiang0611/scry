@@ -2,8 +2,7 @@ import { EmptyState } from './primitives/EmptyState'
 import { WORKBENCH_EMPTY_COPY } from '../constants/copy'
 import { REMOTE_SESSION_COPY } from '../constants/remote-copy'
 import { lazy, Suspense } from 'react'
-import { providerIdForAgentId, runtimeProviderForAgentId } from '@shared/runtime'
-import type { AgentModelRef, AgentPermissionMode } from '@shared/runtime'
+import { providerIdForAgentId, runtimeProviderForAgentId, type AgentModelRef, type AgentPermissionMode } from '@shared/runtime'
 import { createPortal } from 'react-dom'
 import { ARTIFACT_COPY } from '../constants/artifact-copy'
 import { RightSurfacePanel } from './RightSurfacePanel'
@@ -19,6 +18,11 @@ import { DelayedSkeletonRows } from './primitives/Skeleton'
 import { refreshRemoteCatalog } from '../remote-catalog-store'
 import { useRemoteHostQueue } from '../hooks/useRemoteHostQueue'
 import { ChatView } from './ChatView'
+import { Button } from './primitives/Button'
+import { Notice } from './primitives/Notice'
+import { ProjectChatSummary } from './ProjectChatSummary'
+import { REMOTE_PROJECT_CHAT_COPY } from '../constants/remote-project-chat-copy'
+import { PROJECT_CHAT_COPY } from '../constants/project-chat-copy'
 import { defaultOption, desktopProviderKey, RemoteFiles } from './DesktopRemote'
 import { writeRemoteProviderKey } from '../remote-run-controls'
 import { REMOTE_ACCESS_COPY as copy } from '../constants/copy'
@@ -41,20 +45,36 @@ export type RemoteChatViewProps = FoundationState & ControlsState & Presentation
 }
 
 export function RemoteChatView(props: RemoteChatViewProps) {
-  const { api, workbench, fileRequest, setFileRequest, setWorkspaceDirty, dispatchSurface, connected, host, catalog, setProviderSelection, sessionId, setSessionId, controls, providerControlsError, setProviderControlsRevision, selected, setSelected, historyEvidence, historyLoading, historyOlderLoading, activeRun, setError, pollFresh, submitting, generation, provider, providerId, context, draftKey, input, draftAttachments, releaseAttachments, updateDraft, queueKey, queue, editingMessageId, setEditingMessageId, movedMessageId, setMovedMessageId, slashCmds, slashReason, slashLoading, setSlashRevision, slashSel, setSlashSel, setSlashHidden, slashOpen, controlProvider, updateControls, runControlCatalog, validPermissionMode, displayTurns, chatNavigation, openTurnInChat, runActive, controlRunId, sessionArchived, sendBlockedReason, submit, stop, answer, loadOlderHistory, agents, unavailableAgentIds, selectedAgentId, notice, diffReview, workspaceAvailable, upgradeWorkbench, connectionId, cwd, queueStore, onDraftInput, scrollRef, textareaRef, renderLocationPicker, onSessionAdopted, surface, workspaceSelection, workspaceSetup } = props
+  const { api, workbench, fileRequest, setFileRequest, setWorkspaceDirty, dispatchSurface, connected, host, catalog, setProviderSelection, sessionId, setSessionId, controls, providerControlsError, setProviderControlsRevision, selected, setSelected, historyEvidence, historyLoading, historyOlderLoading, visibleRun: activeRun, setError, pollFresh, submitting, generation, provider, providerId, context, draftKey, input, draftAttachments, releaseAttachments, updateDraft, queueKey, queue, editingMessageId, setEditingMessageId, movedMessageId, setMovedMessageId, slashCmds, slashReason, slashLoading, setSlashRevision, slashSel, setSlashSel, setSlashHidden, slashOpen, controlProvider, updateControls, runControlCatalog, validPermissionMode, displayTurns, chatNavigation, openTurnInChat, runActive, controlRunId, sessionArchived, sendBlockedReason, submit, stop, answer, loadOlderHistory, agents, unavailableAgentIds, selectedAgentId, notice, diffReview, workspaceAvailable, upgradeWorkbench, connectionId, cwd, queueStore, onDraftInput, scrollRef, textareaRef, renderLocationPicker, onSessionAdopted, surface, workspaceSelection, workspaceSetup } = props
   // D1: the queue panel shows the host's queue, read over the runs the host already publishes. It is
   // read-only here: releasing or reordering an entry is the host owner's decision.
-  const hostQueue = useRemoteHostQueue(connectionId, context, connected && Boolean(sessionId))
-  const waitingForRun = Boolean(sessionId && connected && !props.pollError && !props.catalogEntry?.error &&
+  const project = props.project
+  const visibleSelection = project && selected && !displayTurns.some(turn =>
+    turn.runId === selected.runId && turn.items.includes(selected)) ? null : selected
+  const selectProjectTask = (task?: import('@shared/project-chat').ProjectChatTask) => {
+    if (props.workspaceDirty && !window.confirm(copy.discardWorkspaceChanges)) return
+    surface.onDirtyChange?.(false)
+    project?.select(task)
+  }
+  const historyId = project?.target.conversationId ?? sessionId
+  const hostQueue = useRemoteHostQueue(connectionId, context, connected && Boolean(historyId))
+  const waitingForRun = Boolean(historyId && connected && !props.pollError && !props.catalogEntry?.error &&
     (!pollFresh || props.foreignRun || props.currentRunStatus?.state === 'dispatched' || props.currentRunStatus?.state === 'recorded'))
-  const historyFailed = Boolean(sessionId && displayTurns.length === 0 && props.historyError !== null && (!waitingForRun || historyLoading))
+  const historyFailed = Boolean(historyId && displayTurns.length === 0 && props.historyError !== null && (!waitingForRun || historyLoading))
   const archiveUnavailable = Boolean(sessionId && historyEvidence?.status === 'unavailable' && displayTurns.length === 0 &&
     pollFresh && !waitingForRun)
   return (
     <>
+      {project && (project.task
+        ? <Notice role="status" size="sm" action={<Button size="sm" onClick={() => selectProjectTask()}>{REMOTE_PROJECT_CHAT_COPY.back}</Button>}>
+            {project.error ?? project.task.title}
+          </Notice>
+        : <ProjectChatSummary snapshot={project.snapshot} providerId={providerIdForAgentId(providerId) ?? undefined}
+            onOpenTask={selectProjectTask} onRefresh={project.refresh} error={project.error} />)}
+      {project && historyEvidence?.partial && <Notice role="status" tone="warn" size="sm">{REMOTE_PROJECT_CHAT_COPY.partial}</Notice>}
       <ChatView
         turns={displayTurns}
-        selectedId={selected?.id ?? null}
+        selectedId={visibleSelection?.id ?? null}
         scrollRef={scrollRef}
         focusedTurnRunId={chatNavigation.focusedTurnRunId}
         textareaRef={textareaRef}
@@ -63,8 +83,9 @@ export function RemoteChatView(props: RemoteChatViewProps) {
         recent={[]}
         agents={agents}
         selectedAgentId={selectedAgentId}
-        agentLocked={Boolean(sessionId) || runActive || submitting}
-        hasSelectedSession={Boolean(sessionId)}
+        agentLocked={Boolean(sessionId || props.owner?.providerId) || runActive || submitting}
+        hasSelectedSession={Boolean(historyId)}
+        emptyState={project && !project.task && historyEvidence?.status === 'available' && !waitingForRun ? PROJECT_CHAT_COPY.empty : undefined}
         runControls={controls}
         runControlCatalog={runControlCatalog}
         runControlsReason={provider && runControlCatalog.models.length === 0 ? `${host} 未提供模型列表；使用 Provider 默认模型` : null}
@@ -77,7 +98,7 @@ export function RemoteChatView(props: RemoteChatViewProps) {
         sessionEvidenceGap={historyFailed
           ? { status: 'error', title: REMOTE_SESSION_COPY.readHistoryFailed(props.catalogSession?.label),
               detail: REMOTE_SESSION_COPY.readHistoryFailedDetail(host),
-              retry: connected && props.catalogReady && providerId ? () => {
+              retry: connected && props.catalogReady && (providerId || project) ? () => {
                 props.preparedHistoryContext.current = undefined
                 props.setHistoryRevision(revision => revision + 1)
               } : undefined,
@@ -85,7 +106,7 @@ export function RemoteChatView(props: RemoteChatViewProps) {
           : archiveUnavailable
             ? { status: 'unavailable', detail: historyEvidence?.reason ?? `${host} 未提供这条会话的归档` }
             : null}
-        busy={pollFresh && runActive && Boolean(controlRunId)}
+        busy={!project?.error && pollFresh && runActive && Boolean(controlRunId)}
         draftAttachments={draftAttachments}
         queuedPrompts={queue.prompts}
         hostQueue={hostQueue}
@@ -119,14 +140,14 @@ export function RemoteChatView(props: RemoteChatViewProps) {
         slashCmds={slashCmds}
         slashReason={slashReason}
         slashSel={slashSel}
-        pendingQuestions={activeRun?.pendingQuestions}
-        historyWindow={historyEvidence?.hasOlder && (historyEvidence.detailCursor !== undefined || historyEvidence.before !== undefined) && sessionId
-          ? { sessionId, offset: 0, totalTurns: displayTurns.length, hasOlder: true, completeness: 'partial' }
+        pendingQuestions={project?.error ? undefined : activeRun?.pendingQuestions}
+        historyWindow={historyEvidence?.hasOlder && (historyEvidence.detailCursor !== undefined || historyEvidence.before !== undefined) && historyId
+          ? { sessionId: historyId, offset: 0, totalTurns: displayTurns.length, hasOlder: true, completeness: 'partial' }
           : null}
         historyOlderLoading={historyOlderLoading}
         onLoadOlderTurns={connected ? () => { void loadOlderHistory() } : undefined}
         onSelect={setSelected}
-        onForkTurn={catalog?.sessionFork && provider?.forkSession && connected && !sessionArchived ? async (turn) => {
+        onForkTurn={!project && catalog?.sessionFork && provider?.forkSession && connected && !sessionArchived ? async (turn) => {
           const id = providerIdForAgentId(provider.id)
           const boundary = turn.forkTurnId ?? turn.providerTurnId
           if (!sessionId || !turn.providerTurnId || !boundary) throw new Error(REMOTE_SESSION_COPY.forkBoundaryMissing)
@@ -198,10 +219,10 @@ export function RemoteChatView(props: RemoteChatViewProps) {
         }}
         onRunEffort={(effort) => updateControls({ ...controls, effort })}
         onPermissionMode={(permissionMode) => updateControls({ ...controls, permissionMode })}
-        workspaceContext={catalog?.managedWorktrees === 1 && !sessionId
+        workspaceContext={!project && catalog?.managedWorktrees === 1 && !sessionId
           ? <WorkspaceContext controller={workspaceSelection} cwd={cwd} />
           : undefined}
-        attentionItems={catalog?.managedWorktrees === 1 && !sessionId
+        attentionItems={!project && catalog?.managedWorktrees === 1 && !sessionId
           ? workspaceSelectionAttentionItems(workspaceSelection)
           : undefined}
         workspaceSendLabel={workspaceSelection.sendLabel}
@@ -236,7 +257,7 @@ export function RemoteChatView(props: RemoteChatViewProps) {
             overview: archiveUnavailable
               ? <EmptyState size="card" picture="overview" title={WORKBENCH_EMPTY_COPY.historyUnavailable} />
               : <OverviewPanel
-                  turns={displayTurns} sessionId={sessionId} selected={selected} remote
+                  turns={displayTurns} sessionId={sessionId} selected={visibleSelection} remote
                   runtimeProvider={runtimeProviderForAgentId(providerId)} usage={null} stats={null}
                   busy={pollFresh && runActive} onSelect={setSelected} onOpenTurn={openTurnInChat}
                 />,

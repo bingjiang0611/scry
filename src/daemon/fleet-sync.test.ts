@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { FleetOrigin, ScheduleDraft } from '../shared/fleet'
 import { createFleetStore, type FleetDatabase, type FleetStore } from './fleet-store'
 import { createFleetSync } from './fleet-sync'
+import { dependencyOccurrenceId } from './fleet-scheduler-run-helpers'
 import type { FleetSync, FleetSyncPeer, FleetSyncTransport } from './fleet-sync-types'
 
 const dirs: string[] = []
@@ -383,6 +384,122 @@ describe('fleet sync peer authorization', () => {
 })
 
 describe('fleet sync conflict and dedupe rules', () => {
+  it('does not let a reply from the old membership undo a pending history replay', async () => {
+    const hub = new Hub(['mac-a', 'mac-b'])
+    hub.start()
+    const a = hub.node('mac-a')
+    const b = hub.node('mac-b')
+    try {
+      a.store.createSchedule({ draft: draft(), origin: originA, groupId: 'fleet', id: 'before-change' })
+      await b.sync.sync()
+      expect(b.store.getSyncPeerState(a.id).pullCursor).toBeGreaterThan(0)
+      hub.overrides.set(b.id, async (_peer, request) => {
+        const reply = await a.sync.handle(b.id, request)
+        b.store.setGroupMember('fleet', 'mac-c', true, { origin: originB })
+        return reply
+      })
+      await b.sync.sync()
+      expect(b.store.getSyncPeerState(a.id).pullCursor).toBe(0)
+      hub.overrides.clear()
+      await b.sync.sync()
+      const cursor = b.store.getSyncPeerState(a.id).pullCursor
+      expect(cursor).toBeGreaterThan(0)
+      b.store.setGroupMember('fleet', 'mac-c', true, { origin: originB })
+      expect(b.store.getSyncPeerState(a.id).pullCursor).toBe(cursor)
+      expect((await b.sync.sync()).peers[0]).toMatchObject({ status: 'synced', pulled: 0, pushed: 0 })
+    } finally {
+      for (const node of hub.nodes.values()) node.close()
+    }
+  })
+
+  it.each(['mac-a', 'mac-b'] as const)('replays an earlier plan and its finished run when %s syncs after voter approval', async initiator => {
+    now = 21_000
+    const hub = new Hub(['mac-a', 'mac-b', 'mac-c'])
+    hub.offline.add('mac-c')
+    hub.start()
+    const a = hub.node('mac-a').store
+    const b = hub.node('mac-b').store
+    try {
+      b.setGroupMember('fleet', 'mac-c', false, { origin: originB })
+      const scheduleId = 'pending-voter'
+      a.createSchedule({ draft: draft(), origin: originA, groupId: 'fleet', id: scheduleId })
+      const { run } = a.createRun({ scheduleId, trigger: 'manual', scheduledFor: now, origin: originA })
+      a.updateRunStatus({ runId: run.id, status: 'running', machineId: 'mac-a' })
+      a.updateRunStatus({ runId: run.id, status: 'succeeded', endedAt: now + 20 })
+      await hub.node('mac-a').sync.sync()
+      await hub.node('mac-b').sync.sync()
+      expect(b.getSchedule(scheduleId)).toBeNull()
+      expect(b.getRun(run.id)).toBeNull()
+      expect(a.getSyncPeerState('mac-b').pushCursor).toBeGreaterThan(0)
+      expect(b.getSyncPeerState('mac-a').pullCursor).toBeGreaterThan(0)
+
+      b.setGroupMember('fleet', 'mac-c', true, { origin: originB })
+      await hub.node(initiator).sync.sync()
+      expect(b.getSchedule(scheduleId)?.name).toBe(draft().name)
+      expect(b.listRuns({ scheduleId }).runs).toMatchObject([{ id: run.id, status: 'succeeded' }])
+      await hub.node(initiator).sync.sync()
+      expect(b.listRuns({ scheduleId }).runs).toHaveLength(1)
+    } finally {
+      for (const node of hub.nodes.values()) node.close()
+    }
+  })
+
+  it('ignores a run until its group owns the replicated plan, then accepts the same change', () => {
+    now = 25_000
+    const hub = new Hub(['mac-a', 'mac-b'])
+    hub.start()
+    const a = hub.node('mac-a').store
+    const b = hub.node('mac-b').store
+    try {
+      const scheduleId = 'sched-ordered'
+      a.createSchedule({ draft: draft(), origin: originA, groupId: 'fleet', id: scheduleId })
+      const { run } = a.createRun({ scheduleId, trigger: 'scheduled', scheduledFor: 61_000, origin: originA })
+      const { changes } = a.listSyncChanges({ afterSeq: 0, limit: 10, allowedGroupIds: new Set(['fleet']) })
+      const plan = changes.find(change => change.entity === 'schedule')!
+      const execution = changes.find(change => change.entity === 'run')!
+      expect(b.applySyncChange(execution, 'mac-a')).toBe('blocked')
+      expect(b.getRun(run.id)).toBeNull()
+      expect(b.listOccurrences(scheduleId)).toEqual([])
+      expect(b.applySyncChange(plan, 'mac-a')).toBe('applied')
+      expect(b.applySyncChange(execution, 'mac-a')).toBe('applied')
+      expect(b.applySyncChange(execution, 'mac-a')).toBe('deduped')
+      if (execution.entity !== 'run') throw new Error('expected a run')
+      expect(b.applySyncChange({
+        ...execution, changeId: 'different-slot', record: { ...execution.record, scheduledFor: 61_001 }
+      }, 'mac-a')).toBe('blocked')
+      expect(b.listRuns({ scheduleId }).runs.map(item => item.id)).toEqual([run.id])
+      expect(b.listOccurrences(scheduleId)).toMatchObject([{ runId: run.id }])
+    } finally {
+      for (const node of hub.nodes.values()) node.close()
+    }
+  })
+
+  it.each(['id', 'occurrenceId'] as const)('keeps another group’s run and occurrence intact when %s is reused', (field) => {
+    now = 25_000
+    const hub = new Hub(['mac-a', 'mac-b'])
+    hub.start()
+    const a = hub.node('mac-a').store
+    const b = hub.node('mac-b').store
+    try {
+      a.createSchedule({ draft: draft(), origin: originA, groupId: 'fleet', id: 'shared' })
+      const [plan] = a.listSyncChanges({ afterSeq: 0, limit: 10, allowedGroupIds: new Set(['fleet']) }).changes
+      expect(b.applySyncChange(plan, 'mac-a')).toBe('applied')
+      b.createSchedule({ draft: draft(), origin: originB, groupId: 'local', id: 'local-plan' })
+      const local = b.createRun({ scheduleId: 'local-plan', trigger: 'scheduled', scheduledFor: 61_000, origin: originB })
+      const { run } = a.createRun({ scheduleId: 'shared', trigger: 'scheduled', scheduledFor: 61_000, origin: originA })
+      const record = a.getRunRecord(run.id)!
+      expect(b.applySyncChange({
+        entity: 'run', changeId: 'replica-run', groupId: 'fleet',
+        record: { ...record, [field]: field === 'id' ? local.run.id : local.occurrence!.occurrenceId }
+      }, 'mac-a')).toBe('blocked')
+      expect(b.getRun(local.run.id)).toEqual(local.run)
+      expect(b.getOccurrence(local.occurrence!.occurrenceId)?.runId).toBe(local.run.id)
+      expect(b.listRuns({ scheduleId: 'shared' }).runs).toEqual([])
+    } finally {
+      for (const node of hub.nodes.values()) node.close()
+    }
+  })
+
   it('propagates tombstones, rejects stale resurrection and revives only on a newer revision', async () => {
     now = 20_000
     const hub = new Hub(['mac-a', 'mac-b'])
@@ -424,6 +541,34 @@ describe('fleet sync conflict and dedupe rules', () => {
     await hub.node('mac-a').sync.sync()
     expect(b.getSchedule('sched-del')).toEqual(restored.schedule)
     for (const node of hub.nodes.values()) node.close()
+  })
+
+  it('links the same upstream success observed at different times and accepts its final outcome', () => {
+    now = 26_000
+    const hub = new Hub(['mac-a', 'mac-b'])
+    hub.start()
+    const a = hub.node('mac-a').store
+    const b = hub.node('mac-b').store
+    try {
+      const scheduleId = 'downstream'
+      const dependencyRunId = 'upstream-success'
+      const occurrenceId = dependencyOccurrenceId(scheduleId, [dependencyRunId])
+      const changePage = () => a.listSyncChanges({ afterSeq: 0, limit: 10, allowedGroupIds: new Set(['fleet']) }).changes
+      a.createSchedule({ draft: draft(), origin: originA, groupId: 'fleet', id: scheduleId })
+      expect(b.applySyncChange(changePage()[0], 'mac-a')).toBe('applied')
+      const trigger = 'dependency'
+      b.ensureOccurrence({ scheduleId, occurrenceId, trigger, scheduledFor: now + 1, origin: originB })
+      const { run } = a.createRun({ scheduleId, occurrenceId, trigger, scheduledFor: now, dependencyRunId, origin: originA })
+      const first = changePage().at(-1)!
+      expect(b.applySyncChange(first, 'mac-a')).toBe('applied')
+      expect(b.getOccurrence(occurrenceId)?.runId).toBe(run.id)
+      a.updateRunStatus({ runId: run.id, status: 'running', machineId: 'mac-a' })
+      a.updateRunStatus({ runId: run.id, status: 'succeeded', endedAt: now + 30 })
+      expect(b.applySyncChange(changePage().at(-1)!, 'mac-a')).toBe('applied')
+      expect(b.listRuns({ scheduleId }).runs).toMatchObject([{ id: run.id, status: 'succeeded' }])
+    } finally {
+      for (const node of hub.nodes.values()) node.close()
+    }
   })
 
   it('blocks stale terminal overwrites and dedupes scheduled and manual occurrences', async () => {

@@ -352,7 +352,10 @@ describe('fleet service with SQLite store, scheduler core and fleet clock', () =
     expect(t.stops).toHaveLength(1)
   })
 
-  it('fails without machine, records missed occurrences without catch-up, and never re-dispatches', async () => {
+  it.each([
+    { wake: 1_500_000, next: 1_500_000, kept: 1 },
+    { wake: 1_500_001, next: 1_560_000, kept: 0 }
+  ])('records a missed occurrence without replaying past slots when a machine returns at $wake', async ({ wake, next, kept }) => {
     const t = setup(1_000_000)
     t.config.machineAvailable = false
     const created = await createSchedule(t)
@@ -371,25 +374,29 @@ describe('fleet service with SQLite store, scheduler core and fleet clock', () =
     expect(t.launches).toHaveLength(0)
 
     t.config.machineAvailable = true
-    t.clock.now = 1_500_000
+    t.clock.now = wake
     await t.core.tick()
     const afterMissed = t.store.listRuns({ scheduleId: created.id }).runs
     expect(afterMissed).toHaveLength(2)
     expect(afterMissed.filter((run) => run.error?.startsWith('missed_occurrence') ?? false)).toHaveLength(1)
     expect(afterMissed.filter((run) => run.status === 'failed')).toHaveLength(2)
     expect(t.launches).toHaveLength(0)
-    expect(t.store.getSchedule(created.id)?.nextRunAt).toBe(nextOccurrence(created.trigger, 1_500_000))
+    expect(t.store.getSchedule(created.id)?.nextRunAt).toBe(next)
     await t.core.tick()
-    expect(t.store.listRuns({ scheduleId: created.id }).runs).toHaveLength(2)
+    await t.core.tick()
+    expect(t.store.listRuns({ scheduleId: created.id }).runs).toHaveLength(2 + kept)
+    expect(t.launches).toHaveLength(kept)
+    expect(t.store.getSchedule(created.id)?.nextRunAt).toBe(1_560_000)
 
     t.clock.now = 1_560_000
     await t.core.tick()
     const afterRecovery = t.store.listRuns({ scheduleId: created.id }).runs
-    expect(afterRecovery).toHaveLength(3)
-    expect(afterRecovery.filter((run) => run.status === 'succeeded')).toHaveLength(1)
-    expect(t.launches).toHaveLength(1)
+    expect(afterRecovery).toHaveLength(3 + kept)
+    expect(afterRecovery.filter((run) => run.status === 'succeeded').map(run => run.scheduledFor).sort())
+      .toEqual(kept ? [1_500_000, 1_560_000] : [1_560_000])
+    expect(t.launches).toHaveLength(1 + kept)
     await t.core.tick()
-    expect(t.store.listRuns({ scheduleId: created.id }).runs).toHaveLength(3)
-    expect(t.launches).toHaveLength(1)
+    expect(t.store.listRuns({ scheduleId: created.id }).runs).toHaveLength(3 + kept)
+    expect(t.launches).toHaveLength(1 + kept)
   })
 })

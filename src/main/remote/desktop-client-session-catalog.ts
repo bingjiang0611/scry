@@ -4,7 +4,7 @@ import { normalizeSessionOutcomeValue, type RemoteSessionRef } from '../../share
 import type {
   SubscribeActiveRunRow, SubscribeEventItem, SubscribeHint, SubscribeKnownCursor, SubscribeReply, SubscribeRequest
 } from '../../shared/orchestration-subscribe'
-import { fail, MAX_ITEMS, MAX_PAGES, record, text, validRunId, validateSession } from './desktop-client-validation'
+import { fail, MAX_ITEMS, MAX_PAGES, record, text, validOrchestrationRunId, validRunId, validateSession } from './desktop-client-validation'
 
 const WAIT_MS = 20_000
 
@@ -18,11 +18,13 @@ function knownOf(reply: SubscribeReply): SubscribeKnownCursor {
 
 function sessionFromRow(raw: unknown): { key: string; session: RemoteSessionRef; seq: number } {
   if (!record(raw) || !text(raw.sessionKey, 4096) || !Number.isSafeInteger(raw.revSeq)) fail('invalid_subscribe_session')
+  if (raw.projectMain === true && raw.conversationId !== raw.sessionKey) fail('invalid_subscribe_session')
   const nativeId = record(raw.catalog) ? raw.catalog.nativeSessionId : raw.conversationId ? undefined : raw.sessionKey
   const projectCwd = record(raw.catalog) && text(raw.catalog.projectCwd, 16_384) && raw.catalog.projectCwd !== raw.cwd ? raw.catalog.projectCwd : undefined
   const outcome = record(raw.lastRunOutcome) ? normalizeSessionOutcomeValue(raw.lastRunOutcome.value) : undefined
   const session = validateSession({
     sessionId: raw.sessionKey, providerId: raw.provider ?? 'legacy_unknown', cwd: raw.cwd,
+    ...(raw.projectMain === true ? { projectMain: true } : {}),
     ...(projectCwd ? { projectCwd } : {}),
     label: (typeof raw.title === 'string' && raw.title) ||
       (record(raw.catalog) && typeof raw.catalog.preview === 'string' && raw.catalog.preview) || raw.sessionKey,
@@ -40,7 +42,7 @@ function sessionFromRow(raw: unknown): { key: string; session: RemoteSessionRef;
 }
 
 function isRunRow(raw: unknown): raw is SubscribeActiveRunRow {
-  return record(raw) && validRunId(raw.runId) && text(raw.cwd, 16_384) && Number.isSafeInteger(raw.revSeq) &&
+  return record(raw) && validOrchestrationRunId(raw.runId) && text(raw.cwd, 16_384) && Number.isSafeInteger(raw.revSeq) &&
     (raw.traceRunId === undefined || validRunId(raw.traceRunId)) &&
     // D1: a queued run is a real row the host publishes, so the device validator must accept it.
     ['queued', 'recorded', 'admitted', 'dispatched', 'settled', 'failed', 'cancelled', 'interrupted', 'rolled_back'].includes(String(raw.lifecycle)) &&
@@ -72,6 +74,8 @@ export class DesktopStatusSubscription {
   }
 
   close(): void { this.#stop.abort() }
+
+  get logId(): string | undefined { return this.#cursor?.logId }
 
   get unavailable(): boolean {
     // A cursor reset follows a valid reply. It invalidates the snapshot only.

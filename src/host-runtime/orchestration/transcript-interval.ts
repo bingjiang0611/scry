@@ -8,7 +8,7 @@ const MAX_RESOLVED_BYTES = 32 * 1024 * 1024
 
 /** The host resolves path within the owning Provider's roots before reading. */
 export interface TranscriptSource {
-  provider: 'claude' | 'pi'
+  provider: 'claude' | 'pi' | 'rotom'
   nativeSessionId: string
   path: string
 }

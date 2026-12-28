@@ -17,9 +17,11 @@ import {
   type OrchestratorReadView
 } from './orchestrator-handlers'
 import { decideRunCheckpoint, decideRunCheckpointForgotten, decideRunRollback } from './orchestrator-checkpoint'
+import { isManagedDelegationWake, normalizeDelegationWakeRefs, normalizeRunSelection } from './run-metadata'
 import { decideRunRewind } from './orchestrator-rewind'
 import { decideSessionMetadata } from './orchestrator-session-metadata'
 import { decideApproval, decideSessionMessageGrant, decideSessionMessageRevoke } from './orchestrator-session-messaging'
+import { decideDelegationConsume, decideSessionDelegationComplete, decideSessionDelegationFail } from './orchestrator-session-delegation'
 import { agentSentEvent, decideAgentActor, decideArtifactAuthorization, type AgentSendPlan } from './agent-policy'
 import { decideRunStop, decideSessionStopSubtasks } from './orchestrator-stop'
 import { decideQueueEdit, decideQueueRelease, decideQueueReorder, decideQueueSteer, decideQueueSteerResult, decideSubmitQueue, queuedRunEvent } from './orchestrator-queue'
@@ -123,6 +125,15 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
       }
 
       const promptPreview = truncatePreview(p.promptPreview, PROMPT_PREVIEW_MAX_CHARS)
+      const selection = normalizeRunSelection(p)
+      if (selection === null) return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
+      let delegationRefs: string[] | undefined
+      if (p.delegationRefs !== undefined) {
+        if (!isManagedDelegationWake(cmd.actor, cmd.commandId)) return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
+        const normalized = normalizeDelegationWakeRefs(p.delegationRefs)
+        if (!normalized) return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
+        delegationRefs = normalized
+      }
       const bodyDescriptor = p.body ? { storage: p.body.storage, sha256: p.body.sha256, bytes: p.body.bytes } : null
       const events: PendingOrchestrationEvent[] = [
         makeEvent(cmd, 0, {
@@ -148,6 +159,8 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
             // this payload, so an agent's chain stays walkable and its tier stays readable.
             ...(p.parentRunId ? { parentRunId: p.parentRunId } : {}),
             ...(p.permissionMode ? { permissionMode: p.permissionMode } : {}),
+            ...(selection ?? {}),
+            ...(delegationRefs ? { delegationRefs } : {}),
             ...(typeof p.hop === 'number' ? { hop: p.hop } : {}),
             ...(typeof p.grantId === 'string' && p.grantId.length > 0 ? { grantId: p.grantId } : {}),
             ...(p.isConversationRun ? { isConversationRun: true } : {}),
@@ -269,6 +282,12 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
     case 'session_message.approval':
       return decideApproval(cmd, view)
 
+    case 'session.delegation.complete':
+      return decideSessionDelegationComplete(cmd, view)
+    case 'session.delegation.fail':
+      return decideSessionDelegationFail(cmd, view)
+    case 'delegation.consume':
+      return decideDelegationConsume(cmd, view)
     case 'session_message.grant':
       return decideSessionMessageGrant(cmd, view)
 
@@ -483,5 +502,7 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
       })
       return acceptDecision(cmd, [event], [], { leaseOwner: cmd.payload.leaseOwner })
     }
+    default:
+      return retryableReject('agent_commands_unsupported')
   }
 }

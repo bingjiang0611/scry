@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ProviderContext } from '@shared/provider'
 import type { ConversationSummary } from '@shared/conversation-api'
+import type { SideChatInitialTarget } from '@shared/conversation'
 import { providerIdForAgentId, type AgentModelRef, type AgentPermissionMode, type AgentRunControlCatalog,
   type AgentRunControls } from '@shared/runtime'
 import type { Turn } from '../format'
@@ -9,17 +10,44 @@ import type { ConversationHostChatProps } from '../conversation-chat-props'
 import { SIDE_CHAT_COPY } from '../constants/side-chat-copy'
 import { CONVERSATION_COPY } from '../constants/conversation-copy'
 import { registeredPiProfileIdOf } from '../conversation-handoff'
+import { rotomAgentProfileIdOf } from '../rotom-provider'
 import { createRunControlCatalogReader } from '../side-chat-catalog'
 import { readSideChatPreferences, writeSideChatPreference, type SideChatPreferences } from '../side-chat-preferences'
 import { readSideChatViewPosition, rememberSideChatViewPosition, sideChatViewPosition } from '../side-chat-view-state'
 import { useChatNavigation } from './useChatNavigation'
 import { useDiffInspector } from './useDiffInspector'
 import type { DiffReviewSelection } from './useDiffReviewSelection'
-import { contextKey, fallbackRunControlCatalog, readRunControlCatalogCache } from './integration-model'
+import { contextKey, fallbackRunControlCatalog, readRunControlCatalogCache, runControlRoutingBoundsReason } from './integration-model'
 import { focusComposerWhenReady } from '../composer-focus'
 
 type ChatProps = ConversationHostChatProps
 type Availability = 'available' | 'unavailable' | 'reading'
+type CatalogView = { key?: string; data: AgentRunControlCatalog } & (
+  | { status: 'unread' | 'reading' | 'ready' }
+  | { status: 'refused'; reason: string }
+)
+
+function initialCatalog(key: string | undefined, permissionMode: AgentPermissionMode): CatalogView {
+  const cached = key ? readRunControlCatalogCache().get(key)?.data : undefined
+  return cached ? { key, status: 'ready', data: cached }
+    : { key, status: 'unread', data: fallbackRunControlCatalog(permissionMode) }
+}
+
+function sameAgentProfile(agentId: string, target: SideChatInitialTarget,
+  agents: readonly { id: string; agentProfileId?: string }[]): boolean {
+  const targetAgentId = target.agentProfileId ?? target.providerId
+  if (agentId === targetAgentId) return true
+  const providerId = providerIdForAgentId(agentId)
+  if (!providerId || providerId !== providerIdForAgentId(targetAgentId)) return false
+  if (providerId === 'rotom') {
+    return rotomAgentProfileIdOf(agentId) === rotomAgentProfileIdOf(targetAgentId)
+  }
+  if (providerId === 'pi') {
+    const piProfileId = (id: string): string => registeredPiProfileIdOf(id, agents) ?? id
+    return piProfileId(agentId) === piProfileId(targetAgentId)
+  }
+  return false
+}
 
 /**
  * Provider context of one agent id; an unknown id has no context instead of a guessed one.
@@ -32,6 +60,10 @@ export function providerContextOf(agentId: string, cwd: string,
   agents: readonly { id: string; agentProfileId?: string }[]): ProviderContext | undefined {
   const providerId = providerIdForAgentId(agentId)
   if (!providerId) return undefined
+  if (providerId === 'rotom') {
+    const agent = agents.find(candidate => candidate.id === agentId)
+    return { providerId, agentProfileId: rotomAgentProfileIdOf(agent ?? agentId), cwd }
+  }
   if (providerId !== 'pi') return { providerId, cwd }
   return { providerId, agentProfileId: registeredPiProfileIdOf(agentId, agents) ?? agentId, cwd }
 }
@@ -44,18 +76,32 @@ export function providerContextOf(agentId: string, cwd: string,
  * blocks sending: switching to whatever happens to be installed would silently change
  * Provider and could carry `full_access` or a model id to a different runtime.
  */
+function resolveAgentId(agentId: string, agents: readonly { id: string; agentProfileId?: string }[]):
+  { agentId: string; availability: Availability } {
+  if (!agentId) return { agentId, availability: 'unavailable' }
+  if (agents.length === 0) return { agentId, availability: 'reading' }
+  const exact = agents.find(agent => agent.id === agentId)
+  if (exact) return { agentId: exact.id, availability: 'available' }
+  // A new Rotom target records `rotom:default` as its Profile; an inventory launcher may
+  // still expose the bare Provider id. Only the same default Profile matches that launcher.
+  const profileId = rotomAgentProfileIdOf(agentId)
+  if (profileId) {
+    const provider = agents.find(agent => rotomAgentProfileIdOf(agent) === profileId)
+    if (provider) return { agentId: provider.id, availability: 'available' }
+  }
+  return { agentId, availability: 'unavailable' }
+}
+
 export function requestedAgentId({
   conversation, saved, agents
 }: {
   conversation: ConversationSummary
   saved?: SideChatPreferences
-  agents: readonly { id: string }[]
+  agents: readonly { id: string; agentProfileId?: string }[]
 }): { agentId: string; availability: Availability } {
   const target = conversation.sideChat?.initialTarget
   const agentId = saved?.agentId ?? target?.agentProfileId ?? target?.providerId ?? ''
-  if (!agentId) return { agentId, availability: 'unavailable' }
-  if (agents.length === 0) return { agentId, availability: 'reading' }
-  return { agentId, availability: agents.some(agent => agent.id === agentId) ? 'available' : 'unavailable' }
+  return resolveAgentId(agentId, agents)
 }
 
 /**
@@ -84,37 +130,40 @@ export function useSideChatInstance({ conversation, agents, onOpenFile, renderLo
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const frozenTarget = conversation.sideChat?.initialTarget
   const saved = useMemo(() => readSideChatPreferences().get(conversation.id), [conversation.id])
-  const [selectedAgentId, setSelectedAgentId] = useState(() =>
-    requestedAgentId({ conversation, saved, agents }).agentId)
-  const availability = useMemo<Availability>(() => {
-    if (!selectedAgentId) return 'unavailable'
-    if (agents.some(agent => agent.id === selectedAgentId)) return 'available'
-    return agents.length === 0 ? 'reading' : 'unavailable'
-  }, [agents, selectedAgentId])
-  const [runControls, setRunControls] = useState<AgentRunControls>(() => ({
-    ...((saved?.model ?? frozenTarget?.model) ? { model: saved?.model ?? frozenTarget?.model } : {}),
-    ...((saved?.effort ?? frozenTarget?.effort) ? { effort: saved?.effort ?? frozenTarget?.effort } : {}),
+  const requested = useMemo(() => requestedAgentId({ conversation, saved, agents }),
+    [conversation, saved, agents])
+  const [pickedAgentId, setPickedAgentId] = useState<string | null>(null)
+  const selection = useMemo(() => pickedAgentId === null ? requested : resolveAgentId(pickedAgentId, agents),
+    [pickedAgentId, requested, agents])
+  const selectedAgentId = selection.agentId
+  const availability = selection.availability
+  const legacyTargetSeed = frozenTarget !== undefined &&
+    (saved === undefined ||
+      (!saved.model && !saved.effort && !saved.explicitControls &&
+        sameAgentProfile(saved.agentId, frozenTarget, agents)))
+  const seededModel = saved?.model ?? (legacyTargetSeed ? frozenTarget?.model : undefined)
+  const seededEffort = saved?.effort ?? (legacyTargetSeed ? frozenTarget?.effort : undefined)
+  const seedRunControls: AgentRunControls = {
+    ...(seededModel ? { model: seededModel } : {}),
+    ...(seededEffort ? { effort: seededEffort } : {}),
     permissionMode: saved?.permissionMode ?? frozenTarget?.permissionMode ?? 'default'
-  }))
+  }
+  const [runControlsState, setRunControls] = useState<AgentRunControls>(() => seedRunControls)
+  const controlsTouched = useRef(false)
+  const runControls = controlsTouched.current ? runControlsState : seedRunControls
   const byAgent = useRef(new Map<string, AgentRunControls>())
   const [selectedTurnId, setSelectedTurnId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string>()
   const [turns, setTurns] = useState<Turn[]>([])
   const newestWindow = useRef(true)
   const [diffSelection, setDiffSelection] = useState<DiffReviewSelection | null>(null)
-  // One-time seed from the local capability cache: a warm child shows real options
-  // immediately and needs no read when the picker opens; a cold child reads on open.
-  const seeded = useRef<{ cached?: AgentRunControlCatalog }>()
-  if (!seeded.current) {
-    const seedContext = providerContextOf(selectedAgentId, conversation.cwd, agents)
-    const cached = seedContext ? readRunControlCatalogCache().get(contextKey(seedContext))?.data : null
-    seeded.current = { ...(cached ? { cached } : {}) }
-  }
-  const [catalog, setCatalog] = useState<AgentRunControlCatalog>(() =>
-    seeded.current?.cached ?? fallbackRunControlCatalog('default'))
-  const [catalogLoading, setCatalogLoading] = useState(false)
-  const [catalogReason, setCatalogReason] = useState<string | null>(() =>
-    seeded.current?.cached ? null : SIDE_CHAT_COPY.catalogNotRead)
+  // A launcher alias can resolve to a different registered profile when inventory arrives.
+  // A previous profile's options and read errors are never evidence for that new context.
+  const context = providerContextOf(selectedAgentId, conversation.cwd, agents)
+  const key = context && contextKey(context)
+  const [lastCatalog, setCatalog] = useState<CatalogView>(() => initialCatalog(key, runControls.permissionMode))
+  const catalog = useMemo(() => lastCatalog.key === key ? lastCatalog : initialCatalog(key, runControls.permissionMode),
+    [key, lastCatalog, runControls.permissionMode])
   const mounted = useRef(true)
   const lastPosition = useRef(readSideChatViewPosition(conversation.id))
   const catalogReader = useRef<ReturnType<typeof createRunControlCatalogReader>>()
@@ -125,17 +174,19 @@ export function useSideChatInstance({ conversation, agents, onOpenFile, renderLo
         if (typeof readControls !== 'function') throw new Error(SIDE_CHAT_COPY.catalogUnavailable)
         return readControls(context)
       },
-      settle: ({ result }) => {
+      settle: ({ key, result }) => {
         if (!mounted.current) return
-        setCatalogLoading(false)
         if (result.status === 'ready') {
-          setCatalog(result.data)
-          setCatalogReason(null)
-        } else setCatalogReason(result.reason || SIDE_CHAT_COPY.catalogUnavailable)
+          setCatalog({ key, status: 'ready', data: result.data })
+        } else {
+          setCatalog(previous => ({
+            key, status: 'refused', reason: result.reason || SIDE_CHAT_COPY.catalogUnavailable,
+            data: previous.key === key ? previous.data : fallbackRunControlCatalog('default')
+          }))
+        }
       }
     })
-    const seedContext = providerContextOf(selectedAgentId, conversation.cwd, agents)
-    if (seeded.current?.cached && seedContext) reader.markLoaded(contextKey(seedContext))
+    if (catalog.status === 'ready' && key) reader.markLoaded(key)
     catalogReader.current = reader
   }
   /**
@@ -196,11 +247,11 @@ export function useSideChatInstance({ conversation, agents, onOpenFile, renderLo
       agentId,
       ...(controls.model ? { model: { ...controls.model } } : {}),
       ...(controls.effort ? { effort: controls.effort } : {}),
-      permissionMode: controls.permissionMode
+      permissionMode: controls.permissionMode,
+      explicitControls: true
     }
     writeSideChatPreference(conversation.id, value)
   }, [conversation.id])
-  const context = providerContextOf(selectedAgentId, conversation.cwd, agents)
   /**
    * One coalesced read for the current Provider context, started only by an explicit
    * picker open or control change. An unavailable Provider has no context to read.
@@ -209,27 +260,25 @@ export function useSideChatInstance({ conversation, agents, onOpenFile, renderLo
     // A coalesced or already-loaded request reports nothing back, so the loading state
     // follows the answer instead of a dropped request.
     if (!context || !catalogReader.current?.request(context)) return
-    setCatalogLoading(true)
-    setCatalogReason(SIDE_CHAT_COPY.catalogReading)
-  }, [context])
+    if (catalog.status !== 'refused') setCatalog({ ...catalog, status: 'reading' })
+  }, [context, catalog])
 
   const selectAgent = useCallback((agentId: string): void => {
     if (agentId === selectedAgentId) return
     byAgent.current.set(selectedAgentId, runControls)
     const restored = byAgent.current.get(agentId) ?? { permissionMode: 'default' as const }
-    setSelectedAgentId(agentId)
+    setPickedAgentId(agentId)
+    controlsTouched.current = true
     setRunControls(restored)
     persist(agentId, restored)
     // Never keep the previous Provider's catalog on screen while the new one is read.
     const nextContext = providerContextOf(agentId, conversation.cwd, agents)
-    const nextCached = nextContext ? readRunControlCatalogCache().get(contextKey(nextContext)) : undefined
-    setCatalog(nextCached?.data ?? fallbackRunControlCatalog(restored.permissionMode))
-    setCatalogReason(nextCached?.data ? SIDE_CHAT_COPY.catalogReading : SIDE_CHAT_COPY.catalogNotRead)
-    if (!nextContext) return
-    if (catalogReader.current?.request(nextContext)) setCatalogLoading(true)
+    if (!nextContext || !catalogReader.current?.request(nextContext)) return
+    setCatalog({ ...initialCatalog(contextKey(nextContext), restored.permissionMode), status: 'reading' })
   }, [agents, conversation.cwd, persist, runControls, selectedAgentId])
   const changeControls = useCallback((change: (current: AgentRunControls) => AgentRunControls): void => {
     const next = change(runControls)
+    controlsTouched.current = true
     setRunControls(next)
     persist(selectedAgentId, next)
   }, [persist, runControls, selectedAgentId])
@@ -254,7 +303,8 @@ export function useSideChatInstance({ conversation, agents, onOpenFile, renderLo
     ? CONVERSATION_COPY.piProfileNotRegistered(
       agents.find(agent => agent.id === selectedAgentId)?.name ?? (selectedAgentId || SIDE_CHAT_COPY.providerUnknown))
     : undefined
-  const blockedReason = unavailablePiProfile ?? (availability === 'available' ? undefined
+  const blockedReason = unavailablePiProfile ?? (availability === 'available'
+    ? runControlRoutingBoundsReason(runControls) ?? undefined
     : availability === 'reading' ? SIDE_CHAT_COPY.providerReading
       : SIDE_CHAT_COPY.providerUnavailable(selectedAgentId || SIDE_CHAT_COPY.providerUnknown))
 
@@ -271,9 +321,11 @@ export function useSideChatInstance({ conversation, agents, onOpenFile, renderLo
     agents,
     selectedAgentId,
     runControls,
-    runControlCatalog: catalog,
-    runControlsLoading: catalogLoading,
-    runControlsReason: catalogReason,
+    runControlCatalog: catalog.data,
+    runControlsLoading: catalog.status === 'reading',
+    runControlsReason: catalog.status === 'refused' ? catalog.reason
+      : catalog.status === 'reading' ? SIDE_CHAT_COPY.catalogReading
+        : catalog.status === 'unread' ? SIDE_CHAT_COPY.catalogNotRead : null,
     // The workspace is fixed by the frozen source, so the picker is replaced by a
     // readonly label; these only ever report why, never silently do nothing.
     onChooseFolder: refuseWorkspaceChange,

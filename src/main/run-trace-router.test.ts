@@ -62,6 +62,31 @@ const latestHealth = (h: Harness) => {
 }
 
 describe('run trace router', () => {
+  it('wakes only the waiting subscription once a daemon run can provide its first snapshot', () => {
+    const h = harness()
+    const ready = new Map<string, ActiveRun>()
+    h.router.attachRuns({ get: id => ready.has(id) ? { state: ready.get(id)! } : undefined })
+    expect(subscribe(h, 'app', 'sub-main-1').status).toBe('unavailable')
+    expect(subscribe(h, 'other', 'sub-main-2').status).toBe('unavailable')
+    h.router.unsubscribe('sub-main-2')
+    h.router.publishAvailable('app')
+    expect(h.sent).toEqual([])
+    ready.set('app', runState('app', { conversationId: 'project' }))
+    ready.set('other', runState('other'))
+    h.router.publishAvailable('other')
+    h.router.publishAvailable('app')
+    h.router.publishAvailable('app')
+    expect(h.sent).toEqual([expect.objectContaining({ kind: 'available', subscriptionId: 'sub-main-1', runId: 'app' })])
+    expect(h.router.subscriptionCount()).toBe(0)
+    expect(subscribe(h, 'app', 'sub-main-1')).toMatchObject({ status: 'subscribed', run: { conversationId: 'project' } })
+    h.router.reset()
+    expect(subscribe(h, 'future', 'sub-main-1').status).toBe('unavailable')
+    h.router.reset()
+    ready.set('future', runState('future'))
+    h.router.publishAvailable('future')
+    expect(h.sent).toHaveLength(1)
+  })
+
   it('tracks view demand after ownership changes, including idempotence, stale release and teardown', () => {
     const h = harness()
     h.add('run-main')

@@ -45,7 +45,7 @@ export interface DaemonRunRuntimeDeps {
   admitBudgetMs?: number
   bridge?: TraceOutputBridge
   onWarn?: (message: string, detail?: unknown) => void
-  runTraces?: Pick<RunTraceRouter, 'route' | 'settle'> & Partial<Pick<RunTraceRouter, 'publishStopState'>> & NonNullable<QuestionSinks['subscription']>
+  runTraces?: Pick<RunTraceRouter, 'route' | 'settle'> & Partial<Pick<RunTraceRouter, 'publishStopState' | 'publishAvailable'>> & NonNullable<QuestionSinks['subscription']>
 }
 
 const TERMINAL_LIFECYCLES: ReadonlySet<string> = new Set(TERMINAL_RUN_LIFECYCLE_NAMES)
@@ -305,9 +305,8 @@ export class DaemonRunRuntime {
       this.#runs.set(runId, created)
       return created
     })()
-    if (cursor.latest) return cursor.latest
-    await this.#readTraceSerialized(cursor.runId)
-    return cursor.latest ?? null
+    if (!cursor.latest) await this.#readTraceSerialized(cursor.runId)
+    return cursor.latest ? view(cursor) : null
   }
 
   #awaitBound(runId: string): Promise<string | undefined> {
@@ -328,7 +327,10 @@ export class DaemonRunRuntime {
       cursor.after = read.cursor
       cursor.pushed = [...(run?.items ?? [])]
       cursor.resyncRequired = false
-      if (run) cursor.latest = run
+      if (run) {
+        cursor.latest = run
+        this.#deps.runTraces?.publishAvailable?.(run.runId)
+      }
     }
     return run
   }
@@ -368,7 +370,12 @@ export class DaemonRunRuntime {
       ? projection
       : read.run?.pendingQuestions ?? (cursor.latest ? undefined : projection)
     if (read.run?.conversationId) cursor.scopedDelivery = true
-    if (read.kind === 'snapshot' && read.run) cursor.latest = read.run
+    // A terminal read can be a snapshot or a delta. Keep the previous visible outcome
+    // until the final batch is sent, without reopening an already finished run.
+    const deliveredDone = cursor.settledNotified ? view(cursor)?.done ?? false : undefined
+    if (read.kind === 'snapshot' && read.run) {
+      cursor.latest = deliveredDone === undefined ? read.run : { ...read.run, done: deliveredDone }
+    }
     if (read.run && !read.run.done && questions) this.#publishQuestions(cursor, questions)
     const plan = planDelivery(cursor.pushed, read)
     if (read.kind === 'delta' && plan.resyncRequired) {
@@ -393,13 +400,13 @@ export class DaemonRunRuntime {
       // Keep the authoritative view current so a late snapshot read does not return the
       // first frame while the renderer already shows later output.
       const base = cursor.latest ?? ({ ...read.run, items: [] } as ActiveRun)
-      // Terminal delivery flips `done` after the final trace and bridge flush (runView ordering).
-      cursor.latest = { ...base, ...read.run, items: plan.pushed, done: base.done } as ActiveRun
+      cursor.latest = { ...base, ...read.run, items: plan.pushed, done: deliveredDone ?? base.done } as ActiveRun
     }
     for (const event of plan.events) this.#delivered(cursor, event)
     cursor.pushed = plan.pushed
     cursor.after = read.cursor
     cursor.resyncRequired = false
+    if (cursor.latest) this.#deps.runTraces?.publishAvailable?.(cursor.latest.runId)
     return plan.events.length > 0
   }
 

@@ -11,6 +11,14 @@ const renderLibrary = (raw: string | null) => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Meta Prompts view', () => {
+  it('keeps copy and return available but disables insertion for an unverified conversation', () => {
+    vi.stubGlobal('window', { localStorage: { getItem: () => JSON.stringify([{ id: 'id', title: '标题', body: '提示词' }]) } })
+    const html = renderToStaticMarkup(<MetaPromptsView onBack={() => {}} />)
+    expect(html).toMatch(/<button[^>]+disabled=""[^>]*>放入当前会话<\/button>/)
+    expect(html).toContain('无法确认目标会话')
+    expect(html).toContain('返回会话')
+    expect(html).toContain('复制提示词')
+  })
   it('starts with a real empty state, with no samples or favorites', () => {
     const html = renderLibrary(null)
     expect(html).toContain('还没有提示词')

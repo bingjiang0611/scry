@@ -1306,7 +1306,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
         snapshot: schedule,
         revision: schedule.revision,
         next: decision.nextRunAt,
-        recomputeNext: (fresh) => clock.nextOccurrence(fresh.trigger, at),
+        recomputeNext: () => decision.nextRunAt,
         origin
       })
     retryAfter.delete(schedule.id)

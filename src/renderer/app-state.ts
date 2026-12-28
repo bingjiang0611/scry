@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import type { SessionAttentionSnapshot } from '@shared/session-attention'
-import { PROVIDER_LABELS, type ProviderId } from '@shared/provider'
+import { type ProviderId } from '@shared/provider'
+import { uiProviderLabel } from './constants/provider-copy'
 import { providerIdForAgentId, type AgentQuestionKind } from '@shared/runtime'
 import type { ConversationProjection } from './components/ConversationView'
 import type { ConversationSummary } from '@shared/conversation-api'
@@ -260,7 +261,7 @@ export function useAppState() {
       // 只有 pi:<profile> 这种 id 才是“Profile 失效”，需要换目标。
       ? integrations.selectedId.startsWith('pi:')
         ? COMPOSER_BLOCKED_COPY.missingProfile(integrations.selectedId)
-        : COMPOSER_BLOCKED_COPY.missingCli(selectedProvider ? PROVIDER_LABELS[selectedProvider] : integrations.selectedId)
+        : COMPOSER_BLOCKED_COPY.missingCli(selectedProvider ? uiProviderLabel(selectedProvider) : integrations.selectedId)
       : integrations.selectedAgent.health?.state === 'unavailable'
         ? integrations.selectedAgent.health.lastError ?? `${integrations.selectedAgent.name} 当前不可用`
         : runControlSendBlockedReason(

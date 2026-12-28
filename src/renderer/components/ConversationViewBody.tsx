@@ -1,12 +1,16 @@
 import { useCallback, useMemo, type Dispatch, type MutableRefObject, type SetStateAction, useState } from 'react'
 import type { ActiveRun } from '@shared/trace'
-import type { AgentQuestionResponse } from '@shared/runtime'
+import { providerIdForAgentId, type AgentQuestionResponse } from '@shared/runtime'
+import type { OpenProjectChat } from '../project-chat'
+import { LocalProjectChatSummary } from './LocalProjectChatSummary'
+import { PROJECT_CHAT_COPY } from '../constants/project-chat-copy'
 import type { ConversationForkRequest, ConversationMetadataChange, ConversationPage, ConversationSummary } from '@shared/conversation-api'
 import type { ComposerDraft, ComposerDraftStore, ComposerPendingSubmission, ComposerUnknownReceipt } from '../composer-drafts'
 import { pendingRecovery, type PendingResolution } from '../composer-pending'
 import { conversationPendingBlocksSend } from '../conversation-blocking'
 import { CONVERSATION_COPY } from '../constants/conversation-copy'
-import { unconfirmedDeliveryReason } from '../conversation-turn-projection'
+import { canAnswerConversationQuestion, unconfirmedDeliveryReason } from '../conversation-turn-projection'
+import { useEventCallback } from '../hooks/useEventCallback'
 import { COMPOSER_ATTENTION_COPY } from '../constants/composer-attention-copy'
 import { SIDE_CHAT_COPY } from '../constants/side-chat-copy'
 import type { ComposerAttentionItem } from './chat-view/composer-attention'
@@ -24,10 +28,12 @@ import { Notice } from './primitives/Notice'
 const message = ipcErrorMessage
 
 export function ConversationViewBody({
+  onOpenProjectChat,
   conversation, draftKey, page, input, missing, working, submitting = false, managing, pending, pendingHealth, receipts, onCheckPending, onResendPending, onContinuePending, onResendReceipt, onDismissReceipt, forkAttempt, deleting, activeRunId, firstHandoff, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, updateMetadata, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth,
   queueWhileBusy, hostQueue, hostQueueRelease, hostQueueActions, restartContinue, editingQueuedRunId, onCancelQueuedRunEdit, steerBlockedReason, olderLoading, onLoadOlder
 }: {
   conversation: ConversationSummary; liveVisible?: boolean; draftKey: string; page?: ConversationPage; input: string
+  onOpenProjectChat?: OpenProjectChat
   missing: ConversationPage['turns']; working: boolean; submitting?: boolean; managing: boolean
   pending?: ComposerPendingSubmission; pendingHealth?: PendingResolution; receipts?: ComposerUnknownReceipt[]
   onCheckPending: () => void; onResendPending: () => void; onContinuePending: () => void
@@ -80,13 +86,17 @@ export function ConversationViewBody({
   // A normal chat has no standing refresh: only a failed read, a block, missing turns or a
   // deletion receipt needs one, and each of those renders its own action.
   const recheck = (): void => { setError(undefined); setNotice(undefined); setReload(value => value + 1) }
-  const pendingQuestions = useMemo(() => live?.pendingQuestions ?? [], [live?.pendingQuestions])
+  const pendingQuestions = useMemo(() => live && !live.done && !live.providerSettled
+    ? live.pendingQuestions?.filter(question => question.runId === live.runId) ?? [] : [],
+  [live?.pendingQuestions, live?.runId, live?.done, live?.providerSettled])
   const stopStates = useMemo(() => live?.stopState ? { [live.runId]: live.stopState } : {}, [live?.stopState, live?.runId])
   const handleFork = useCallback((turn?: Turn) => fork(turn), [fork])
-  const handleAnswerQuestion = useCallback(async (response: AgentQuestionResponse) => {
-    if (!await window.scry.answerQuestion(response)) throw new Error('问题已关闭或不再属于本轮')
-    await refresh()
-  }, [refresh])
+  const handleAnswerQuestion = useEventCallback(async (response: AgentQuestionResponse) => {
+    if (!mounted.current || !canAnswerConversationQuestion(live, response) || !await window.scry.answerQuestion(response)) {
+      throw new Error('问题已关闭或不再属于本轮')
+    }
+    if (mounted.current) await refresh()
+  })
   const recoveryAttentionItems: ComposerAttentionItem[] = []
   if (forkAttempt) {
     recoveryAttentionItems.push({
@@ -152,6 +162,9 @@ export function ConversationViewBody({
   const inspectingReceipt = (receipts ?? []).find(receipt => receipt.commandId === inspectingReceiptId)
   const visibleBlockedReason = page ? blockedReason : null
   return <main className="unified-conversation conversation-chat" aria-label="对话" data-conversation-id={conversation.id}>
+    {conversation.projectMain && onOpenProjectChat && !page?.summary.archivedAt && !page?.summary.deletion &&
+      <LocalProjectChatSummary key={conversation.id} cwd={conversation.cwd} rootId={conversation.id}
+        providerId={providerIdForAgentId(chatProps.selectedAgentId)} onOpen={onOpenProjectChat} />}
     <ConversationStatusNotice summary={page?.summary ?? conversation} input={input} busy={managing || working} activeRunId={activeRunId}
       refreshRef={refreshButton} onRefresh={recheck}
       onRestore={() => { void updateMetadata({ kind: 'archive', archived: false }).catch(error => setError(message(error))) }}
@@ -185,7 +198,8 @@ export function ConversationViewBody({
           ? { status: 'pending-first-send' as const, title: SIDE_CHAT_COPY.pendingFirstSendTitle,
             detail: SIDE_CHAT_COPY.pendingFirstSendDetail }
           : { status: 'new-side-chat' as const, title: SIDE_CHAT_COPY.emptyTitle, detail: SIDE_CHAT_COPY.emptyDetail }
-        : null}
+        : page?.summary.projectMain && !page.summary.turnCount && !activeRunId && !pending && !page.summary.archivedAt &&
+          !page.summary.deletion && !receipts?.length ? PROJECT_CHAT_COPY.empty : null}
       onPasteImages={files => { void addPastedImages(files) }} onPasteClipboardImage={() => { void addClipboardImage() }}
       onRemoveDraftAttachment={removeDraftAttachment}
       composerNotice={error ? { text: error, tone: 'error', action: { label: CONVERSATION_COPY.refresh, onClick: recheck } }

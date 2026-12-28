@@ -30,6 +30,7 @@ export interface HostQueueItem {
  */
 export function hostQueueItems(entries: readonly HostQueueEntry[]): HostQueueItem[] {
   return entries.map((entry) => {
+    const delegationNotice = entry.delegationNotice === true && isAgentQueueEntry(entry)
     // Two different facts, kept apart: why the entry is not moving on its own, and who queued it.
     // The steer receipt is neither — it is rendered from `steerEvidence` below.
     const notes = [
@@ -42,8 +43,8 @@ export function hostQueueItems(entries: readonly HostQueueEntry[]): HostQueueIte
       runId: entry.runId,
       position: entry.position,
       positionLabel: HOST_QUEUE_COPY.position(entry.position),
-      text: entry.promptPreview ?? HOST_QUEUE_COPY.noPrompt,
-      promptText: entry.promptText ?? null,
+      text: delegationNotice ? HOST_QUEUE_COPY.delegationNotice : entry.promptPreview ?? HOST_QUEUE_COPY.noPrompt,
+      promptText: delegationNotice ? null : entry.promptText ?? null,
       note: notes.length > 0 ? notes.join(' · ') : null,
       held: entry.held === true,
       steerState,

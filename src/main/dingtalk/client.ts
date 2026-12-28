@@ -23,7 +23,7 @@ import type {
   DingTalkUnreadConversation
 } from '../../shared/dingtalk'
 import { DINGTALK_LIMITS, formatDingTalkQuote } from '../../shared/dingtalk'
-import { isSupportedImageMimeType } from '../../shared/runtime'
+import { isSupportedImageMimeType } from '../../shared/runtime-input'
 import { readDingTalkConfig, setDingTalkAgentRead, type DingTalkConfig } from './config'
 import { resolveCodexBinary, resolveDwsBinary, runDws, runDwsViaCodex, type RunDwsOptions, type RunDwsResult, type RunDwsViaCodexOptions } from './dws'
 import {

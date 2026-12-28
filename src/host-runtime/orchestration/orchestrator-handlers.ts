@@ -8,6 +8,7 @@ import {
   isReservedEvidenceRef,
   OrchestrationStoreError,
   type CommandReceiptRow,
+  type DelegationProjectionRow,
   type InteractionProjectionRow,
   type OrchestrationEventType,
   type PendingOrchestrationEvent,
@@ -51,6 +52,10 @@ export interface OrchestratorReadView {
   findActiveGrant?(callerSessionKey: string, targetSessionKey: string): SessionMessageGrantRow | undefined
   /** W32-A: how many times this ceiling was consumed from `since` on. */
   getLimitCount?(kind: string, scopeKey: string, since: number): number
+  /** Scheme C: durable delegated task by id or by the stable parent+client key. */
+  getDelegation?(delegationId: string): DelegationProjectionRow | undefined
+  getDelegationByClientRequest?(parentSessionKey: string, clientRequestId: string): DelegationProjectionRow | undefined
+  isMessagingEnabled?(sessionKey: string): boolean
 }
 
 export type DecisionResult =
@@ -306,6 +311,7 @@ export function decideRunEffectResult(
             // The run's own Provider and Profile are known here even before the Provider names a
             // native id; recording them keeps the session's identity complete for catalog rows.
             provider: run.provider, profile: run.profile,
+            ...(attach && typeof p.legacyRotomFrom === 'string' ? { legacyRotomFrom: p.legacyRotomFrom } : {}),
             ...(p.catalogRunId ? { appRunId: p.catalogRunId } : {}),
             ...(attach ? { attachNative: true } : {})
           }

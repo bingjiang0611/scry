@@ -50,6 +50,23 @@ export function assertCompleteProjection(result: Turn[]): void {
   expect(result[0].items.map(item => item.text ?? '').join('')).toBe(events.map(event => event.text).join(''))
 }
 
+const legacyProviders = ['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity']
+const rotomProviders = [...legacyProviders, 'rotom']
+type ProviderTurns = ReadonlyArray<{ providerId: string; turns: number }>
+
+export function assertAnalyticsProviders(coverage: ProviderTurns, reuse: ProviderTurns, codexTurns: number): void {
+  const expected = coverage.length === legacyProviders.length ? legacyProviders : rotomProviders
+  for (const rows of [coverage, reuse]) {
+    const missing = new Set(expected)
+    for (const { providerId, turns } of rows) {
+      if (!missing.delete(providerId) || turns !== (providerId === 'codex' ? codexTurns : 0)) {
+        throw new Error(`Unexpected analytics provider or turns: ${providerId} (${turns})`)
+      }
+    }
+    if (missing.size) throw new Error(`Missing analytics providers: ${[...missing].join(', ')}`)
+  }
+}
+
 export function makeFixture(): Fixture {
   const root = mkdtempSync(join(tmpdir(), 'scry-performance-'))
   const home = join(root, 'home'); const workspace = join(home, 'workspace')

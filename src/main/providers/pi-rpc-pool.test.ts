@@ -37,6 +37,18 @@ it('G4: Pi keeps every idle process instead of evicting the oldest', async () =>
   expect(c.closed).toEqual(['c'])
 })
 
+it('only addresses or invalidates sessions belonging to the pool Provider', async () => {
+  const pool = new RotomRpcPool({ providerId: 'rotom' })
+  const a = fakeRpc('a')
+  pool.keep(profile, '/w', 's1', a.rpc as never, env)
+  expect(pool.sessionObserver({ providerId: 'pi', agentProfileId: profile.id, cwd: '/w', externalSessionId: 's1' })).toBeUndefined()
+  await pool.invalidate({ providerId: 'pi', agentProfileId: profile.id, cwd: '/w', externalSessionId: 's1' })
+  expect(a.closed).toEqual([])
+  await pool.invalidate({ providerId: 'rotom', agentProfileId: profile.id, cwd: '/w', externalSessionId: 's1' })
+  expect(a.closed).toEqual(['a'])
+  await pool.dispose()
+})
+
 it('invalidation does not close a session whose turn is still running', async () => {
   const pool = new RotomRpcPool()
   const a = fakeRpc('a')

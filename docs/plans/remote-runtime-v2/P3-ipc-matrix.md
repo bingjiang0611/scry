@@ -2,11 +2,11 @@
 
 勿手改。路由变更后运行 `node scripts/daemon-ipc-matrix.mjs --write`，由 `scripts/daemon-ipc-matrix.test.ts` 校验。
 
-- 生产特权 IPC channel：240 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
-- main 95，split 8，forward 23，new-op 114
+- 生产特权 IPC channel：243 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
+- main 97，split 8，forward 23，new-op 115
 - 新增 op 的请求、响应、授权与调用方范围见 [P3-ipc-ops](P3-ipc-ops.md)；设计正文见 [P3 §13](P3-batch4-design.md)
-- 统一对话（`conversation:*`，共 20 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
-- 桌面远程客户端（`desktopRemote:*`，共 35 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
+- 统一对话（`conversation:*`，共 21 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
+- 桌面远程客户端（`desktopRemote:*`，共 37 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
 - 工作台行（`desktopWorkbench` 转发的 workspace / sourceControl，与 App 终端 op `terminal`，共 31 行）见 [P3-ipc-matrix-workbench](P3-ipc-matrix-workbench.md)
 - 跨会话消息（`sessionMessaging:*`，共 5 行）见 [P3-ipc-matrix-session-messaging](P3-ipc-matrix-session-messaging.md)
 - 工作区文件、项目与选择（共 22 行）见 [P3-ipc-matrix-workspace](P3-ipc-matrix-workspace.md)
@@ -38,7 +38,7 @@
 | `agent:cancelMcpSnapshot` | new-op | `mcp:cancelMcpSnapshot` | providers | — | 实时检测在 daemon 进程内登记，取消必须到同一进程；走 control lane，不排在被取消的 long 请求之后 |
 | `agent:catalogHealth` | new-op | `sessionStore:catalogHealth` | navigation | — | 会话账本在 daemon |
 | `agent:clipboardImage` | main | `—` | — | — | 剪贴板 |
-| `agent:continueAfterRestart` | new-op | `restartNote:continueAfterRestart` | controls | — | C4 显式继续由宿主提交并驱动派发；提示只能被消耗一次 |
+| `agent:continueAfterRestart` | new-op | `restartNote:continueAfterRestart` | controls | — | 显式继续时由宿主重验授权，受理后提示只能消费一次 |
 | `agent:deleteArchivedSessions` | new-op | `sessionPurge:deleteArchivedSessions` | navigation | — | 批量删除要重放既有 preview/指纹语义 |
 | `agent:deleteSession` | new-op | `sessionLifecycle:deleteSession` | navigation | — | App 语义：空 cwd 会话、确认后可删未存档会话、确认框在 App；设备的 sessionAction/sessionDelete 规则不同，不复用 |
 | `agent:detect` | new-op | `providerCatalog:detect` | providers | — | 本机要安装路径、版本与兼容判定；远程设备的 providers 元数据不变 |
@@ -76,7 +76,7 @@
 | `agent:removeQueuedRun` | new-op | `hostQueue:removeQueuedRun` | controls | — | D1 删除队列条目是宿主的写：设备 stop 只认台账里的 run，排队条目会被当成没在跑 |
 | `agent:renameSession` | new-op | `sessionLifecycle:renameSession` | navigation | — | App 语义：空 cwd 会话、确认后可删未存档会话、确认框在 App；设备的 sessionAction/sessionDelete 规则不同，不复用 |
 | `agent:reorderQueuedRun` | new-op | `hostQueue:reorderQueuedRun` | controls | — | D1 队列在宿主：调序是一次带 receipt 的宿主写入，App 不能只改本地列表 |
-| `agent:restartNote` | new-op | `restartNote:restartNote` | navigation | — | C4 重启提示存在宿主：App 只问有没有待续做的后台任务 |
+| `agent:restartNote` | new-op | `restartNote:restartNote` | navigation | — | 宿主分别确认是否还有后台任务提示，以及能否按原授权继续 |
 | `agent:revealProject` | main | `—` | — | — | 原生 showItemInFolder |
 | `agent:rewindRun` | new-op | `checkpoints:rewindRun` | controls | — | G6 倒回对话会作废这一轮及之后的运行，只能由持有投影与交接游标的宿主执行 |
 | `agent:rollbackRun` | new-op | `checkpoints:rollbackRun` | controls | — | D5 倒回会改工作树，只能由持有 git 与检查点的宿主执行 |

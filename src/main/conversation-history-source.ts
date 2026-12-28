@@ -58,20 +58,34 @@ async function project(userData: string, conversation: Pick<Conversation, 'cwd'>
   })
 }
 
-export async function historyCursor(deps: ConversationServiceDeps, conversation: Conversation, target: ConversationTarget) {
-  const binding = conversation.bindings.findLast(candidate => !candidate.retiredReason && candidate.nativeSessionId &&
-    sameConversationTarget(candidate, target))
+export async function historyCursor(deps: ConversationServiceDeps, conversation: Conversation, target: ConversationTarget,
+  legacyBindingId?: string) {
+  const binding = legacyBindingId !== undefined
+    ? conversation.bindings.find(candidate => candidate.id === legacyBindingId && !candidate.retiredReason && candidate.nativeSessionId)
+    : conversation.bindings.findLast(candidate => !candidate.retiredReason && candidate.nativeSessionId &&
+      sameConversationTarget(candidate, target))
   if (!binding) return null
-  return await deps.handoffCursor?.({
-    conversationId: conversation.id, cwd: conversation.cwd, providerId: target.providerId,
-    agentProfileId: target.agentProfileId, nativeSessionId: binding.nativeSessionId
+  const cursor = await deps.handoffCursor?.({
+    conversationId: conversation.id, cwd: conversation.cwd,
+    providerId: legacyBindingId !== undefined ? binding.providerId : target.providerId,
+    agentProfileId: legacyBindingId !== undefined ? binding.agentProfileId : target.agentProfileId,
+    nativeSessionId: binding.nativeSessionId
   }) ?? null
+  if (cursor === null || !deps.readProjection) return cursor
+  // A cancelled wake occupies a ledger ordinal without adding a conversation
+  // turn. Only skip history through a matching, delivered turn of this binding.
+  const last = conversation.turns.findLast(turn => turn.bindingId === binding.id &&
+    turn.discardedAt === undefined && turn.origin === 'dispatch' && turn.delivery.status === 'accepted')
+  if (!last) return null
+  const projected = deps.readProjection(conversation)?.turnOrdinals([last.runId])
+  return projected?.get(last.runId) === cursor ? last.ordinal : null
 }
 
 export async function planHistory(userData: string, conversation: Conversation, target: ConversationTarget,
-  syncedThroughOrdinal?: number | null, freshSession = false) {
+  syncedThroughOrdinal?: number | null, freshSession = false, legacyBindingId?: string) {
   const snapshot = conversation.sideChat ? await sideChatPlanRefs(userData, conversation) : undefined
-  const plan = () => planConversationContinuation(conversation, target, snapshot, syncedThroughOrdinal, { freshSession })
+  const plan = () => planConversationContinuation(conversation, target, snapshot, syncedThroughOrdinal,
+    { freshSession, ...(legacyBindingId !== undefined ? { legacyBindingId } : {}) })
   const initial = plan()
   if (initial.kind === 'blocked' || !initial.missingItems.length) return initial
   const before = conversation.steerProjections?.length

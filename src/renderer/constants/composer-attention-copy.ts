@@ -20,7 +20,7 @@ export const COMPOSER_ATTENTION_COPY = {
   trayHostQueueStatus: '宿主队列状态待确认',
   trayHeld: (count: number) => `挂起 ${count}`,
   trayOutbox: (count: number) => `本机待交付 ${count}`,
-  trayRestart: '上次后台任务待继续',
+  trayRestart: '后台任务提示',
   forkRecoveryTitle: '原分支请求结果待核对',
   forkRecoveryAction: '核对 / 继续原分支'
 } as const

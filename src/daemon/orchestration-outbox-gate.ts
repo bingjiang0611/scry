@@ -5,6 +5,7 @@ import {
   failEffect,
   retryEffect,
   succeedEffect,
+  voidExpiredEffect,
   wakeDeferredEffects,
 } from '../host-runtime/orchestration/effect-outbox'
 import type { OrchestrationOutboxGate } from '../main/remote/orchestration-seam'
@@ -28,6 +29,13 @@ export function createOutboxGate(db: () => Database.Database): OrchestrationOutb
       return outcome.status === 'retry'
         ? { status: outcome.status, delayMs: outcome.delayMs }
         : { status: outcome.status }
-    }
+    },
+    voidExpired: (effectId, now) => voidExpiredEffect({ db: db(), effectId, now }),
+    failExpired: (effectId, now, reason) =>
+      db().prepare(
+        `UPDATE orch_outbox SET state = 'failed', last_error = ?, completed_at = ?,
+           lease_owner = NULL, claimed_at = NULL
+         WHERE effect_id = ? AND state = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?`
+      ).run(reason, now, effectId, now).changes > 0
   }
 }

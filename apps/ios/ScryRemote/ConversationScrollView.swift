@@ -34,7 +34,9 @@ struct ConversationScrollView<Content: View>: View {
           }
         }
         .coordinateSpace(name: "conversation-scroll")
-        .defaultScrollAnchor(following ? .bottom : nil)
+        // Opening uses the measured row height. Anchoring the initial lazy
+        // estimate can leave a blank viewport at accessibility text sizes.
+        .defaultScrollAnchor(followLatestRequest > 0 && following ? .bottom : nil)
         .accessibilityIdentifier("conversation-scroll")
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)

@@ -45,8 +45,8 @@ export async function prepareRunAdmission(
   }
 ) {
   const {
-    isRemoteRun, request, providerId, agentProfileId, runtimeProvider, cwd, catalogCwd,
-    managedConversation, shellEnvReady, startPerf, adapter
+    isRemoteRun, appSemantics, request, providerId, agentProfileId, runtimeProvider, cwd, catalogCwd,
+    managedConversation, shellEnvReady, startPerf
   } = frontdoor
   await Promise.all([getStartupManagedRecovery(), shellEnvReady])
   startPerf.mark('startup_recovery_ready')
@@ -70,8 +70,12 @@ export async function prepareRunAdmission(
   let resume = managedConversation
     ? (managedConversation.resumeSessionId ?? undefined)
     : isRemoteRun ? request.expectedExternalSessionId ?? undefined : sessionByContext.get(contextKey)
-  const forkSourceSessionId = !isRemoteRun && request.forkLastTurn ? resume : undefined
-  const restartSourceSessionId = !isRemoteRun && request.restartLastTurn && typeof expectedSessionId === 'string'
+  if ((request.forkLastTurn || request.restartLastTurn) && (!appSemantics || managedConversation ||
+      (options.permissionModeOverride !== undefined && options.permissionModeOverride !== request.permissionMode))) {
+    throw new Error('编辑最后一轮需要本机授权，且请求的权限必须符合宿主策略')
+  }
+  const forkSourceSessionId = request.forkLastTurn ? resume : undefined
+  const restartSourceSessionId = request.restartLastTurn && typeof expectedSessionId === 'string'
     ? expectedSessionId
     : undefined
   const editSourceSessionId = forkSourceSessionId ?? restartSourceSessionId
@@ -196,7 +200,7 @@ export async function prepareRunAdmission(
   const openCodePluginTrust = providerId === 'opencode' && cwd
     ? await resolveOpenCodePluginTrust(cwd)
     : undefined
-  const mcpExecutionSnapshot = providerId === 'pi'
+  const mcpExecutionSnapshot = providerId === 'pi' || providerId === 'rotom'
     ? null
     : await ensureMcpExecutionAuthorized({ providerId, cwd }, 'run')
   startPerf.mark('execution_trust_ready')
@@ -210,7 +214,7 @@ export async function prepareRunAdmission(
   }
   resume = await applyForkOrRestart({
     request, providerId, agentProfileId, runtimeProvider, cwd, catalogCwd, resume, contextKey,
-    expectedSessionId, forkSourceSessionId, restartSourceSessionId, adapter, codexHookTrust,
+    expectedSessionId, forkSourceSessionId, restartSourceSessionId, providerRegistry, codexHookTrust,
     openCodePluginTrust, mcpExecutionSnapshot, contextChangedError
   }, { userDataDir: storageUserDataDir(), sessionByContext, sessionAliasesByContext })
   const committedResume = managedConversation ? resume : isRemoteRun ? resume : sessionByContext.get(contextKey)

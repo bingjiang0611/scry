@@ -257,6 +257,31 @@ private func checkRunOrdering(_ schedule: FleetSchedule, _ check: (String, Bool)
     }
   }
 
+  do {
+    let store = FleetStore()
+    let client = ProviderTransport()
+    store.activate(scopeID: "stop-race", client: client)
+    client.enqueueSuccess(runData(.running, history: true))
+    await store.loadHistory(scheduleId: schedule.id)
+    let gate = Gate()
+    client.enqueue {
+      await gate.enterAndWait()
+      return runData(.running, history: true)
+    }
+    let refresh = Task { await store.loadHistory(scheduleId: schedule.id, keepVisible: true) }
+    await gate.waitUntilEntered()
+    client.enqueueSuccess(runData(.running, stop: true))
+    _ = await store.stopRun(scheduleId: schedule.id, runId: "r1")
+    gate.release()
+    await refresh.value
+    let waiting = store.history[schedule.id]?.value?.runs.first
+    check("stop.staleRefreshKeepsPending", waiting?.stopPending == true && waiting?.status == .running)
+    client.enqueueSuccess(runData(.succeeded, history: true))
+    await store.loadHistory(scheduleId: schedule.id, keepVisible: true)
+    let finished = store.history[schedule.id]?.value?.runs.first
+    check("stop.finishedNaturally", finished?.stopPending == false && finished?.status == .succeeded)
+  }
+
   let client = ProviderTransport()
   let store = FleetStore()
   store.activate(scopeID: "b", client: client)
@@ -450,6 +475,8 @@ struct FleetProviderRefreshChecks {
       if !passed { failures += 1 }
     }
 
+    check("Rotom is independently selectable", FleetLimits.providerIds.contains("rotom") &&
+          FleetPresentation.providerLabel("rotom") == "Rotom" && FleetPresentation.providerLabel("pi") == "Pi")
     let unsupported = FleetFailure.classify(FleetTransportError.host(code: "model_permission_unsupported"))
     check("schedule.unsupportedPermissionExplained",
           unsupported.message.contains("请更换首选模型或备用模型") && !unsupported.allowsRetry && !unsupported.isIndeterminateForWrite)

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { activityGroups, sidebarActivity } from './sidebar-activity'
 import type { ProjectMeta } from './env'
+import type { RemoteSessionRef } from '@shared/desktop-remote'
 import { conversationAttentionKey, sessionAttentionKey } from '@shared/session-attention'
 
 const remoteProject = {
@@ -199,6 +200,16 @@ describe('sidebar activity projection', () => {
     expect(new Set(rows.map((row) => row.key)).size).toBe(5)
   })
 
+  it('routes attention for a phone-initiated project turn by its actual question trace', () => {
+    const main = { id: 'project', cwd: '/work/store', title: 'Main', projectMain: true as const, revision: 1,
+      turnCount: 1, activeRunId: 'ledger', activeTraceRunId: 'app' }
+    const activity = (waiting: string[]) => sidebarActivity([{ ...projects[0], sessions: [], conversations: [main] }],
+      empty, new Set(waiting), '').map(row => row.group)
+    expect(activity(['app'])).toEqual(['attention'])
+    expect(activity(['unrelated'])).toEqual(['working'])
+    expect(activity([])).toEqual(['working'])
+  })
+
   it('puts a durable conversation block in attention and keeps ordinary progress working', () => {
     const conversation = (extra: { activeRunId?: string; blockedReason?: string; deletion?: boolean
       fork?: { status: 'pending' | 'unknown' | 'not_sent' | 'accepted' } }): ProjectMeta[] => [{
@@ -226,6 +237,15 @@ describe('sidebar activity projection', () => {
     }
     expect(group({ blockedReason: '投递结果尚未确认，且没有可关联的运行；请重启核查' })).toEqual(['attention'])
     expect(group({ fork: { status: 'accepted' }, activeRunId: 'run-scoped' })).toEqual(['working'])
+  })
+
+  it('keeps the project decision addressable before the provider assigns a native ID', () => {
+    const main = { ...remoteProject.sessions[0], projectMain: true as const, externalSessionId: undefined,
+      sessionId: '77777777-7777-4777-8777-777777777777', isActive: true, pendingQuestions: 1 }
+    const activity = (row: RemoteSessionRef) =>
+      sidebarActivity([], empty, empty, '', [{ ...remoteProject, sessions: [row] }])
+    expect(activity(main)).toMatchObject([{ group: 'attention', session: { sessionId: main.sessionId } }])
+    expect(activity({ ...main, externalSessionId: 'native' })[0]?.key).toBe(activity(main)[0]?.key)
   })
 
   it('surfaces a host-reported blocked remote run as attention and keeps its terminal failures visible', () => {

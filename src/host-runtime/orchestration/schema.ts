@@ -1,11 +1,12 @@
-export const ORCHESTRATION_SCHEMA_VERSION = 26
+export const ORCHESTRATION_SCHEMA_VERSION = 31
 export const ORCHESTRATION_PROJECTION_SCHEMA_VERSION = 6
 
+import { DELEGATION_WAKE_COMMAND_PREFIX } from './run-metadata'
 import { ORCH_DDL_V1 } from './schema-base'
-import { ORCH_DDL_V23, ORCH_DDL_V24, ORCH_DDL_V25 } from './schema-session-messaging'
+import { ORCH_DDL_V23, ORCH_DDL_V24, ORCH_DDL_V25, ORCH_DDL_V30 } from './schema-session-messaging'
 
 export { ORCH_DDL_V1 } from './schema-base'
-export { ORCH_DDL_V23, ORCH_DDL_V24, ORCH_DDL_V25 } from './schema-session-messaging'
+export { ORCH_DDL_V23, ORCH_DDL_V24, ORCH_DDL_V25, ORCH_DDL_V30 } from './schema-session-messaging'
 
 export const ORCH_DDL_V2: readonly string[] = [
   `CREATE TABLE orch_p_run_v2 (
@@ -391,6 +392,165 @@ const ORCH_DDL_V26: readonly string[] = [
   'ALTER TABLE orch_handoff_cursor_v26 RENAME TO orch_handoff_cursor'
 ]
 
+
+/**
+ * Scheme C (Rotom delegated sessions): one durable row per accepted delegation. Acceptance records
+ * the reserved child session/run identity and target while no session row exists yet; the host
+ * creation effect advances the stage. The task body stays in the orchestration body store so it is
+ * only read by the managed first dispatch, never copied into list previews.
+ */
+const ORCH_DDL_V27: readonly string[] = [
+  `CREATE TABLE orch_p_delegation (
+    delegation_id TEXT PRIMARY KEY,
+    parent_session_key TEXT NOT NULL,
+    parent_run_id TEXT NOT NULL,
+    caller_actor TEXT NOT NULL,
+    client_request_id TEXT NOT NULL,
+    intent_sha256 TEXT NOT NULL,
+    child_session_key TEXT NOT NULL UNIQUE,
+    first_run_id TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    task_sha256 TEXT NOT NULL,
+    target_provider TEXT NOT NULL,
+    target_profile TEXT,
+    target_runtime_provider TEXT,
+    target_model_id TEXT,
+    target_model_provider_id TEXT,
+    target_effort TEXT,
+    permission_mode TEXT NOT NULL,
+    caller_permission_mode TEXT NOT NULL,
+    target_cwd TEXT NOT NULL,
+    workspace_key TEXT NOT NULL,
+    hop INTEGER NOT NULL,
+    stage TEXT NOT NULL,
+    grant_id TEXT,
+    accepted_at INTEGER NOT NULL,
+    ready_at INTEGER,
+    failure_reason TEXT,
+    UNIQUE(parent_session_key, client_request_id)
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_orch_p_delegation_parent_run ON orch_p_delegation(parent_run_id)',
+  'CREATE INDEX IF NOT EXISTS idx_orch_p_delegation_child ON orch_p_delegation(child_session_key)'
+]
+
+/**
+ * Minimal structural metadata the delegation readers need after retention clears inline bodies:
+ * the selected model/effort for same-profile inheritance, and the ref keys of a managed wake.
+ * Both are projected from the recording event and never hold prompt or result text.
+ */
+const ORCH_DDL_V28: readonly string[] = [
+  'ALTER TABLE orch_p_run ADD COLUMN model_id TEXT',
+  'ALTER TABLE orch_p_run ADD COLUMN model_provider_id TEXT',
+  'ALTER TABLE orch_p_run ADD COLUMN effort TEXT',
+  'ALTER TABLE orch_p_run ADD COLUMN delegation_refs TEXT'
+]
+
+/**
+ * The only cancellation reasons a managed wake's coverage reader interprets. Everything else is
+ * arbitrary text (user input or provider diagnostics) and must not outlive the pruned event row.
+ */
+const WAKE_CANCEL_EXACT_REASONS = [
+  'delegation_wake_merged',
+  'delegation_wake_recheck_failed',
+  'delegation_revoked',
+  'delegation_taken_over',
+  'delegation_notice_withdrawn'
+] as const
+const WAKE_CANCEL_TASK_LIST_PREFIXES = [
+  'delegation_cancelled',
+  'delegation_revoked',
+  'delegation_taken_over'
+] as const
+const WAKE_CANCEL_REF_LIST_PREFIXES = [
+  'delegation_wake_merged',
+  'delegation_notice_consumed',
+  'delegation_result_consumed',
+  'delegation_notice_withdrawn'
+] as const
+const WAKE_CANCEL_MAX_CHARS = 4096
+const WAKE_CANCEL_TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,511}$/
+const WAKE_CANCEL_REF_KEY = /^(?:result|question|message):[A-Za-z0-9._~!*'()+\-]{1,512}@[A-Za-z0-9._:@%~!*'()+\-]{1,512}$/
+
+/**
+ * Keeps only the structural control tokens a managed wake's coverage reader needs. Any arbitrary
+ * cancellation reason returns null; the caller stores it only on a managed wake row.
+ */
+export function normalizeManagedWakeCancelReason(reason: unknown): string | null {
+  if (typeof reason !== 'string' || reason.length === 0 || reason.length > WAKE_CANCEL_MAX_CHARS) return null
+  if ((WAKE_CANCEL_EXACT_REASONS as readonly string[]).includes(reason)) return reason
+  const colon = reason.indexOf(':')
+  if (colon <= 0) return null
+  const kind = reason.slice(0, colon)
+  const tail = reason.slice(colon + 1)
+  if (!tail) return null
+  if ((WAKE_CANCEL_TASK_LIST_PREFIXES as readonly string[]).includes(kind)) {
+    const ids = tail.split(',')
+    if (!ids.every((id) => WAKE_CANCEL_TASK_ID.test(id))) return null
+    return `${kind}:${ids.join(',')}`
+  }
+  if ((WAKE_CANCEL_REF_LIST_PREFIXES as readonly string[]).includes(kind)) {
+    const keys = tail.split(',')
+    if (!keys.every((key) => WAKE_CANCEL_REF_KEY.test(key))) return null
+    return `${kind}:${keys.join(',')}`
+  }
+  return null
+}
+
+function sqlLiteral(value: string): string {
+  return `'${value.replaceAll("'", "''")}'`
+}
+
+export const ORCH_WAKE_CANCEL_REASON_SQL_FUNCTION = 'orch_normalize_wake_cancel_reason'
+
+/** SQL hook for normalizeManagedWakeCancelReason, so migrations reuse the runtime validator. */
+function wakeCancelReasonSql(reasonExpr: string): string {
+  return `${ORCH_WAKE_CANCEL_REASON_SQL_FUNCTION}(${reasonExpr})`
+}
+
+/**
+ * Scheme C delivery consistency: terminal event seq and managed-wake cancellation control fields
+ * survive event retention. Wake coverage decides whether refs are still pending from the
+ * cancellation reason, so losing it when run.cancelled is pruned would mark undelivered refs
+ * covered. Only the structural control tokens of a managed wake are kept; arbitrary cancellation
+ * text is not copied out of the event row and must not outlive its retention window. A malformed
+ * payload has no readable reason and leaves the fields empty instead of aborting the upgrade.
+ */
+const ORCH_DDL_V29: readonly string[] = [
+  'ALTER TABLE orch_p_run ADD COLUMN terminal_seq INTEGER',
+  'ALTER TABLE orch_p_run ADD COLUMN cancel_reason TEXT',
+  `UPDATE orch_p_run
+      SET terminal_seq = (
+            SELECT MAX(e.seq) FROM orch_event e
+             WHERE e.run_id = orch_p_run.run_id
+               AND e.type IN ('run.settled', 'run.failed', 'run.cancelled', 'run.interrupted', 'run.rolled_back')
+          ),
+          cancel_reason = CASE
+            WHEN COALESCE(intent_command_id, '') GLOB ${sqlLiteral(`${DELEGATION_WAKE_COMMAND_PREFIX}*`)} THEN (
+              SELECT ${wakeCancelReasonSql("CASE WHEN json_valid(e.payload) THEN json_extract(e.payload, '$.reason') END")}
+                FROM orch_event e
+               WHERE e.run_id = orch_p_run.run_id AND e.type = 'run.cancelled'
+               ORDER BY e.seq DESC LIMIT 1
+            )
+            ELSE NULL
+          END
+    WHERE lifecycle IN ('settled', 'failed', 'cancelled', 'interrupted', 'rolled_back')`
+]
+
+/**
+ * Repair cancel_reason values already written by the earlier V29 SQL mirror, which could accept
+ * malformed token lists. Re-normalize managed wakes and clear any other surviving value without
+ * touching events or unrelated run history.
+ */
+const ORCH_DDL_V31: readonly string[] = [
+  `UPDATE orch_p_run
+      SET cancel_reason = CASE
+            WHEN COALESCE(intent_command_id, '') GLOB ${sqlLiteral(`${DELEGATION_WAKE_COMMAND_PREFIX}*`)} THEN ${wakeCancelReasonSql('cancel_reason')}
+            ELSE NULL
+          END
+    WHERE cancel_reason IS NOT NULL`
+]
+
 export const ORCHESTRATION_MIGRATIONS: readonly (readonly string[])[] = [
   ORCH_DDL_V1, ORCH_DDL_V2, ORCH_DDL_V3, ORCH_DDL_V4, ORCH_DDL_V5, ORCH_DDL_V6, ORCH_DDL_V7, ORCH_DDL_V8,
   ORCH_DDL_V9, ORCH_DDL_V10, ORCH_DDL_V11, ORCH_DDL_V12, ORCH_DDL_V13, ORCH_DDL_V14, ORCH_DDL_V15,
@@ -399,5 +559,10 @@ export const ORCHESTRATION_MIGRATIONS: readonly (readonly string[])[] = [
   ORCH_DDL_V23,
   ORCH_DDL_V24,
   ORCH_DDL_V25,
-  ORCH_DDL_V26
+  ORCH_DDL_V26,
+  ORCH_DDL_V27,
+  ORCH_DDL_V28,
+  ORCH_DDL_V29,
+  ORCH_DDL_V30,
+  ORCH_DDL_V31
 ]

@@ -9,7 +9,7 @@ import { gatewayLookup, type AgentFilter } from './analytics-data'
 import { EmptyState } from './primitives/EmptyState'
 import { Segmented } from './primitives/Segmented'
 import { DelayedSkeletonRows } from './primitives/Skeleton'
-import { PROVIDER_LABELS } from '@shared/provider'
+import { uiProviderLabel } from '../constants/provider-copy'
 import type { UsageAnalytics } from '@shared/trace'
 
 const PALETTE = 7
@@ -108,5 +108,5 @@ export function AnalyticsPerformanceTab({ analytics, hours, agent, onShowRange }
 }
 
 function agentLabelOf(providerId?: string): string {
-  return providerId ? PROVIDER_LABELS[providerId as keyof typeof PROVIDER_LABELS] ?? providerId : ''
+  return providerId ? uiProviderLabel(providerId) : ''
 }

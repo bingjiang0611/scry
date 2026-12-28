@@ -34,6 +34,21 @@ describe('Pi bridge frames', () => {
     await channel.dispose()
   })
 
+  it('notifies the observer when ping changes only the negotiated stop selector', async () => {
+    const channel = await PiBridgeChannel.create('s-1')
+    const modes: boolean[] = []
+    channel.handoff({ onInstance: (_, caps) => modes.push(caps.stopAttempt === true) })
+    try {
+      for (const [index, stopAttempt] of [undefined, true, 'true', true].entries()) {
+        const capabilities = { liveness: true, stop: true, stopAttempt }
+        const statusText = frame({ type: 'reply', requestId: 'a'.repeat(16), seq: index + 1, ok: true,
+          data: { instanceId: 'instance-1', sessionId: 's-1', capabilities } })
+        channel.accept({ type: 'extension_ui_request', method: 'setStatus', statusKey: PI_BRIDGE_STATUS_KEY, statusText })
+      }
+      expect(modes).toEqual([false, true, false, true])
+    } finally { await channel.dispose() }
+  })
+
   it('requires a version, instance, positive sequence and known type', () => {
     expect(parseBridgeFrame(frame({ v: 2 }), 's-1')).toBeUndefined()
     expect(parseBridgeFrame(frame({ instanceId: '' }), 's-1')).toBeUndefined()
@@ -48,5 +63,12 @@ describe('Pi bridge frames', () => {
     expect(parseBridgeFrame(frame({ pad: 'x'.repeat(PI_BRIDGE_MAX_FRAME_BYTES) }), 's-1')).toBeUndefined()
     expect(parseBridgeFrame('{', 's-1')).toBeUndefined()
     expect(parseBridgeFrame({ v: 1 }, 's-1')).toBeUndefined()
+  })
+
+  it('keeps an explicit hostDelivery refusal distinct from an unreported capability', () => {
+    const refused = parseBridgeFrame(frame({ type: 'ready', capabilities: { liveness: true, hostDelivery: false } }), 's-1')
+    expect(refused?.capabilities?.hostDelivery).toBe(false)
+    const unreported = parseBridgeFrame(frame({ type: 'ready', capabilities: { liveness: true } }), 's-1')
+    expect(unreported?.capabilities && 'hostDelivery' in unreported.capabilities).toBe(false)
   })
 })

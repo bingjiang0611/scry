@@ -100,9 +100,9 @@ try {
         return source.replace(target, 'onClick={() => {}}')
       }
       if (negativePromptControl && id.endsWith('/app-view.tsx')) {
-        const target = 'const target = metaPromptTarget.current'
+        const target = 'metaPromptInsertion(metaPromptTarget.current, remoteTarget, remoteSurfaceKey)'
         if (!source.includes(target)) throw new Error('meta prompt routing control not found')
-        return source.replace(target, 'const target = { view: "chat", draftKey }').replace('returnFromMetaPrompts()\n  }', 'changeView("chat")\n  }')
+        return source.replace(target, 'metaPromptInsertion({ view: "chat", draftKey }, remoteTarget, remoteSurfaceKey)')
       }
       if (negativeWorkspaceControl && id.endsWith('/DesktopRemote.tsx')) {
         const target = 'api.file(connectionId, context, path, offset, snapshot)'

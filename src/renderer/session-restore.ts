@@ -1,6 +1,5 @@
-import type { ProviderId } from '@shared/provider'
+import { isProviderId, type ProviderId } from '@shared/provider'
 import type { ConversationSummary } from '@shared/conversation-api'
-import { PROVIDER_IDS } from './hooks/integration-model'
 
 export interface StoredSessionSelection {
   cwd: string
@@ -9,6 +8,7 @@ export interface StoredSessionSelection {
   externalSessionId?: string
   agentProfileId?: string
   conversationId?: string
+  projectRootId?: string
 }
 
 export const SESSION_SELECTION_STORAGE_KEY = 'scry.session-selection.v1'
@@ -30,15 +30,16 @@ export function parseStoredSessionSelection(raw: string | null): StoredSessionSe
   if (!parsed || typeof parsed !== 'object') return null
   const record = parsed as Record<string, unknown>
   const cwd = optionalString(record.cwd)
-  const providerId = PROVIDER_IDS.find((candidate) => candidate === record.providerId)
-  if (!cwd || !providerId) return null
+  const { providerId } = record
+  if (!cwd || !isProviderId(providerId)) return null
   return {
     cwd,
     sessionId: optionalString(record.sessionId) ?? null,
     providerId,
     externalSessionId: optionalString(record.externalSessionId),
     agentProfileId: optionalString(record.agentProfileId),
-    conversationId: optionalString(record.conversationId)
+    conversationId: optionalString(record.conversationId),
+    projectRootId: optionalString(record.projectRootId)
   }
 }
 
@@ -99,7 +100,7 @@ export function sessionSelectionAfterTurnDone(
     previousSessionId === event.sessionId ||
     previousSessionId === event.externalSessionId
   if (!ownsView) return null
-  const providerId = PROVIDER_IDS.find((candidate) => candidate === event.providerId) ?? owner.providerId
+  const providerId = isProviderId(event.providerId) ? event.providerId : owner.providerId
   return {
     cwd: owner.cwd,
     sessionId: event.sessionId,

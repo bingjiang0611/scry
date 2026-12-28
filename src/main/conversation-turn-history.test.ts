@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { dirname } from 'node:path'
 import type { Conversation } from '../shared/conversation'
 import { createConversationTurnLoader } from './conversation-turn-history'
+import { persistPiTaskStatus } from './pi-task-status-store'
+import type { BackgroundWork } from '../shared/background-work'
 import {
   readTraceArchiveTurnsAsync, traceArchivePath, upsertTraceArchiveTurn, type TraceArchiveTurn
 } from './transcript-archive'
@@ -41,6 +43,37 @@ function conversationOf(runIds: readonly string[], sessionId = 'session-1'): Con
 }
 
 describe('batched archived turn projection', () => {
+  it('reads a late Rotom completion alongside an older Pi binding with the same native session id', async () => {
+    const userDataDir = tempRoot()
+    const sessionId = 'same-native-session'
+    const conversation = conversationOf(['legacy', 'current'], sessionId)
+    const binding = conversation.bindings[0]
+    binding.agentProfileId = 'pi:rotom'
+    conversation.bindings.push({ ...binding, id: 'current-binding', providerId: 'rotom', agentProfileId: 'rotom:default' })
+    conversation.turns[1].bindingId = 'current-binding'
+    for (const [index, turn] of conversation.turns.entries()) {
+      const { providerId, agentProfileId } = conversation.bindings[index]
+      if (providerId !== 'pi' && providerId !== 'rotom') throw new Error('unexpected Provider')
+      const runId = turn.runId
+      const identity = { userDataDir, cwd, sessionId, providerId, agentProfileId }
+      const work: BackgroundWork = { providerId, phase: 'working', quiet: false, lastEventAt: 1,
+        tasks: [{ taskId: 'worker', originRunId: runId, toolUseId: 'worker', tool: 'Agent', description: 'worker',
+          observedAt: 1, state: 'running' }], coverage: 'partial', taskStop: 'unavailable' }
+      expect(upsertTraceArchiveTurn({ ...identity, turn: { agentProfileId, runId, userText: runId, done: true, ts: 1,
+        items: [{ id: runId, runId, providerId, ts: new Date(1).toISOString(),
+          kind: 'harness', stage: 'runtime:background_work', backgroundWork: work }] } })).toBe(true)
+      if (providerId === 'rotom') {
+        await persistPiTaskStatus(identity, { ...work, phase: 'inactive', lastEventAt: 2,
+          tasks: [{ ...work.tasks[0], state: 'complete' }] })
+      }
+    }
+    const load = createConversationTurnLoader({ userDataDir })
+    const page = await load(conversation, conversation.turns)
+    const status = (runId: string) => page.get(runId)?.items.find(item => item.backgroundWork)?.backgroundWork?.tasks[0]?.state
+    expect(status('legacy')).toBe('running')
+    expect(status('current')).toBe('complete')
+  })
+
   it('reads one session once for every selected turn and never projects unrequested turns', async () => {
     const userDataDir = join(tempRoot(), 'userData')
     const args = { cwd, sessionId: 'session-1', userDataDir, providerId: 'pi' as const }

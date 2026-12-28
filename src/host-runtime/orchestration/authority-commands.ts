@@ -60,6 +60,13 @@ export function stopRunWithSink<State extends RunRegistryState, Control extends 
     abortLive?: () => boolean
     reason?: string
     agent?: AgentCommandIdentity
+    excludeSessionMessage?: boolean
+    delegationTaskId?: string
+    /**
+     * Resolves a retry-safe command id from the final payload digest. Delegation cancels use this
+     * after a recorded rejection; every other stop keeps the deterministic `stop:<runId>` id.
+     */
+    resolveCommandId?: (payloadSha256: string) => string
   }
 }): { status: 'requested' | 'already_requested' | 'not_running' } {
   const { sink, actor, clock, input } = options
@@ -74,15 +81,21 @@ export function stopRunWithSink<State extends RunRegistryState, Control extends 
   if (sink.isWriteIndeterminate()) return { status: abort() ? 'requested' : 'not_running' }
   const existing = sink.getRun(input.runId)
   if (existing?.stopState === 'requested') return { status: 'already_requested' }
-  const payload = { runId: input.runId, ...(input.reason ? { reason: input.reason } : {}) }
+  const payload = {
+    runId: input.runId,
+    ...(input.reason ? { reason: input.reason } : {}),
+    ...(input.excludeSessionMessage ? { excludeSessionMessage: true } : {}),
+    ...(input.delegationTaskId ? { delegationTaskId: input.delegationTaskId } : {})
+  }
+  const payloadSha256 = sha256Hex(canonicalJson(payload))
   const res = sink.execute({
     type: 'run.stop',
-    commandId: `stop:${input.runId}`,
+    commandId: input.resolveCommandId?.(payloadSha256) ?? `stop:${input.runId}`,
     actor,
     scope: input.grantScope,
     at: clock(),
     payload,
-    payloadSha256: sha256Hex(canonicalJson(payload)),
+    payloadSha256,
     ...(input.agent ? { agent: input.agent } : {})
   })
   if (res.kind === 'accepted') {
@@ -137,6 +150,7 @@ export function recordProgressWithSink(
     commandSuffix: string
     nativeSessionId?: string
     attachNative?: true
+    legacyRotomFrom?: string
     catalogRunId?: string
     questionId?: string
     questionKind?: string
@@ -153,6 +167,7 @@ export function recordProgressWithSink(
     step: input.step,
     ...(input.nativeSessionId ? { nativeSessionId: input.nativeSessionId } : {}),
     ...(input.attachNative ? { attachNative: true as const } : {}),
+    ...(input.legacyRotomFrom ? { legacyRotomFrom: input.legacyRotomFrom } : {}),
     ...(input.catalogRunId ? { catalogRunId: input.catalogRunId } : {}),
     ...(input.questionId ? { questionId: input.questionId } : {}),
     ...(input.questionKind ? { questionKind: input.questionKind } : {}),

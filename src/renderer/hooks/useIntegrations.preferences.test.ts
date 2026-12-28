@@ -34,6 +34,18 @@ describe('运行控制偏好恢复', () => {
     })
   })
 
+  it('keeps historical 240-character model and effort preferences for correction', () => {
+    const model = 'm'.repeat(240)
+    const effort = 'e'.repeat(240)
+    expect(parseRunControlPreferences(JSON.stringify({
+      selectedAgentId: 'qoder',
+      controlsByProvider: { qoder: { model: { id: model }, effort, permissionMode: 'full_access' } }
+    }))).toEqual({
+      selectedAgentId: 'qoder',
+      controlsByProvider: { qoder: { model: { id: model }, effort, permissionMode: 'full_access' } }
+    })
+  })
+
   it('损坏或越界偏好回退默认审批，不恢复未知 Agent/Provider', () => {
     expect(parseRunControlPreferences('{broken')).toEqual({
       selectedAgentId: 'claude',

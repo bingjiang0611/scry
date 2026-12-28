@@ -8,9 +8,12 @@ import { useMemo, type CSSProperties } from 'react'
 import type { Turn } from '../format'
 import { deriveAgentRows, type AgentRow, type AgentRowStatus } from '../agent-panel'
 import { Icon } from './primitives/Icon'
+import { uiProviderLabel } from '../constants/provider-copy'
 
 const STATUS_LABEL: Record<AgentRowStatus, string> = {
   running: '运行中',
+  waiting: '等待中',
+  lost: '已失联',
   completed: '已完成',
   failed: '失败',
   stopped: '已停止',
@@ -19,6 +22,8 @@ const STATUS_LABEL: Record<AgentRowStatus, string> = {
 
 const STATUS_EVIDENCE: Record<AgentRow['statusSource'], string> = {
   active_turn: '来自当前未结束的真实 turn',
+  provider_waiting: '来自 Provider 上报的等待输入、审批或子任务状态',
+  provider_lost: '来自 Provider 上报的暂时失联；保留最后可信状态，不算已结束',
   tool_result: '来自 Agent tool_result',
   tool_error: '来自失败的 Agent tool_result',
   tool_stopped: '来自 Provider 上报的 stopped/cancelled/interrupted 终态',
@@ -42,6 +47,8 @@ export function AgentsSurface({ turns, busy, collaboration }: { turns: Turn[]; b
   const rows = useMemo(() => deriveAgentRows(turns, { busy }), [busy, turns])
   const counts = useMemo(() => ({
     running: rows.filter((row) => row.status === 'running').length,
+    waiting: rows.filter((row) => row.status === 'waiting').length,
+    lost: rows.filter((row) => row.status === 'lost').length,
     completed: rows.filter((row) => row.status === 'completed').length,
     failed: rows.filter((row) => row.status === 'failed').length,
     stopped: rows.filter((row) => row.status === 'stopped').length,
@@ -60,6 +67,8 @@ export function AgentsSurface({ turns, busy, collaboration }: { turns: Turn[]; b
         {rows.length > 0 && (
           <div className="agents-surface-summary" aria-label="子 Agent 状态汇总">
             <span className="running">运行 {counts.running}</span>
+            {counts.waiting > 0 && <span className="waiting">等待 {counts.waiting}</span>}
+            {counts.lost > 0 && <span className="lost">失联 {counts.lost}</span>}
             <span>完成 {counts.completed}</span>
             {counts.failed > 0 && <span className="failed">失败 {counts.failed}</span>}
             {counts.stopped > 0 && <span className="stopped">停止 {counts.stopped}</span>}
@@ -102,7 +111,7 @@ export function AgentsSurface({ turns, busy, collaboration }: { turns: Turn[]; b
                 {(parent || row.model || row.providerId) && (
                   <div className="agent-row-context">
                     {parent && <span>上级 {parent.name}</span>}
-                    {row.providerId && <span>{row.providerId}</span>}
+                    {row.providerId && <span>{uiProviderLabel(row.providerId)}</span>}
                     {row.model && <span>{row.model}</span>}
                   </div>
                 )}

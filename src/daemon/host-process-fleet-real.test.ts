@@ -152,7 +152,7 @@ describe('production daemon host fleet scheduled execution', () => {
       const sink = daemon.host.orchestrationAuthority!.sink
       await vi.waitFor(() => expect(['settled', 'failed']).toContain(sink.getRun(run.runId!)?.lifecycle), { timeout: 15_000 })
       expect.soft(run.model).toEqual(fallback)
-      expect.soft(sink.getRun(run.runId!)?.lifecycle).toBe('settled')
+      expect.soft(sink.getRun(run.runId!)).toMatchObject({ lifecycle: 'settled', modelId: fallback.model })
       const replay = await daemon.localOp('fleetDesktop', 'request', [request])
       expect(replay.result).toMatchObject({ run: { id: run.id, runId: run.runId } })
       expect(sink.listEvents().filter(event => event.type === 'run.intent_recorded')).toHaveLength(1)

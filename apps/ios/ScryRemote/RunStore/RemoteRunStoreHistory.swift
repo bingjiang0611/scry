@@ -7,6 +7,25 @@ extension RemoteRunStore {
   var historyPageSource: String? { historyWindow?.source }
   var historyNativeUnavailable: Bool { historyWindow?.sourceWarning == "native_unavailable" }
   var historyPageOffset: Int { historyWindow?.offset ?? 0 }
+
+  static func recentHistory(providerId: String, subscribed: G0Transport.RunHistoryTurnsPage?,
+                            readWithBackground: () async throws -> G0Transport.RunHistoryTurnsPage) async throws
+    -> (page: G0Transport.RunHistoryTurnsPage, background: G0Transport.RunHistoryBackground?) {
+    guard let subscribed else {
+      let page = try await readWithBackground()
+      return (page, page.background)
+    }
+    guard subscribed.background == nil, G0Transport.RunHistoryBackground.supports(providerId: providerId) else {
+      return (subscribed, subscribed.background)
+    }
+    return (subscribed, (try? await readWithBackground())?.background)
+  }
+
+  static func historyCacheWriteNotice(_ fallback: String, error: Error) -> String {
+    RemoteHistoryCache.isAccessDenied(error)
+      ? ConnectionCopy.historyCacheWriteDenied
+      : "\(fallback)：\(Self.describe(error))"
+  }
   // Show protected local data before opening the relay. Only an authenticated
   // host response can mark it current/reachable. The single memory entry keeps
   // large transcripts bounded; other conversations reopen from disk off-main.
@@ -59,7 +78,7 @@ extension RemoteRunStore {
     // Keep the current window until a new response actually replaces it. A
     // pending/failed refresh must not resurrect a retired full-cache base.
     if retainedWindow == nil {
-      historyWindow = nil; historyWindowKey = nil; piBackground = nil
+      historyWindow = nil; historyWindowKey = nil; historyBackground = nil
       historyFromCache = false; historyFetchedAt = nil
       if let memory { showHistory(memory, key: key, cached: true, persisted: cachedHistory?.persisted == true) }
       else if let screen = warmedScreens[key], !hasLocalTurns {
@@ -150,18 +169,13 @@ extension RemoteRunStore {
               // D6: the newest page also yields the host's cursor for the page before it, which is
               // what "load older" uses from then on.
               let first = try await client.historyFirstPage(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, agentProfileId: agentProfileId)
-              let recent: G0Transport.RunHistoryTurnsPage
-              if let page = first?.page {
-                recent = page
-              } else {
-                recent = try await client.historyTurnsPage(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, before: nil, limit: 3, snapshot: nil, agentProfileId: agentProfileId, includeBackground: true)
-              }
-              var piBackground = recent.background
-              if piBackground == nil, providerId == "pi" {
-                piBackground = (try? await client.historyTurnsPage(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, before: nil, limit: 3, snapshot: nil, agentProfileId: agentProfileId, includeBackground: true))?.background
+              guard current() else { return }
+              let (recent, historyBackground) = try await Self.recentHistory(providerId: providerId, subscribed: first?.page) {
+                try await client.historyTurnsPage(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId,
+                  before: nil, limit: 3, snapshot: nil, agentProfileId: agentProfileId, includeBackground: true)
               }
               guard current() else { return }
-              self.piBackground = piBackground
+              self.historyBackground = historyBackground
               self.historyDetailCursor = first?.nextCursor
               self.recordSuccess()
               // Session display may legitimately mix transcript-only legacy/fork
@@ -175,7 +189,7 @@ extension RemoteRunStore {
                 let saved = try await disk.writeWindow(recent, key: key, epoch: diskEpoch)
                 if current(), !saved { self.historyStorageNotice = "最近历史窗口未保存到手机缓存" }
               } catch {
-                if current() { self.historyStorageNotice = "最近历史窗口未保存到手机缓存：\(Self.describe(error))" }
+                if current() { self.historyStorageNotice = Self.historyCacheWriteNotice("最近历史窗口未保存到手机缓存", error: error) }
               }
               return
             } catch let error as G0Transport.RunError {
@@ -208,7 +222,7 @@ extension RemoteRunStore {
                 let saved = try await disk.writePreview(preview, key: key, epoch: diskEpoch)
                 if current(), !saved { self.historyStorageNotice = "首屏镜像未保存到手机缓存" }
               } catch {
-                if current() { self.historyStorageNotice = "首屏镜像保存失败：\(Self.describe(error))" }
+                if current() { self.historyStorageNotice = Self.historyCacheWriteNotice("首屏镜像保存失败", error: error) }
               }
             } else if case .available = self.historyPreview {} else {
               self.historyPreview = .unavailable(preview.reason ?? "首屏证据不可用")
@@ -250,7 +264,7 @@ extension RemoteRunStore {
                 self.historyStorageNotice = saved ? nil : "会话超过 64 MB，仅保留本次内存；未写入手机缓存"
               }
             } catch {
-              if current() { self.historyStorageNotice = "本地缓存保存失败：\(Self.describe(error))" }
+              if current() { self.historyStorageNotice = Self.historyCacheWriteNotice("本地缓存保存失败", error: error) }
             }
           } catch { failed(error) }
         }

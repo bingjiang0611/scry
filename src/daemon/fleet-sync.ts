@@ -97,11 +97,16 @@ export function createFleetSync(options: FleetSyncOptions): FleetSync {
     let remoteEpoch = state.remoteEpoch
     let resetForEpoch = false
     let pushResetForEpoch = false
+    const localEpoch = store.syncEpoch()
+    const ensureCurrent = () => {
+      if (store.syncEpoch() !== localEpoch) throw new FleetSyncError('sync_unauthorized', 'group_membership_changed')
+    }
 
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
       let reply = parsePullResponse(
         await transport.call(peer.id, { op: 'sync.pull', version: 1, cursor: pullCursor, limit: batchSize })
       )
+      ensureCurrent()
       if (remoteEpoch !== null && reply.epoch !== remoteEpoch && !resetForEpoch) {
         resetForEpoch = true
         pullCursor = 0
@@ -111,6 +116,7 @@ export function createFleetSync(options: FleetSyncOptions): FleetSync {
         reply = parsePullResponse(
           await transport.call(peer.id, { op: 'sync.pull', version: 1, cursor: 0, limit: batchSize })
         )
+        ensureCurrent()
       }
       remoteEpoch = reply.epoch
       if (reply.changes.length > 0) {
@@ -142,10 +148,11 @@ export function createFleetSync(options: FleetSyncOptions): FleetSync {
         await transport.call(peer.id, {
           op: 'sync.push',
           version: 1,
-          epoch: store.syncEpoch(),
+          epoch: localEpoch,
           changes: page.changes
         })
       )
+      ensureCurrent()
       if (remoteEpoch !== null && reply.epoch !== remoteEpoch && !pushResetForEpoch) {
         pushResetForEpoch = true
         pushCursor = 0

@@ -95,7 +95,13 @@
       "counters": {
         "resultRows": 240,
         "days": 30,
-        "providers": 6
+        "providers": 7
+      },
+      "raise": {
+        "metric": "providers",
+        "from": 6,
+        "to": 7,
+        "reason": "2026-12-26 maintainer approval for Rotom as a separate Provider. Keep all 240 results, 30 daily buckets and both timing limits."
       },
       "p95Ms": 100,
       "warmups": 1,

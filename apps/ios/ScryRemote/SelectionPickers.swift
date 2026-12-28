@@ -7,6 +7,7 @@ import RemoteTransport
 struct SelectionSheet<Content: View>: View {
   let title: String
   let subtitle: String
+  var refreshLabel = ConnectionCopy.refresh
   let onRefresh: () -> Void
   @ViewBuilder let content: () -> Content
   @Environment(\.dismiss) private var dismiss
@@ -17,7 +18,7 @@ struct SelectionSheet<Content: View>: View {
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button(ConnectionCopy.cancel) { dismiss() } }
-          ToolbarItem(placement: .primaryAction) { Button(ConnectionCopy.refresh, action: onRefresh) }
+          ToolbarItem(placement: .primaryAction) { Button(refreshLabel, action: onRefresh) }
         }
         .safeAreaInset(edge: .top) {
           Text(subtitle).font(.system(size: 11)).foregroundStyle(Palette.dim)
@@ -85,7 +86,37 @@ struct ProjectPickerSheet: View {
   @Namespace private var directoryTransition
   @State private var pendingDirectory: G0Transport.RunProjectRef?
   @State private var retrying = false
+  @State private var loadingTimedOut = false
+  @State private var timeoutTicket = 0
+  @State private var timeoutTask: Task<Void, Never>?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var hostUnverified: Bool { !run.hasConnection || run.reachable == false }
+
+  private func cancelTimeout() {
+    timeoutTicket += 1
+    timeoutTask?.cancel()
+    timeoutTask = nil
+  }
+
+  private func scheduleTimeout() {
+    cancelTimeout()
+    let ticket = timeoutTicket
+    timeoutTask = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(12))
+      guard !Task.isCancelled, ticket == timeoutTicket, case .loading = run.directories else { return }
+      loadingTimedOut = true
+      retrying = false
+      timeoutTask = nil
+    }
+  }
+
+  private func retryRead() {
+    loadingTimedOut = false
+    retrying = true
+    browse(pendingDirectory)
+    if case .loading = run.directories { scheduleTimeout() } else { retrying = false }
+  }
 
   private func browse(_ directory: G0Transport.RunProjectRef?) {
     withAnimation(Motion.animation(.page, reduceMotion: reduceMotion)) {
@@ -113,26 +144,29 @@ struct ProjectPickerSheet: View {
   private var readFailure: some View {
     EmptyState(title: ConnectionCopy.foldersUnreadable, detail: ConnectionCopy.foldersUnreadableDetail,
                symbol: "exclamationmark.triangle", action: .init(label: ConnectionCopy.readAgain, refresh: true,
-               busy: retrying, perform: {
-                 browse(pendingDirectory)
-                 if case .loading = run.directories { retrying = true }
-               })).frame(minHeight: 290)
+               busy: retrying && !loadingTimedOut, perform: retryRead)).frame(minHeight: 290)
   }
 
   var body: some View {
-    SelectionSheet(title: ConnectionCopy.chooseFolderTitle, subtitle: ConnectionCopy.chooseFolderSubtitle, onRefresh: {
+    SelectionSheet(title: ConnectionCopy.chooseFolderTitle, subtitle: ConnectionCopy.chooseFolderSubtitle,
+                   refreshLabel: ConnectionCopy.refreshFolders, onRefresh: {
       if case let .loaded(listing) = run.directories { browse(listing.current) }
-      else if !retrying { browse(nil) }
+      else if !retrying { retryRead() }
     }) {
       switch run.directories {
       case .idle:
         // `.idle` means nothing was requested yet: open the sheet and start the
         // first read. Rendering the placeholder without issuing a request left the
         // list on "读取文件夹…" forever.
-        readingPlaceholder
-          .task { if case .idle = run.directories { run.loadDirectories() } }
+        if hostUnverified {
+          readFailure
+            .task { if case .idle = run.directories { run.loadDirectories() } }
+        } else {
+          readingPlaceholder
+            .task { if case .idle = run.directories { run.loadDirectories() } }
+        }
       case .loading:
-        if retrying { readFailure } else { readingPlaceholder }
+        if retrying || loadingTimedOut || hostUnverified { readFailure } else { readingPlaceholder }
       case let .loaded(listing):
         VStack(alignment: .leading, spacing: 0) {
           if let current = listing.current {
@@ -196,8 +230,19 @@ struct ProjectPickerSheet: View {
         readFailure
       }
     }
+    .onAppear {
+      // A preloaded request may already be in flight before the sheet opens.
+      if case .loading = run.directories { scheduleTimeout() }
+    }
+    .onDisappear { cancelTimeout() }
     .onChange(of: run.directories) { _, state in
-      if case .loading = state {} else { retrying = false }
+      if case .loading = state {
+        scheduleTimeout()
+      } else {
+        cancelTimeout()
+        retrying = false
+        loadingTimedOut = false
+      }
     }
   }
 }
@@ -225,14 +270,41 @@ struct ProviderPickerSheet: View {
   @Environment(\.dismiss) private var dismiss
   let onChoose: (G0Transport.RunProviderRef) -> Void
   @State private var retrying = false
+  @State private var loadingTimedOut = false
+  @State private var timeoutTicket = 0
+  @State private var timeoutTask: Task<Void, Never>?
+
+  private var hostUnverified: Bool { !run.hasConnection || run.reachable == false }
+
+  private func cancelTimeout() {
+    timeoutTicket += 1
+    timeoutTask?.cancel()
+    timeoutTask = nil
+  }
+
+  private func scheduleTimeout() {
+    cancelTimeout()
+    let ticket = timeoutTicket
+    timeoutTask = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(12))
+      guard !Task.isCancelled, ticket == timeoutTicket, case .loading = run.providers else { return }
+      loadingTimedOut = true
+      retrying = false
+      timeoutTask = nil
+    }
+  }
+
+  private func retryRead() {
+    loadingTimedOut = false
+    retrying = true
+    run.loadProviders(force: true)
+    if case .loading = run.providers { scheduleTimeout() } else { retrying = false }
+  }
 
   private var readFailure: some View {
     EmptyState(title: ConnectionCopy.providersUnreadable, detail: ConnectionCopy.providersUnreadableDetail,
                symbol: "exclamationmark.triangle", action: .init(label: ConnectionCopy.refreshProviders, refresh: true,
-               busy: retrying, perform: {
-                 run.loadProviders(force: true)
-                 if case .loading = run.providers { retrying = true }
-               })).frame(minHeight: 224)
+               busy: retrying && !loadingTimedOut, perform: retryRead)).frame(minHeight: 224)
   }
 
   private var readingPlaceholder: some View {
@@ -241,13 +313,19 @@ struct ProviderPickerSheet: View {
 
   var body: some View {
     SelectionSheet(title: ConnectionCopy.chooseProviderTitle, subtitle: ConnectionCopy.chooseProviderSubtitle,
-                   onRefresh: { if !retrying { run.loadProviders(force: true) } }) {
+                   refreshLabel: ConnectionCopy.refreshProviders,
+                   onRefresh: { if !retrying { retryRead() } }) {
       switch run.providers {
       case .idle:
-        readingPlaceholder
-          .task { if case .idle = run.providers { run.loadProviders() } }
+        if hostUnverified {
+          readFailure
+            .task { if case .idle = run.providers { run.loadProviders() } }
+        } else {
+          readingPlaceholder
+            .task { if case .idle = run.providers { run.loadProviders() } }
+        }
       case .loading:
-        if retrying { readFailure } else { readingPlaceholder }
+        if retrying || loadingTimedOut || hostUnverified { readFailure } else { readingPlaceholder }
       case let .loaded(list):
         VStack(spacing: 0) {
           ForEach(list, id: \.selectionId) { ref in
@@ -261,13 +339,25 @@ struct ProviderPickerSheet: View {
         }
       case .empty:
         EmptyState(title: ConnectionCopy.noProviders, detail: ConnectionCopy.noProvidersDetail, symbol: Symbol.agent,
-                   action: .init(label: ConnectionCopy.refreshProviders, refresh: true, perform: { run.loadProviders(force: true) }))
+                   action: .init(label: ConnectionCopy.refreshProviders, refresh: true,
+                                busy: retrying && !loadingTimedOut, perform: retryRead))
       case .failed:
         readFailure
       }
     }
+    .onAppear {
+      // A preloaded request may already be in flight before the sheet opens.
+      if case .loading = run.providers { scheduleTimeout() }
+    }
+    .onDisappear { cancelTimeout() }
     .onChange(of: run.providers) { _, state in
-      if case .loading = state {} else { retrying = false }
+      if case .loading = state {
+        scheduleTimeout()
+      } else {
+        cancelTimeout()
+        retrying = false
+        loadingTimedOut = false
+      }
     }
   }
 }

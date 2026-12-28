@@ -47,6 +47,11 @@ export interface AuthorityTrustBaselineStore {
   delete(runId: string): void
 }
 
+export interface TrustPreparation {
+  persist?: boolean | 'required'
+  capture?: boolean
+}
+
 type PreparedBaseline =
   | ({ available: true } & PreparedTrustEntry)
   | {
@@ -126,19 +131,23 @@ function environmentSignature(env: NodeJS.ProcessEnv): string {
 export class AuthorityMcpTrustGate {
   readonly #contextCache = new Map<string, CachedTrustSnapshot>()
   readonly #prepared = new Map<string, PreparedBaseline>()
+  readonly #local = new Map<string, PreparedBaseline>()
   readonly #buildSnapshot: typeof buildMcpExecutionSnapshot
   readonly #getEnv: () => NodeJS.ProcessEnv
   readonly #store?: AuthorityTrustBaselineStore
+  readonly #onLocalBaseline?: (runId: string, present: boolean) => void
   #rehashCount = 0
 
   constructor(options?: {
     buildSnapshot?: typeof buildMcpExecutionSnapshot
     getEnv?: () => NodeJS.ProcessEnv
     baselineStore?: AuthorityTrustBaselineStore
+    onLocalBaseline?: (runId: string, present: boolean) => void
   }) {
     this.#buildSnapshot = options?.buildSnapshot ?? buildMcpExecutionSnapshot
     this.#getEnv = options?.getEnv ?? shellEnv
     this.#store = options?.baselineStore
+    this.#onLocalBaseline = options?.onLocalBaseline
     if (!options?.getEnv) void warmShellEnv()
   }
 
@@ -200,7 +209,21 @@ export class AuthorityMcpTrustGate {
     }
   }
 
-  #remember(runId: string, baseline: PreparedBaseline): void {
+  #clearLocal(runId: string): boolean {
+    if (!this.#local.delete(runId)) return false
+    try { this.#onLocalBaseline?.(runId, false) } catch { /* observers must not break trust decisions */ }
+    return true
+  }
+
+  #remember(runId: string, baseline: PreparedBaseline, durable: boolean): void {
+    if (!durable) {
+      this.#prepared.delete(runId)
+      this.#clearLocal(runId)
+      this.#local.set(runId, baseline)
+      try { this.#onLocalBaseline?.(runId, true) } catch { /* observers must not break trust decisions */ }
+      return
+    }
+    this.#clearLocal(runId)
     this.#prepared.delete(runId)
     this.#prepared.set(runId, baseline)
     while (this.#prepared.size > MAX_PREPARED_ENTRIES) {
@@ -208,6 +231,18 @@ export class AuthorityMcpTrustGate {
       if (oldest === undefined) break
       this.#prepared.delete(oldest)
     }
+  }
+
+  hasLocalBaseline(runId: string): boolean {
+    return this.#local.has(runId)
+  }
+
+  #lookup(runId: string): PreparedBaseline | undefined {
+    return this.#local.get(runId) ?? this.#prepared.get(runId)
+  }
+
+  #has(runId: string): boolean {
+    return this.#local.has(runId) || this.#prepared.has(runId)
   }
 
   #readStored(runId: string): { found: true; baseline: PreparedBaseline } | { found: false } {
@@ -237,8 +272,7 @@ export class AuthorityMcpTrustGate {
     return stored.found ? stored.baseline : undefined
   }
 
-  #persist(runId: string, baseline: PreparedBaseline): boolean {
-    if (!this.#store) return false
+  #persist(runId: string, baseline: PreparedBaseline, required = false): boolean {
     const record: AuthorityTrustBaselineRecord = baseline.available
       ? {
           available: true,
@@ -247,12 +281,20 @@ export class AuthorityMcpTrustGate {
           fingerprint: baseline.fingerprint
         }
       : { available: false, providerId: baseline.providerId, cwd: baseline.cwd }
-    return this.#store.save(runId, record) !== false
+    try {
+      const saved = !!this.#store && this.#store.save(runId, record) !== false
+      if (required && !saved) throw new Error('trust_baseline_not_persisted')
+      return saved
+    } catch (error) {
+      if (required) throw error
+      // The in-memory baseline still guards this process; without persistence a restart fails closed.
+      return false
+    }
   }
 
-  #rememberPersisted(runId: string, baseline: PreparedBaseline): void {
-    this.#persist(runId, baseline)
-    this.#remember(runId, baseline)
+  #rememberPersisted(runId: string, baseline: PreparedBaseline, required = false): void {
+    const durable = this.#persist(runId, baseline, required)
+    this.#remember(runId, baseline, durable)
   }
 
   /**
@@ -288,14 +330,16 @@ export class AuthorityMcpTrustGate {
     runId: string,
     provider: string | null | undefined,
     cwd: string | null | undefined,
-    options?: { persist?: boolean; capture?: boolean }
+    options?: TrustPreparation
   ): void | (() => void) {
     const providerId = (provider ?? '') as ProviderId
     if (!cwd || !TRUST_GATE_PROVIDERS.has(providerId)) return
-    if (this.#prepared.has(runId)) return
+    const required = options?.persist === 'required'
+    if (required && this.#local.has(runId)) throw new Error('trust_baseline_not_persisted')
+    if (this.#has(runId)) return
     const stored = this.#readStored(runId)
     if (stored.found) {
-      this.#remember(runId, stored.baseline)
+      this.#remember(runId, stored.baseline, true)
       return
     }
     if (options?.capture === false) return
@@ -305,11 +349,12 @@ export class AuthorityMcpTrustGate {
     const baseline = resolved.ok
       ? this.#baselineFromSnapshot(resolved.entry)
       : { available: false as const, providerId, cwd: canonicalCwd, detail: resolved.detail }
-    if (persisted) this.#rememberPersisted(runId, baseline)
-    else this.#remember(runId, baseline)
+    if (persisted) this.#rememberPersisted(runId, baseline, required)
+    else this.#remember(runId, baseline, false)
     return () => {
-      if (this.#prepared.get(runId) !== baseline) return
-      this.#prepared.delete(runId)
+      if (this.#local.get(runId) !== baseline && this.#prepared.get(runId) !== baseline) return
+      if (this.#local.get(runId) === baseline) this.#clearLocal(runId)
+      if (this.#prepared.get(runId) === baseline) this.#prepared.delete(runId)
       if (!persisted) return
       try {
         this.#store?.delete(runId)
@@ -323,15 +368,92 @@ export class AuthorityMcpTrustGate {
     runId: string,
     provider: string | null | undefined,
     cwd: string | null | undefined,
-    options?: { persist?: boolean; capture?: boolean }
+    options?: TrustPreparation
   ): void | (() => void) {
     return this.prepare(runId, provider, cwd, options)
   }
 
+  /**
+   * A background wake continues an already authorized run, so it proves that run's baseline
+   * instead of capturing a fresh snapshot of the current config. Missing, corrupt or mismatched
+   * source baselines become an unavailable marker: the wake fails closed and can never capture a
+   * later snapshot as if it were user authorization.
+   */
+  #copyBaseline(
+    targetRunId: string,
+    baseline: PreparedBaseline,
+    persist: boolean
+  ): () => void {
+    const durable = persist && this.#persist(targetRunId, baseline)
+    this.#remember(targetRunId, baseline, durable)
+    return () => {
+      if (this.#local.get(targetRunId) !== baseline && this.#prepared.get(targetRunId) !== baseline) return
+      if (this.#local.get(targetRunId) === baseline) this.#clearLocal(targetRunId)
+      if (this.#prepared.get(targetRunId) === baseline) this.#prepared.delete(targetRunId)
+      try {
+        this.#store?.delete(targetRunId)
+      } catch {
+        // The entry was created by this copy; a failed delete still fails closed.
+      }
+    }
+  }
+
+  copyAuthorizationBaseline(
+    sourceRunId: string,
+    targetRunId: string,
+    provider: string | null | undefined,
+    cwd: string | null | undefined
+  ): void | (() => void) {
+    const providerId = (provider ?? '') as ProviderId
+    if (!cwd || !TRUST_GATE_PROVIDERS.has(providerId)) return
+    if (this.#prepared.has(targetRunId) || this.#readStored(targetRunId).found) return
+    const canonicalCwd = canonicalizeCwd(cwd)
+    const sourceLocal = this.#local.has(sourceRunId)
+    const existingLocal = this.#local.get(targetRunId)
+    if (existingLocal) {
+      // A previous copy may have failed to persist; retry only when the authorization source is
+      // itself durable, and never replace the baseline already copied for this wake.
+      return this.#copyBaseline(targetRunId, existingLocal, !sourceLocal)
+    }
+    const source = this.#lookup(sourceRunId) ?? this.#loadStored(sourceRunId)
+    // A process-local authorization baseline cannot become durable by being copied to a wake.
+    const persist = !sourceLocal
+    if (!source) {
+      return this.#copyBaseline(targetRunId, {
+        available: false,
+        providerId,
+        cwd: canonicalCwd,
+        detail: '无法证明授权时的 MCP 信任基线，已拒绝执行'
+      }, persist)
+    }
+    if (source.providerId !== providerId || source.cwd !== canonicalCwd) {
+      return this.#copyBaseline(targetRunId, {
+        available: false,
+        providerId,
+        cwd: canonicalCwd,
+        detail: 'MCP 信任基线与本次运行的身份不一致，已拒绝执行'
+      }, persist)
+    }
+    const copied: PreparedBaseline = source.available
+      ? {
+          available: true,
+          providerId: source.providerId,
+          cwd: source.cwd,
+          fingerprint: source.fingerprint
+        }
+      : { ...source }
+    return this.#copyBaseline(targetRunId, copied, persist)
+  }
+
+  /**
+   * Availability check for a wake batch: true when this ref's authorization baseline can be
+   * verified for the wake identity. Fingerprint drift is left to `verify` so one changed config
+   * still rejects the whole run; providers outside the gate are never filtered.
+   */
   hasAuthorizationBaseline(runId: string, provider: string | null | undefined, cwd: string | null | undefined): boolean {
     const providerId = (provider ?? '') as ProviderId
     if (!cwd || !TRUST_GATE_PROVIDERS.has(providerId)) return true
-    const prepared = this.#prepared.get(runId) ?? this.#loadStored(runId)
+    const prepared = this.#lookup(runId) ?? this.#loadStored(runId)
     if (!prepared || !prepared.available) return false
     return prepared.providerId === providerId && prepared.cwd === canonicalizeCwd(cwd)
   }
@@ -343,7 +465,7 @@ export class AuthorityMcpTrustGate {
     canonicalCwd: string,
     requireBaseline = false
   ): { ok: true } | { ok: false; detail: string } {
-    const prepared = this.#prepared.get(runId) ?? this.#loadStored(runId)
+    const prepared = this.#lookup(runId) ?? this.#loadStored(runId)
     if (prepared && !prepared.available) {
       if (prepared.authorizationErrors) {
         // Keep reporting the concrete current errors while they are still present, like before the
@@ -382,7 +504,7 @@ export class AuthorityMcpTrustGate {
     if (!cwd || !TRUST_GATE_PROVIDERS.has(providerId)) return { ok: true }
     const canonicalCwd = canonicalizeCwd(cwd)
     const requireBaseline = options?.requireBaseline === true
-    if (requireBaseline || this.#prepared.has(runId) || this.#readStored(runId).found) {
+    if (requireBaseline || this.#has(runId) || this.#readStored(runId).found) {
       return this.#verifyPrepared(runId, providerId, canonicalCwd, requireBaseline)
     }
     const resolved = this.#resolveOrBuild(providerId, canonicalCwd)
@@ -415,6 +537,7 @@ export class AuthorityMcpTrustGate {
   }
 
   delete(runId: string): void {
+    this.#clearLocal(runId)
     this.#prepared.delete(runId)
     try {
       this.#store?.delete(runId)

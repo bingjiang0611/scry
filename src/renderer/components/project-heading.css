@@ -1,0 +1,36 @@
+.sb-proj-row:has(.sb-proj-toggle) {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: center;
+}
+.sb-proj-row .sb-proj-toggle + .sb-proj-head {
+  min-width: 0;
+  padding-left: 4px;
+  gap: 4px;
+}
+.sb-proj-toggle + .sb-proj-head:disabled {
+  cursor: default;
+}
+.sb-proj-toggle + .sb-proj-head .pname {
+  min-width: 0;
+}
+.sb-proj-error {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.sb-remote-proj .sb-proj-row:has(.sb-proj-toggle) {
+  container-type: inline-size;
+}
+.sb-remote-proj .sb-proj-toggle + .sb-proj-head .sb-project-folder {
+  display: none;
+}
+.sb-remote-proj .sb-proj-toggle + .sb-proj-head .sb-host-tag {
+  /* Size against the stable row, reserving the arrow, actions and a readable name. */
+  max-width: clamp(56px, 100cqi - 128px, 88px);
+  padding-inline: 4px;
+}
+@container (max-width: 204px) {
+  .sb-remote-proj .sb-proj-row:is(:hover, :focus-within, .active) .sb-proj-count {
+    display: none;
+  }
+}

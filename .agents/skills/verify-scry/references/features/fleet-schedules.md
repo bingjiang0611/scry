@@ -4,7 +4,8 @@
 
 - 定时计划：列表、创建、编辑（触发、工作区、模型、权限上限、依赖）、暂停/恢复、删除；计划带 revision，写操作按 `clientRequestId` 幂等。
 - 触发方式：一次（`once`）、固定间隔（`interval`，最小 1 秒）、五字段 cron（带时区）；恢复或改触发后从当前时间重新计算下次运行，不补跑错过的触发。
-- 手机和桌面在保存或恢复计划时就会检查首选和备用模型所需权限。当前桌面端使用默认权限，Pi 需要完全访问。手机权限来自配对主机，不能改写桌面计划的授权。
+- 定时任务与对话共用 Provider 列表。Rotom 和 Pi 各走自己的默认 Profile，额度不可读时不猜。当前授权不支持的档位不能启动会话，也不能自行升级为完全访问。
+- 手机和桌面在保存或恢复计划时就会检查首选和备用模型所需权限。当前桌面端使用默认权限，Pi 和 Rotom 需要完全访问。手机权限来自配对主机，不能改写桌面计划的授权。
 - 手动运行与历史：按计划运行、查看结果、刷新进度或明确停止。操作被受理时仍显示运行中，主机确认终态后再显示结束或已停止。结果未知时不自动重发。 旧计划因模型权限不符被明确拒绝时，直接提示更换模型。只有结果没确认时才提示刷新历史。
 - 通知中心：会话内通知列表、未读计数和标记已读；通知归档在删除计划后仍可读取。
 - iOS：ScryRemote 的 Fleet 列表、编辑器、历史、会话与通知界面，以及 APNs 推送注册（Swift 侧已接线，推送服务端与路由未在本轮集成验证）。
@@ -35,6 +36,7 @@
 - 真实 host 单元测试（Node 24）：`src/daemon/host-process-fleet-real.test.ts` 经 `createDaemonHostProcess`、真实 SQLite/orchestrator/outbox 与 smoke Provider，在隔离实例里先验证 `machine.list`、`schedule.create` 落库和重启 daemon 后 `schedule.list` 仍可读；再验证到时触发的 `once` 计划 dispatch 到 Provider、Provider 失败记为失败、重启后不重复投递，并核对 `session.read` 读回用户提示与精确助手正文（不含工具结果/凭据）、重启后仍可读。对未归档正文的旧会话，`session.read` 只返回预览，不重复拼接 prompt。
 - 定时 MCP 通知（Node 24）：`src/daemon/host-process-fleet-mcp.test.ts` 经真实 daemon 内置 `scry_mcp` 端点验证计划运行成功调用 `scry_schedule_notify` 且只记一条通知；普通会话、非 `agent` 通知策略及停止运行后的凭据均被拒绝。
 - 运行 `src/daemon/fleet-trust.test.ts`。让信任记录写入失败，检查执行记录一起回滚。用同一请求恢复，修改工作区配置后重启，原执行必须被拒绝。
+- 在 `fleet-host-adapter.test.ts` 和 `fleet-runtime.test.ts` 核对 Pi 和 Rotom 的首轮会话。只有执行机能在已授权工作区查询默认 Profile。确认上游唯一后才可建档并发出一次首轮请求。上游重名、不可用或认证占用时拒绝启动，重试沿用原选择。
 - 渲染层：`npx vitest run src/renderer/fleet-form.test.ts src/renderer/fleet-store.test.ts src/renderer/components/FleetView.test.tsx --maxWorkers=1`。 测试中重置状态后再返回旧请求，核对新会话列表、详情和入口仍保留。
 - 机器配对 CLI：`scry-host fleet-pair/join/approve/status/forget`（见 `docs/agent/fleet-peer-pairing.md`）；测试里若 shell 带 `SCRY_HOST_CHILD` 需先 `env -u SCRY_HOST_CHILD -u SCRY_DAEMON_LAUNCHED_BY -u SCRY_DAEMON_STARTED_BY`，否则 CLI 会按「Agent 子进程」拒绝执行。
 - 真实用户环境 App（未验收）：自动化 smoke 只覆盖隔离实例的未来计划管理；真实用户数据下的创建、执行、通知交互仍未验收。可用 `./bin/scry-dev app start --provider smoke --home empty` 启动 test 实例按侧栏路径手工核对。
@@ -49,6 +51,8 @@
 - 发起 Agent 的 Provider 和权限取自当前活动运行。创建、修改和手动运行时逐个核对首选和备用模型的实际权限效果。旧客户端缺少来源证明的跨机新建及续发请求应被拒绝。旧版计划只保留创建会话与权限档位，不能据此反推创建时的 Provider。 同身份重试已受理请求时，先核对回执。修改模型或删除计划不能触发重发。
 - 在一台目标机器上并发提交相同请求 ID。只有同一调用方、相同参数和权限可以共用结果。内容或权限不一致时立即报冲突，不能向目标发送第二份。
 - 暂停、删除不会停止已启动的运行。短暂休眠后跳过中间已过期的周期，正好到点的下一次保留。排队只保留最近一次，调度器自己推进计划后仍可启动，用户编辑过的计划不能用旧排队项执行新内容。
+- 用间隔和 cron 时钟验证长时间休眠后恰好到点的时段也只派发一次。跨机同步时，计划未到或分组不一致不得写入运行和触发记录。计划到达后重放同一条记录可生效。复用运行编号、触发编号都不能改写另一组的历史。定时触发须匹配时段，依赖触发按上游运行集合认定同一次成功，允许各机观察时间不同。
+- 三机中有一台暂未获准时，不能提前保存依赖它投票的计划或运行。补齐成员后，向任一方向同步均能取回先前完成的运行，旧请求的迟到响应不能跳过这次回读。
 - 在 `fleet-scheduler-core.test.ts` 和 `fleet-runtime.test.ts` 注入启动读库失败和重新设置定时器时的读取错误。核对首次失败可见，恢复后同一时刻只投递一次，停止服务时取消尚未完成的恢复。
 - 在自动恢复等待选机或远端回执时停机。尚未派发的计划应保留原版本，重启后只执行一次。已经派发的请求应保存真实回执，停机期间不能改投备用机器。
 - 双机恢复时，在选机和启动请求抵达前分别同步待执行、启动中记录。观察机不能提前推进计划。主机重启时仅等待已批准的首次自动连接，连接成功后在原迟到窗口内派发一次。确认离线或错过窗口都应明确失败。禁用远程时仍不发起连接。

@@ -67,7 +67,7 @@ extension RemoteRunStore {
     let unchanged = historyWindow == nil && rendered && cachedHistory?.key == key &&
       cachedHistory?.snapshot.fingerprint == snapshot.fingerprint
     cachedHistory = (key, snapshot, persisted)
-    historyWindow = nil; historyWindowKey = nil; piBackground = nil
+    historyWindow = nil; historyWindowKey = nil; historyBackground = nil
     // Digest identity avoids an O(transcript) comparison on every validation.
     if !unchanged {
       history = snapshot.turns.isEmpty ? .empty : .loaded(snapshot.turns)
@@ -136,7 +136,7 @@ extension RemoteRunStore {
           let saved = try await self.historyDisk.writeWindow(combined, key: key, epoch: epoch)
           if self.historyRequestGeneration == request, !saved { self.historyStorageNotice = "已读取历史超过手机缓存容量，本次仅保留在内存中。" }
         } catch {
-          if self.historyRequestGeneration == request { self.historyStorageNotice = "历史窗口保存失败：\(Self.describe(error))" }
+          if self.historyRequestGeneration == request { self.historyStorageNotice = Self.historyCacheWriteNotice("历史窗口保存失败", error: error) }
         }
       } catch {
         guard !Task.isCancelled, self.isCurrent(requestGeneration, identity: identity),
@@ -157,7 +157,7 @@ extension RemoteRunStore {
     historyTask?.cancel()
     historyTask = nil
     cachedHistory = nil
-    historyWindow = nil; historyWindowKey = nil; piBackground = nil
+    historyWindow = nil; historyWindowKey = nil; historyBackground = nil
     history = .idle; historyPreview = .idle; historyPreviewKey = nil; historySyncing = false; historyFromCache = false
     historyFetchedAt = nil; historyProgress = nil; historyRefreshError = nil; historyStorageNotice = nil
     try await historyDisk.clear()

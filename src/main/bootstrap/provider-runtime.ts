@@ -11,10 +11,13 @@ import type { PiAgentProfile } from '../pi-agent-profiles'
 import type { SessionLifecycleObserver } from '../providers/session-pool-policy'
 import type { ProviderBackgroundLostRecord } from '../../host-runtime/provider-sessions/session-registry'
 import { PiRunDiagnostics } from '../providers/pi-run-diagnostics'
+import { isRotomLauncher } from '../providers/pi-runtime'
+import { createPiProfileRuntime } from './pi-profiles'
+import { isLegacyRotomReadProfile } from '../legacy-rotom-binding'
 
 /** C1: what the Pi pool reports; the daemon records it next to the Antigravity sessions. */
 export interface PiSessionObserver {
-  onOpened?: (key: string, provider: 'pi', at: number) => void
+  onOpened?: (key: string, provider: 'pi' | 'rotom', at: number) => void
   onNativeSessionId?: (key: string, nativeSessionId: string) => void
   onReleased?: (key: string, reason: string, at: number, generation?: number, orchestrationKey?: string) => void
   onBackgroundLost?: (record: ProviderBackgroundLostRecord) => void
@@ -39,8 +42,10 @@ export function createProviderRuntime(deps: {
   isPackaged: boolean
   listPiProfiles: () => Promise<PiAgentProfile[]>
   resolvePiProfile: (id: string) => Promise<PiAgentProfile | undefined>
+  listRotomProfiles?: () => Promise<PiAgentProfile[]>
+  resolveRotomProfile?: (id: string) => Promise<PiAgentProfile | undefined>
 }) {
-  const { homeDir, userDataDir, appPath, resourcesPath, appVersion, isPackaged, listPiProfiles, resolvePiProfile } = deps
+  const { homeDir, userDataDir, appPath, resourcesPath, appVersion, isPackaged, listPiProfiles, resolvePiProfile, listRotomProfiles, resolveRotomProfile } = deps
   // Crash recovery for private MCP config files (0600, same user only): an owner that died
   // mid-run never reached its cleanup. Off the startup path; only dead owners' files go.
   setTimeout(() => {
@@ -58,27 +63,37 @@ export function createProviderRuntime(deps: {
     process.env.ELECTRON_ENABLE_LOGGING === '1' &&
     process.argv.some((arg) => arg.startsWith('--remote-debugging-port='))) ||
     (process.env.SCRY_DAEMON_SMOKE_PROVIDER === '1' && process.env.SCRY_DAEMON_STATE_DIR !== undefined)
-  // Two explicit fixture sets: the historical conversation set stays Claude/Codex/Pi, and
-  // the side-chat set covers every shipped target so one acceptance run can drive all five.
-  // Nothing here changes the default: without the gate the list is Codex only.
+  // Side-chat checks exercise both products on the same RPC transport.
   const smokeProviderIds: SmokeFixtureProviderId[] = process.env.SCRY_ELECTRON_SMOKE_SIDE_CHAT === '1'
-    ? ['claude', 'codex', 'qoder', 'opencode', 'pi']
+    ? ['claude', 'codex', 'qoder', 'opencode', 'pi', 'rotom']
     : process.env.SCRY_ELECTRON_SMOKE_CONVERSATIONS === '1' ? ['codex', 'claude', 'pi'] : ['codex']
   const smokeDetectedAgents = smokeProviderIds.map(id => ({
-    id: id === 'pi' ? 'pi:0123456789abcdef' : id,
-    name: id === 'pi' ? 'Pi · Rotom Smoke Fixture' : `${id} Smoke Fixture`, bin: id, path: process.execPath
+    id: id === 'pi' ? 'pi:0123456789abcdef' : id === 'rotom' ? 'rotom:default' : id,
+    name: `${id === 'pi' ? 'Pi' : id === 'rotom' ? 'Rotom' : id} Smoke Fixture`, bin: id, path: process.execPath
   }))
   const providerSessions = deps.providerSessions ?? new ProviderSessionHost<AntigravityProcessSession>({
     provider: 'antigravity',
     resumable: providerResumesSession('antigravity')
   })
+  const disabledProviders = parseDisabledProviders(process.env.SCRY_DISABLED_PROVIDERS)
   const builtInProviderAdapters = smokeProviderEnabled ? smokeProviderIds.map((id) => createSmokeProviderAdapter(id)) : createBuiltInProviderAdapters(
     homeDir,
     join(userDataDir, 'codex-home-v1'),
     join(userDataDir, 'provider-auth', 'opencode'),
     join(userDataDir, 'provider-state', 'opencode-v1'),
     {
-      listProfiles: listPiProfiles, resolveProfile: resolvePiProfile, diagnostics: piRunDiagnostics,
+      listProfiles: listPiProfiles, diagnostics: piRunDiagnostics,
+      // A legacy Pi binding can still name Rotom. Apply the launcher's policy to every
+      // executable facet while leaving the offline history and migration readers intact.
+      resolveProfile: async (id) => {
+        const profile = await resolvePiProfile(id)
+        if (profile && disabledProviders.has('rotom') && isRotomLauncher(profile)) {
+          throw new Error('Rotom 已通过 SCRY_DISABLED_PROVIDERS 禁用')
+        }
+        return profile
+      },
+      ...(listRotomProfiles ? { listRotomProfiles } : {}),
+      ...(resolveRotomProfile ? { resolveRotomProfile } : {}),
       historyExtensionPath: join(isPackaged ? resourcesPath : join(appPath, 'resources'), 'scry-history', 'pi-history-reader.mjs'),
       bridgeExtensionPath: join(isPackaged ? resourcesPath : join(appPath, 'resources'), 'pi-bridge', 'pi-bridge.mjs'),
       ...(deps.piSessions ? { sessions: deps.piSessions } : {})
@@ -103,9 +118,16 @@ export function createProviderRuntime(deps: {
   const providerRegistry = new ProviderRegistry(
     builtInProviderAdapters,
     {
-      disabledProviders: parseDisabledProviders(process.env.SCRY_DISABLED_PROVIDERS),
+      disabledProviders,
       runControlsEnabled: process.env.SCRY_RUN_CONTROLS?.trim() !== '0',
-      compatibility: (providerId, version) => providerCompatibility.advisory(providerId, version)
+      compatibility: (providerId, version) => providerCompatibility.advisory(providerId, version),
+      isLegacyRotomProfile: (agentProfileId) => {
+        const profiles = createPiProfileRuntime({ userDataDir })
+        return isLegacyRotomReadProfile(agentProfileId, async (id) => {
+          const profile = await profiles.resolveLegacyRotomProfile(id)
+          return profile ? { id: profile.id } : undefined
+        })
+      }
     }
   )
 

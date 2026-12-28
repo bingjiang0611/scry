@@ -1,9 +1,16 @@
 import type { EventSink } from './event-sink'
 import { mapRunRow } from './projection-mappers'
-import type { RunProjectionRow } from './types'
+import { isDelegationNotice } from './run-metadata'
+import { PROMPT_PREVIEW_MAX_CHARS, type RunProjectionRow } from './types'
 
 const SUBSCRIBE_ACTIVE_RUN_RETENTION_MS = 24 * 60 * 60 * 1000
 const SUBSCRIBE_TERMINAL_RUN_SNAPSHOT_LIMIT = 256
+
+export function subscribedRunPreview(run: RunProjectionRow, scope: 'local' | 'remote') {
+  if (scope === 'local') return { promptPreview: run.promptPreview }
+  if (isDelegationNotice(run)) return { promptPreview: null, delegationNotice: true as const }
+  return { promptPreview: run.promptPreview?.slice(0, PROMPT_PREVIEW_MAX_CHARS) ?? null }
+}
 
 export function readSubscribedRuns(sink: EventSink, now: number, tracked?: string[]): RunProjectionRow[] {
   if (tracked) return tracked.flatMap(id => {

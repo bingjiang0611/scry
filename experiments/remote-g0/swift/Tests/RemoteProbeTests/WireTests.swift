@@ -184,16 +184,36 @@ final class WireTests: XCTestCase {
     let selected = RelayPathSignature.make(
       status: "satisfied", isExpensive: true, isConstrained: false,
       supportsDNS: true, supportsIPv4: true, supportsIPv6: false,
-      usedInterfaceTypes: ["cellular"]
+      usedInterfaceTypes: ["cellular"], localAddresses: ["10.0.0.2"]
     )
-    XCTAssertEqual(selected, "status=satisfied|expensive=true|constrained=false|dns=true|ipv4=true|ipv6=false|interfaces=cellular")
+    XCTAssertEqual(selected, "status=satisfied|expensive=true|constrained=false|dns=true|ipv4=true|ipv6=false|interfaces=cellular|addresses=10.0.0.2")
     XCTAssertFalse(selected.contains("wifi"), "Available Wi-Fi must not masquerade as the selected route")
     let changed = RelayPathSignature.make(
       status: "satisfied", isExpensive: false, isConstrained: false,
       supportsDNS: true, supportsIPv4: true, supportsIPv6: false,
-      usedInterfaceTypes: ["wifi"]
+      usedInterfaceTypes: ["wifi"], localAddresses: ["10.0.0.2"]
     )
     XCTAssertNotEqual(selected, changed)
+  }
+
+  func testRelayPathSignatureChangesAcrossWiFiNetworksWithDifferentLocalAddresses() {
+    let first = RelayPathSignature.make(
+      status: "satisfied", isExpensive: false, isConstrained: false,
+      supportsDNS: true, supportsIPv4: true, supportsIPv6: true,
+      usedInterfaceTypes: ["wifi"], localAddresses: ["192.168.1.23", "fe80::1"]
+    )
+    let second = RelayPathSignature.make(
+      status: "satisfied", isExpensive: false, isConstrained: false,
+      supportsDNS: true, supportsIPv4: true, supportsIPv6: true,
+      usedInterfaceTypes: ["wifi"], localAddresses: ["192.168.50.8", "fe80::2"]
+    )
+    let reordered = RelayPathSignature.make(
+      status: "satisfied", isExpensive: false, isConstrained: false,
+      supportsDNS: true, supportsIPv4: true, supportsIPv6: true,
+      usedInterfaceTypes: ["wifi"], localAddresses: ["fe80::1", "192.168.1.23"]
+    )
+    XCTAssertNotEqual(first, second, "Same interface type on a different Wi-Fi network must change the path signature")
+    XCTAssertEqual(first, reordered, "Address order alone must not look like a network change")
   }
 
   func testExecutionTargetDiscoveryRejectsUnsupportedOrMalformedCatalogs() throws {

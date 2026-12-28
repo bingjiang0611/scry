@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import { normalizeSessionTitle } from '../shared/session-title'
-import { isCommandId } from '../shared/runtime'
+import { isCommandId } from '../shared/runtime-input'
+import { isProviderId } from '../shared/runtime-types'
 import { isToolContentRef } from '../shared/tool-content'
 export type { NativeSessionScope } from './conversation-ownership'
 export { checkNativeOwners, nativeOwnerKey } from './conversation-ownership'
@@ -23,6 +24,7 @@ export {
   MAX_SIDE_CHAT_SNAPSHOT_BYTES,
   MAX_SIDE_CHAT_SNAPSHOT_ITEMS,
   MAX_SIDE_CHAT_TITLE_LENGTH,
+  SIDE_CHAT_ROUTING_LIMITS,
   sideChatInitialTarget,
   sideChatOrigin,
   sideChatSource
@@ -30,7 +32,6 @@ export {
 
 export const conversationIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i
 export const hashPattern = /^[a-f0-9]{64}$/
-export const conversationProviderIds = new Set(['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity'])
 const outcomes = new Set(['completed', 'failed', 'cancelled', 'interrupted'])
 
 export function requireValue(condition: unknown, message: string): asserts condition {
@@ -45,7 +46,7 @@ export function text(value: unknown): value is string {
 }
 export function target(value: unknown): asserts value is ConversationTarget {
   const data = object(value)
-  requireValue(typeof data.providerId === 'string' && conversationProviderIds.has(data.providerId), '对话 Provider 无效')
+  requireValue(isProviderId(data.providerId), '对话 Provider 无效')
   requireValue(data.agentProfileId === undefined || text(data.agentProfileId), '对话 Profile 无效')
   requireValue(text(data.continuationKey), '缺少原生接续兼容身份')
 }
@@ -78,6 +79,10 @@ export function decodeConversation(value: unknown): Conversation {
   const data = object(value)
   requireValue(data.version === 1 && typeof data.id === 'string' && conversationIdPattern.test(data.id), '对话版本或 ID 无效')
   requireValue(typeof data.cwd === 'string' && isAbsolute(data.cwd), '对话工作区必须是绝对路径')
+  if (data.projectMain !== undefined) {
+    requireValue(data.projectMain === true && data.sideChat === undefined && data.delegation === undefined &&
+      data.fork === undefined && data.adoptionFingerprint === undefined, '项目主对话身份无效')
+  }
   requireValue(Number.isSafeInteger(data.revision) && Number(data.revision) >= 0, '对话 revision 无效')
   if (data.title !== undefined) requireValue(normalizeSessionTitle(data.title) === data.title, '对话名称无效')
   for (const field of ['pinnedAt', 'archivedAt']) requireValue(data[field] === undefined || (Number.isSafeInteger(data[field]) && Number(data[field]) > 0), '对话元数据时间无效')
@@ -104,12 +109,16 @@ export function decodeConversation(value: unknown): Conversation {
     requireValue(binding.nativeSessionId === undefined || text(binding.nativeSessionId), '原生会话 ID 无效')
     requireValue(binding.historyOnly === undefined || (binding.historyOnly === true && data.fork !== undefined && binding.nativeSessionId === undefined && text(binding.retiredReason)), '只读历史绑定无效')
     requireValue(binding.retiredReason === undefined || (text(binding.retiredReason) && (text(binding.nativeSessionId) || binding.historyOnly === true)), '弃用原生绑定缺少身份或原因')
+    requireValue(binding.migratedFrom === undefined || (text(binding.migratedFrom) && binding.migratedFrom !== binding.id), '迁移来源绑定无效')
     if (binding.nativeSessionId !== undefined && binding.retiredReason === undefined) {
       const identity = JSON.stringify([binding.providerId, binding.agentProfileId ?? null, binding.continuationKey])
       requireValue(!activeTargets.has(identity), '同一接续身份存在多个未弃用的原生绑定')
       activeTargets.add(identity)
     }
     bindings.set(binding.id, raw as ConversationBinding)
+  }
+  for (const binding of bindings.values()) {
+    requireValue(binding.migratedFrom === undefined || bindings.has(binding.migratedFrom), '迁移来源绑定不存在')
   }
   if (data.adoptionFingerprint !== undefined) {
     const original = data.bindings[0] as ConversationBinding | undefined
@@ -162,6 +171,7 @@ export function decodeConversation(value: unknown): Conversation {
     if (turn.origin === 'imported') {
       items(turn.nativeItems)
       requireValue(data.sideChat === undefined, '侧聊不能包含导入的执行轮次')
+      requireValue(data.projectMain === undefined, '项目主对话不能包含导入的执行轮次')
       requireValue(turn.uncertainReason === undefined || text(turn.uncertainReason), '导入轮次的不确定说明无效')
       requireValue(turn.uncertainReason === undefined || turn.nativeItems.length === 0, '不确定轮次不能声称原生覆盖')
       requireValue((binding.nativeSessionId !== undefined && subset(turn.nativeItems, turn.items)) || (binding.historyOnly === true && turn.nativeItems.length === 0), '导入轮次的原生覆盖无效')
@@ -214,6 +224,17 @@ export function decodeConversation(value: unknown): Conversation {
     }
   }
   requireValue(!projections.size, 'Steer 投影缺少归档轮次')
+  if (data.delegation !== undefined) {
+    const delegation = object(data.delegation)
+    requireValue(typeof delegation.taskId === 'string' && conversationIdPattern.test(delegation.taskId), '委派任务 ID 无效')
+    requireValue(typeof delegation.parentSessionKey === 'string' && delegation.parentSessionKey.length > 0 && delegation.parentSessionKey.length <= 512, '委派父会话无效')
+    requireValue(typeof delegation.parentRunId === 'string' && delegation.parentRunId.length > 0 && delegation.parentRunId.length <= 512, '委派父运行无效')
+    requireValue(typeof delegation.commandId === 'string' && isCommandId(delegation.commandId), '委派命令无效')
+    requireValue(typeof delegation.intentHash === 'string' && hashPattern.test(delegation.intentHash), '委派意图摘要无效')
+    requireValue(isProviderId(delegation.providerId), '委派 Provider 无效')
+    requireValue(delegation.agentProfileId === null || (typeof delegation.agentProfileId === 'string' && delegation.agentProfileId.length > 0 && delegation.agentProfileId.length <= 160), '委派 Profile 无效')
+    requireValue(['default', 'auto_accept_edits', 'auto_review', 'full_access'].includes(String(delegation.permissionMode)), '委派权限档位无效')
+  }
   if (data.fork !== undefined) {
     const fork = object(data.fork)
     requireValue(typeof fork.commandId === 'string' && isCommandId(fork.commandId) && typeof fork.intentHash === 'string' && hashPattern.test(fork.intentHash), '分支命令无效')

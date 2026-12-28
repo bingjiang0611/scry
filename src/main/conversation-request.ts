@@ -3,10 +3,11 @@ import type {
   SideChatListRequest, SideChatPreviewOptions
 } from '../shared/conversation-api'
 import type { SideChatInitialTarget, SideChatSource } from '../shared/conversation'
-import { boundedControlValue, isAgentPermissionMode, isCommandId, isPiAgentProfileId, normalizeAgentAttachments, type AgentStartRequest } from '../shared/runtime'
-import { assertConversationItems, hashPattern, sideChatInitialTarget, sideChatSource } from './conversation-schema'
+import { boundedControlValue, isAgentPermissionMode, isCommandId, isPiAgentProfileId, isRotomAgentProfileId, normalizeAgentAttachments, runtimeProviderForProviderId, type AgentStartRequest, type RuntimeProvider } from '../shared/runtime'
+import { isProviderId, type ProviderId } from '../shared/provider'
+import { assertConversationItems, hashPattern, SIDE_CHAT_ROUTING_LIMITS, sideChatInitialTarget, sideChatSource } from './conversation-schema'
 
-export const targetFields = ['providerId', 'agentProfileId', 'model', 'effort', 'permissionMode']
+export const targetFields = ['providerId', 'agentProfileId', 'model', 'effort', 'permissionMode', 'runtimeProvider']
 
 export function requestObject(value: unknown, fields: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some((key) => !fields.includes(key))) {
@@ -15,33 +16,47 @@ export function requestObject(value: unknown, fields: readonly string[]): Record
   return value as Record<string, unknown>
 }
 
-function optionalControl(value: unknown): string | undefined {
+const MODEL_CONTROL_MAX_CHARS = 128
+const EFFORT_CONTROL_MAX_CHARS = 64
+
+function optionalControl(value: unknown, maxChars: number): string | undefined {
   if (value === undefined) return undefined
   const control = boundedControlValue(value)
-  if (!control) throw new Error('统一对话模型或 effort 参数无效')
+  if (!control || control.length > maxChars) throw new Error('统一对话模型或 effort 参数无效')
   return control
 }
 
 function parseTarget(value: Record<string, unknown>): ConversationTargetRequest {
-  if (value.providerId !== 'claude' && value.providerId !== 'codex' && value.providerId !== 'pi' &&
-    value.providerId !== 'qoder' && value.providerId !== 'opencode' && value.providerId !== 'antigravity') throw new Error('统一对话 Provider 不受支持')
+  if (!isProviderId(value.providerId)) throw new Error('统一对话 Provider 不受支持')
   if (value.providerId === 'pi') {
     if (!isPiAgentProfileId(value.agentProfileId)) {
       throw new Error('统一对话 Pi 必须选择已登记的 Agent Profile')
+    }
+  } else if (value.providerId === 'rotom') {
+    if (!isRotomAgentProfileId(value.agentProfileId)) {
+      throw new Error('统一对话 Rotom 必须选择已登记的 Agent Profile')
     }
   } else if (value.agentProfileId !== undefined) throw new Error('统一对话仅支持 Pi 命名 Profile；其他 Provider 仅支持默认配置')
   if (value.permissionMode !== undefined && !isAgentPermissionMode(value.permissionMode)) throw new Error('统一对话权限模式无效')
   let model: ConversationTargetRequest['model']
   if (value.model !== undefined) {
     const candidate = requestObject(value.model, ['id', 'providerId'])
-    const id = optionalControl(candidate.id)
+    const id = optionalControl(candidate.id, MODEL_CONTROL_MAX_CHARS)
     if (!id) throw new Error('统一对话模型 ID 无效')
-    model = { id, ...(candidate.providerId !== undefined ? { providerId: optionalControl(candidate.providerId) } : {}) }
+    model = { id, ...(candidate.providerId !== undefined ? { providerId: optionalControl(candidate.providerId, MODEL_CONTROL_MAX_CHARS) } : {}) }
   }
+  // The transport is a host-side derivation from the Provider identity. Callers may echo the
+  // canonical value (delegated launch) but cannot choose an arbitrary transport string.
+  const expectedRuntime = runtimeProviderForProviderId(value.providerId as ProviderId)
+  if (value.runtimeProvider !== undefined && value.runtimeProvider !== expectedRuntime) {
+    throw new Error('统一对话运行通道无效')
+  }
+  const runtimeProvider: RuntimeProvider | undefined = value.runtimeProvider === undefined ? undefined : expectedRuntime
   return {
-    providerId: value.providerId,
+    providerId: value.providerId as ConversationTargetRequest['providerId'],
     ...(typeof value.agentProfileId === 'string' ? { agentProfileId: value.agentProfileId } : {}),
-    model, effort: optionalControl(value.effort), permissionMode: value.permissionMode
+    model, effort: optionalControl(value.effort, EFFORT_CONTROL_MAX_CHARS), permissionMode: value.permissionMode,
+    ...(runtimeProvider ? { runtimeProvider } : {})
   }
 }
 
@@ -91,7 +106,7 @@ export function parseSideChatSource(input: unknown): SideChatSource {
 
 /** A requested first-send choice; whether the Provider can receive it is a capability check. */
 function parseInitialTarget(value: unknown): SideChatInitialTarget {
-  sideChatInitialTarget(value)
+  sideChatInitialTarget(value, SIDE_CHAT_ROUTING_LIMITS)
   const target = value as SideChatInitialTarget
   if (typeof target.providerId !== 'string') throw new Error('侧聊初始目标 Provider 无效')
   return structuredClone(target)

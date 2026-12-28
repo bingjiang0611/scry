@@ -26,7 +26,7 @@ export function creditSourcesMatchProvider(
   sources: readonly string[]
 ): boolean {
   if (!sources.length) return false
-  if (providerId === 'pi') return sources.every((source) => source === 'pi_qoder_credit_observation')
+  if (providerId === 'pi' || providerId === 'rotom') return sources.every((source) => source === 'pi_qoder_credit_observation')
   if (providerId === 'qoder') return sources.every((source) => source === 'qoder_sdk' || source === 'qoder_native_transcript')
   return false
 }

@@ -1,6 +1,7 @@
 import {
   capabilityReady,
   capabilityUnavailable,
+  isProviderId,
   type CapabilityEnvelope,
   type McpAuthResult,
   type McpSnapshot,
@@ -13,7 +14,7 @@ import {
   unavailableProviderDescriptor
 } from '../../shared/provider'
 import type { ProviderCompatibilityAdvisory } from '../../shared/provider-compatibility'
-import type { AgentRunControlCatalog } from '../../shared/runtime'
+import type { AgentPermissionMode, AgentRunControlCatalog } from '../../shared/runtime'
 import type { ParsedTurn } from '../normalize'
 import { enrichPiHistoryCredits } from '../pi-credit-projection'
 import type {
@@ -32,6 +33,7 @@ export class ProviderRegistry {
   private readonly runControlsEnabled: boolean
 
   private readonly compatibility?: (providerId: ProviderId, version: string | undefined) => ProviderCompatibilityAdvisory
+  private readonly isLegacyRotomProfile: (agentProfileId: string | undefined) => Promise<boolean>
 
   constructor(
     adapters: ProviderAdapter[],
@@ -39,10 +41,12 @@ export class ProviderRegistry {
       disabledProviders?: ReadonlySet<ProviderId>
       runControlsEnabled?: boolean
       compatibility?: (providerId: ProviderId, version: string | undefined) => ProviderCompatibilityAdvisory
+      isLegacyRotomProfile?: (agentProfileId: string | undefined) => Promise<boolean>
     } = {}
   ) {
     this.disabledProviders = options.disabledProviders ?? new Set()
     this.runControlsEnabled = options.runControlsEnabled ?? true
+    this.isLegacyRotomProfile = options.isLegacyRotomProfile ?? (async () => false)
     if (options.compatibility) this.compatibility = options.compatibility
     for (const adapter of adapters) {
       if (this.adapters.has(adapter.id)) throw new Error(`duplicate provider adapter: ${adapter.id}`)
@@ -54,6 +58,18 @@ export class ProviderRegistry {
     const adapter = this.adapters.get(providerId)
     if (!adapter) throw new Error(`provider adapter not registered: ${providerId}`)
     return adapter
+  }
+
+  /** Native forks can start a process and load project extensions before run() is reached. */
+  forFork(providerId: ProviderId, permissionMode: AgentPermissionMode | undefined): ProviderAdapter {
+    if (this.isDisabled(providerId)) throw new Error(`provider disabled by SCRY_DISABLED_PROVIDERS: ${providerId}`)
+    if (!this.runControlsEnabled && permissionMode !== undefined && permissionMode !== 'default') {
+      throw new Error('运行控制已通过 SCRY_RUN_CONTROLS=0 关闭，不能按此权限创建分支')
+    }
+    if ((providerId === 'pi' || providerId === 'rotom') && permissionMode !== 'full_access') {
+      throw new Error(`${providerId === 'rotom' ? 'Rotom' : 'Pi'} 原生分支需要明确选择本机完全访问`)
+    }
+    return this.get(providerId)
   }
 
   /** Whether this adapter keeps a pooled process that a later catalog read reuses. */
@@ -99,8 +115,12 @@ export class ProviderRegistry {
   async enrichSession(context: ProviderContext, turns: ParsedTurn[]): Promise<ParsedTurn[]> {
     // Offline evidence remains readable when execution is disabled. This runs after
     // native/archive reconciliation; it never launches or probes a Provider.
-    if (context.providerId === 'pi' && context.cwd && context.externalSessionId) {
-      turns = await enrichPiHistoryCredits(turns, { cwd: context.cwd, sessionId: context.externalSessionId })
+    if ((context.providerId === 'pi' || context.providerId === 'rotom') && context.cwd && context.externalSessionId) {
+      const legacyRotom = context.providerId === 'pi' && await this.isLegacyRotomProfile(context.agentProfileId)
+      turns = await enrichPiHistoryCredits(turns, {
+        cwd: context.cwd, sessionId: context.externalSessionId, providerId: context.providerId,
+        ...(legacyRotom ? { legacyRotom: true } : {})
+      })
     }
     if (this.disabledProviders.has(context.providerId)) return turns
     return this.get(context.providerId).sessionEvidence?.enrich(context, turns) ?? Promise.resolve(turns)
@@ -253,10 +273,9 @@ export class ProviderRegistry {
 }
 
 export function parseDisabledProviders(value: string | undefined): ReadonlySet<ProviderId> {
-  const known = new Set<ProviderId>(['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity'])
   return new Set(
     (value?.split(',') ?? [])
       .map((item) => item.trim().toLowerCase())
-      .filter((item): item is ProviderId => known.has(item as ProviderId))
+      .filter(isProviderId)
   )
 }

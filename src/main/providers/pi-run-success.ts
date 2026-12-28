@@ -45,6 +45,7 @@ export interface PiRunSuccessContext {
 }
 
 export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<ProviderRunResult> {
+    const productLabel = ctx.state.providerId === 'rotom' ? 'Rotom' : 'Pi'
     // Capability probes remain bounded; an explicitly started run stays cancellable while
     // large native history/extensions load, rather than being killed by a startup clock.
     ctx.diagnose('initial_state')
@@ -73,7 +74,7 @@ export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<Provi
     let modelChanged = false
     let activeModel = record(initialState.model)
     if (ctx.request.model) {
-      if (!ctx.request.model.providerId) throw new Error('Pi 模型选择缺少 upstream providerId')
+      if (!ctx.request.model.providerId) throw new Error(`${productLabel} 模型选择缺少 upstream providerId`)
       const currentModel = record(initialState.model)
       modelChanged = currentModel.provider !== ctx.request.model.providerId || currentModel.id !== ctx.request.model.id
       // Even a same-model set performs auth lookup, appends a model-change entry and reapplies
@@ -96,11 +97,11 @@ export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<Provi
       // An unknown slash command could become a model prompt. Require the exact
       // run-scoped extension command before invoking this read-only control.
       if (!Array.isArray(commands) || !commands.some(item => record(item).name === command && record(item).source === 'extension')) {
-        throw new Error('Pi 未注册本轮历史检索检查命令，输入未投递')
+        throw new Error(`${productLabel} 未注册本轮历史检索检查命令，输入未投递`)
       }
       ctx.historyReaderReady = false
       await ctx.rpc.send({ type: 'prompt', message: `/${command}` })
-      if (!ctx.historyReaderReady) throw new Error('Pi 模型选择后未确认历史检索工具可用，输入未投递')
+      if (!ctx.historyReaderReady) throw new Error(`${productLabel} 模型选择后未确认历史检索工具可用，输入未投递`)
     }
     // Model-window telemetry is optional. Do not put its native catalog latency in front of
     // entry baseline, recorder identity, or the prompt; the response can enrich context usage
@@ -127,14 +128,14 @@ export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<Provi
     const exactHandoff = ctx.history.snapshot() !== undefined || ctx.request.expectedContinuationKey !== undefined
     let persistedProof: PiSessionProof | undefined
     try {
-      if (ctx.state.stopped) throw new Error('Pi prompt 发送前已停止')
+      if (ctx.state.stopped) throw new Error(`${productLabel} prompt 发送前已停止`)
       // This is intentionally adjacent to the native RPC call. A receipt is an input
       // admission attempt, not proof that the process was merely initialized.
       if (ctx.request.expectedContinuationKey && await piContinuationKey(ctx.profile, ctx.request.cwd, ctx.env) !== ctx.request.expectedContinuationKey) {
-        throw new Error('Pi 接续身份在输入前已变化；本次请求未发送')
+        throw new Error(`${productLabel} 接续身份在输入前已变化；本次请求未发送`)
       }
       if (exactHandoff) {
-        if (!ctx.state.sessionId || !ctx.state.sessionFile) throw new Error('Pi native session 未提供可验证的 persisted session 文件')
+        if (!ctx.state.sessionId || !ctx.state.sessionFile) throw new Error(`${productLabel} native session 未提供可验证的 persisted session 文件`)
         persistedProof = await PiSessionProof.capture(ctx.state.sessionFile, ctx.state.sessionId, outgoingPrompt, images.length)
       }
       if (ctx.state.stopped) return { stopped: true, status: 'interrupted' }
@@ -156,7 +157,7 @@ export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<Provi
         ...(entryBaseline.appendCursor ? { since: entryBaseline.appendCursor } : {})
       })
       const entries = record(response.data).entries
-      if (!Array.isArray(entries)) throw new Error('Pi RPC get_entries 返回了无效增量 entries')
+      if (!Array.isArray(entries)) throw new Error(`${productLabel} RPC get_entries 返回了无效增量 entries`)
       const hasModelEntry = entries.some((entry) => {
         const message = record(record(entry).message)
         return ['user', 'assistant', 'toolResult'].includes(String(message.role))
@@ -165,7 +166,7 @@ export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<Provi
         commandState.isCompacting === false && commandState.pendingMessageCount === 0 &&
         commandState.sessionId === ctx.state.sessionId) {
         ctx.request.emit(piEvent(ctx.request.runId, {
-          kind: 'harness', stage: 'result', providerId: 'pi', runtimeProvider: 'pi_rpc',
+          kind: 'harness', stage: 'result', providerId: ctx.state.providerId ?? 'pi', runtimeProvider: 'pi_rpc',
           text: ctx.extensionCommandError ?? `/${ctx.extensionCommand} 命令交互已结束；未观测到模型轮次`,
           isError: ctx.extensionCommandError !== undefined,
           durationMs: Date.now() - ctx.startedAt,
@@ -214,7 +215,7 @@ export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<Provi
         ctx.request.emit(piEvent(ctx.request.runId, {
           kind: 'harness',
           stage: 'runtime:telemetry_degraded',
-          text: `Pi final state unavailable: ${String((error as Error).message)}`,
+          text: `${productLabel} final state unavailable: ${String((error as Error).message)}`,
           runtimeMetadata: { source: 'pi_rpc', capability: 'final_state' }
         }))
       }
@@ -230,7 +231,7 @@ export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<Provi
     const unprovenToolBoundary = ctx.usage.lastStopReason === 'toolUse' && !endedByTool
     const stopReason = endedByTool ? ctx.toolTermination?.message : ctx.usage.lastError ?? ctx.usage.lastStopReason
     const failureText = unprovenToolBoundary
-      ? 'Pi 在工具调用后结束，但缺少明确的工具终止证据；本轮结果未验证'
+      ? `${productLabel} 在工具调用后结束，但缺少明确的工具终止证据；本轮结果未验证`
       : ctx.usage.lastError && ctx.usage.lastTransportError && ctx.usage.lastTransportError !== ctx.usage.lastError && !endedByTool
         ? `${ctx.usage.lastError} (${ctx.usage.lastTransportError})`
         : stopReason
@@ -256,12 +257,12 @@ export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<Provi
         ctx.usage.lastTransportError || ctx.usage.lastError?.toLowerCase().includes('fetch failed')
       )
       const transportHint = ctx.launchShellEnvError ?? piRuntimeCopy.transportFailure
-      throw new AgentRuntimeError(failureText ?? 'Pi Provider 未正常完成本轮', {
+      throw new AgentRuntimeError(failureText ?? `${productLabel} Provider 未正常完成本轮`, {
         provider: 'pi_rpc',
         stage: 'runtime',
         cwd: ctx.request.cwd,
         nextAction: unprovenToolBoundary
-          ? '先检查最后一项工具结果与 Rotom 日志，确认执行状态；不要在结果未知时重复执行'
+          ? `先检查最后一项工具结果与 ${productLabel} 日志，确认执行状态；不要在结果未知时重复执行`
           : terminationReason === 'input_context_overflow'
             ? '点击失败卡片的“从失败处恢复”，在新分支中移除或压缩大图后重试；也可以新建会话'
             : ctx.usage.lastError?.includes('account_changed_start_new_session')

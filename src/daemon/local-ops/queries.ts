@@ -6,28 +6,28 @@ import { backgroundWorkByRun } from '../../shared/background-work'
 
 export const queryLocalOps: DaemonLocalOpGroup = ({ catalog, workspace, providers, session, runs, userDataDir }) => ({
   'agent:activeBackgroundWork': async () => {
-    const facet = providers.providerRegistry.get('pi').backgroundSession
-    if (!facet?.active) return []
-    const [entries, ownership] = await Promise.all([
-      facet.active(),
-      catalog.conversationStore().loadOwnership()
-    ])
+    const ownership = await catalog.conversationStore().loadOwnership()
     const conversations = [...ownership.values()]
     const result: Array<{ runId: string; work: ReturnType<typeof backgroundWorkByRun>[number]['work'] }> = []
-    for (const { context, work } of entries) {
-      const owner = conversations.find((conversation) =>
-        conversation.cwd === context.cwd &&
-        conversation.bindings.some((binding) =>
-          binding.providerId === 'pi' &&
-          binding.agentProfileId === context.agentProfileId &&
-          binding.nativeSessionId === context.externalSessionId &&
-          !binding.retiredReason))
-      for (const entry of backgroundWorkByRun(work)) {
-        if (entry.work.phase === 'inactive' || entry.work.tasks.length === 0) continue
-        result.push({
-          runId: entry.runId,
-          work: owner ? { ...entry.work, conversationId: owner.id } : entry.work
-        })
+    for (const providerId of ['pi', 'rotom'] as const) {
+      if (!providers.providerRegistry.isRegistered(providerId)) continue
+      const facet = providers.providerRegistry.get(providerId).backgroundSession
+      if (!facet?.active) continue
+      for (const { context, work } of await facet.active()) {
+        const owner = conversations.find((conversation) =>
+          conversation.cwd === context.cwd &&
+          conversation.bindings.some((binding) =>
+            binding.providerId === providerId &&
+            binding.agentProfileId === context.agentProfileId &&
+            binding.nativeSessionId === context.externalSessionId &&
+            !binding.retiredReason))
+        for (const entry of backgroundWorkByRun(work)) {
+          if (entry.work.phase === 'inactive' || entry.work.tasks.length === 0) continue
+          result.push({
+            runId: entry.runId,
+            work: owner ? { ...entry.work, conversationId: owner.id } : entry.work
+          })
+        }
       }
     }
     return result

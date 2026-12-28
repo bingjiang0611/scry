@@ -110,8 +110,38 @@ enum ConnectionCopy {
   static let targetRecoveryUnavailable = "无法核实原执行主机的待处理消息。请先恢复主机信息，暂不能替换或清除配对。"
   static let pendingBeforePair = "仍有消息在发送或任务未结束，完成后再重新配对。"
   static let pendingBeforeUnpair = "仍有消息待发送、结果待核实或任务未结束。完成后再清除配对，不会停止主机上的运行。"
-  static let targetResultUnknown = "尚未确认这条消息的执行结果。已保留消息和原执行主机，不会自动改投或重发。"
+  static let targetResultUnknown = "尚未确认这条消息是否已执行。可先核实发送结果，或沿用原请求 ID 重新发送。"
+  static let unrecordedIntent = "主机没有查到记录，消息仍可能已执行。放回草稿后再发送会创建新请求。"
+  static let gatewayReceiptPending = "转发 Mac 上仍有消息待核实。要解除阻塞，请在该 Mac 的 Scry 中打开远端会话，选「核对并解除阻塞」，然后回到手机核实。"
   static let reconcileResult = "核实发送结果"
+  static let resendUnknown = "重新发送"
+  static let discardUnknown = "放弃并放回草稿"
+  static let editWaitingAttachments = "整理等待时添加的附件"
+  static let switchDraft = "切换草稿"
+  static let combineDrafts = "合并下一份"
+  static func separateDrafts(_ count: Int, limit: String?) -> String {
+    if let limit { return "\(limit)。已保留 \(count) 份草稿，整理附件后可合并。" }
+    return "已保留 \(count) 份草稿，可分别发送。"
+  }
+  static let sessionContextMismatch = "项目或 Agent 与当前会话不一致。草稿已保留。"
+  static let restoreSessionControls = "恢复会话设置"
+  static let recoveryFailed = "未能放回草稿。请重新核实发送结果后再试。"
+  static let recoveryUnreadable = "无法读取原附件。已保留原消息和现有草稿。"
+  static func recoveryOverflow(_ reason: String) -> String {
+    "\(reason)。已保留原消息，请整理草稿附件后再试。"
+  }
+  static let connectionStatus = "连接状态"
+  static let connectionStatusDetail = "只有与 Mac 完成真实交换后才会显示已连接。"
+  static let retryConnection = "重试连接"
+  static let retryingConnection = "正在重试连接…"
+  static let connectionRetryDetail = "重新验证与已配对 Mac 的连接；不会替换当前配对。"
+  static let changePairing = "重新配对（更换授权）"
+  static let connectionSheetNote = "保存配对不代表当前可达；请以本次交换结果为准。"
+  static let statusConnected = "已连接 · 主机可达"
+  static let statusUnverified = "已配对 · 尚未验证可达"
+  static let statusOffline = "已配对 · 传输失败"
+  static let statusNotPaired = "未连接 · 尚未配对"
+  static let statusTargetUnavailable = "已配对 · 执行主机不可用"
   static let targetCapacity = "保留的执行主机已达上限，请先核实未完成的消息。"
   static let targetDiscoveryFailure = "暂时无法更新执行主机，已保留原目标。"
   static let forwardingUnsupported = "Mac1 尚不支持转发（unknown_op），请更新 Mac1 上的 Scry。"
@@ -166,6 +196,7 @@ enum ConnectionCopy {
   static let historyCheckingCache = "正在核对本地缓存"
   static let historyPartial = "部分历史 · 完整性尚未核对"
   static let historyStorageLimited = "历史存储受限"
+  static let historyCacheWriteDenied = "暂时无法写入手机缓存。请确认设备已解锁且允许写入，再重新打开会话。"
   static let historySyncFailed = "历史同步失败，显示上次内容，正在重试"
   static let historyUnavailable = "无法读取 Mac 上的会话记录，正在重试"
   static let historyReading = "正在读取 Mac 上的会话记录"
@@ -284,6 +315,7 @@ enum ConnectionCopy {
   static let modelUnavailable = "所选模型不属于当前 Provider"
   static let effortUnavailable = "所选推理强度不属于当前模型"
   static let permissionUnavailable = "所选权限不属于当前 Provider"
+  static let permissionRequired = "发送前请选择运行权限"
   static let authorizedProjects = "已授权项目"
   static let chooseThisFolder = "选择此文件夹"
   static let subfolders = "子文件夹"
@@ -376,6 +408,8 @@ enum ConnectionCopy {
   static let fileReadFailedDetail = "如果文件已移动，请从目录重新打开。"
   static let retryWorkspaceContent = "从头重新读取"
   static let refreshProviders = "刷新 Provider"
+  static let refreshFolders = "刷新目录"
+  static let refreshHosts = "刷新主机"
   static let chooseProviderTitle = "选择 Provider"
   static let chooseProviderSubtitle = "仅显示主机当前可用的服务"
   static let readingProviders = "读取主机可用的 Provider…"
@@ -397,7 +431,7 @@ enum ConnectionCopy {
   private static let providerNames: [String: String] = [
     "anthropic": "Anthropic", "openai": "OpenAI", "openrouter": "OpenRouter", "gemini": "Gemini",
     "claude-code": "Claude Code", "claude": "Claude", "codex": "Codex", "qoder": "Qoder",
-    "opencode": "OpenCode", "local": "Local", "pi": "Pi", "antigravity": "Antigravity"
+    "opencode": "OpenCode", "local": "Local", "pi": "Pi", "rotom": "Rotom", "antigravity": "Antigravity"
   ]
 
   static func providerLabel(_ providerId: String) -> String {
@@ -425,8 +459,13 @@ enum ConnectionCopy {
   static let toolRange90 = "90 天"
   static let analyticsTitle = "用量分析"
   static let analyticsCost = "成本"
-  static let analyticsCostNote = "按 Provider 公布单价估算"
-  static let analyticsCostPartial = "部分模型没有单价，成本是下界"
+  static func analyticsCostNote(_ totals: G0Transport.ToolPanelPayload.Totals) -> String? {
+    guard totals.costUsd != nil, totals.costKnownRows > 0 else { return nil }
+    var parts = ["\(totals.costKnownRows) 条成本记录"]
+    if totals.estimatedCostRows > 0 { parts.append("\(totals.estimatedCostRows) 条估算") }
+    if totals.inferredCostRows > 0 { parts.append("\(totals.inferredCostRows) 条推断") }
+    return parts.joined(separator: " · ")
+  }
   static let analyticsTokens = "Token"
   static let analyticsBreakdown = "构成"
   static let analyticsByModel = "按模型"
@@ -435,11 +474,29 @@ enum ConnectionCopy {
   static let analyticsZeroDailyCost = "已记录日期的成本为零"
   static let analyticsNoDailyRecord = "当日无记录"
   static let analyticsDailyTokens = "每日 Token"
-  static let analyticsByProvider = "按 Provider"
-  static let analyticsTokenCoverage = "Token 覆盖度"
+  static func analyticsByProvider(_ analytics: G0Transport.ToolPanelPayload.Analytics) -> String {
+    let title = "按 Provider"
+    guard analytics.byProviderTruncated else { return title }
+    return "\(title) · \(rowsLimited(analytics.byProvider.count))"
+  }
+  static let analyticsTokenUsage = "Token 用量"
+  static func analyticsTokenCoverage(_ rows: Int) -> String {
+    "\(rows) 条记录提供了输入或输出 Token"
+  }
   static let analyticsDetail = "明细"
   static let analyticsApprox = "≈"
   static let analyticsLowerBound = "下界"
+
+  static func analyticsModelLabels(_ row: G0Transport.ToolPanelPayload.ModelRow) -> (title: String, detail: String?) {
+    let title = row.provider == "qoder" ? providerLabel(row.provider) : (row.model ?? unattributed)
+    var parts: [String] = []
+    for case let id? in [row.agent, row.gateway, row.provider] where !id.isEmpty {
+      let label = providerLabel(id)
+      if row.provider == "qoder" && id == row.provider { continue }
+      if !parts.contains(label) { parts.append(label) }
+    }
+    return (title, parts.isEmpty ? nil : parts.joined(separator: " · "))
+  }
   static let llmTitle = "LLM 性能"
   static let llmRunning = "正在运行"
   static let llmHistory = "历史"

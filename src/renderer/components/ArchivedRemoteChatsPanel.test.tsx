@@ -47,11 +47,14 @@ describe('remote archive location', () => {
     expect(renderToStaticMarkup(<ArchivedRemoteChatsPanel groups={[]} hostsIndex="ready" uncheckedHosts={[]} />)).toBe('')
   })
 
-  it('excludes archived sessions and archived-only projects from sidebar groups and recency', () => {
+  it('keeps authorized project entry points without restoring archived threads or their recency', () => {
     const html = renderToStaticMarkup(<Groups />)
     expect(html).toContain('Live session')
     expect(html).not.toContain('Archived session')
-    expect(html).not.toContain('Archived-only project')
+    expect(html).toContain('Archived-only project')
+    expect(html).not.toContain('Archived only')
+    expect(html).toContain('&quot;mtime&quot;:0')
+    expect(html).toContain('&quot;sessions&quot;:[]')
     expect(html).toContain('&quot;mtime&quot;:1')
   })
 
