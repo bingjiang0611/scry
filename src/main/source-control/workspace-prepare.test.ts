@@ -333,4 +333,47 @@ describe('prepareWorkspace with real Git', { timeout: 15_000 }, () => {
     await expect(service.inspectWorkspaceStart({ ...workspace.intent, operationId: workspace.operationId }))
       .resolves.toMatchObject({ status: 'available', data: { phase: 'git_requested', operation: { status: 'unknown' } } })
   })
+
+  it('keeps the main checkout a project while a linked worktree selected as a target stays a run directory', async () => {
+    const linked = join(root, 'linked')
+    git('branch', 'feature')
+    git('worktree', 'add', '-q', linked, 'feature')
+    expect((await service.read(linked)).status).toBe('available')
+    const fromLinked = await service.workspaceChoices({ cwd: linked, kind: 'worktrees' })
+    if (fromLinked.status !== 'available' || fromLinked.data.page.kind !== 'worktrees') throw new Error('choices unavailable')
+    const mainChoice = fromLinked.data.page.items.find(item => item.path === cwd)
+    if (!mainChoice) throw new Error('main checkout missing from worktree choices')
+    const preparedMain = await service.prepareWorkspace({ cwd: linked, workspace: {
+      operationId: randomUUID(),
+      intent: {
+        repositoryId: fromLinked.data.repositoryId, expectedRevision: fromLinked.data.revision,
+        kind: 'existingWorktree', worktreeId: mainChoice.id
+      }
+    } })
+    expect(preparedMain.cwd).toBe(cwd)
+    expect(service.store.isPreparedWorktree(cwd)).toBe(false)
+    expect(service.store.isPreparedTarget(cwd)).toBe(true)
+    const runtime = createWorkspaceRuntime({
+      appUserDataDir: userData, loadSessions: () => [],
+      isPreparedWorktree: path => service.store.isPreparedWorktree(path),
+      isPreparedTarget: path => service.store.isPreparedTarget(path)
+    })
+    expect(runtime.resolveKnownProjectDirectory(cwd)).toBe(cwd)
+    expect(runtime.resolveRemoteProjectDirectory(cwd)).toBe(cwd)
+    expect(runtime.knownProjectDirectories()).toEqual(new Set())
+
+    const fromMain = await service.workspaceChoices({ cwd, kind: 'worktrees' })
+    if (fromMain.status !== 'available' || fromMain.data.page.kind !== 'worktrees') throw new Error('choices unavailable')
+    const linkedChoice = fromMain.data.page.items.find(item => item.path === linked)
+    if (!linkedChoice) throw new Error('linked worktree missing from worktree choices')
+    const preparedLinked = await service.prepareWorkspace({ cwd, workspace: {
+      operationId: randomUUID(),
+      intent: {
+        repositoryId: fromMain.data.repositoryId, expectedRevision: fromMain.data.revision,
+        kind: 'existingWorktree', worktreeId: linkedChoice.id
+      }
+    } })
+    expect(preparedLinked.cwd).toBe(linked)
+    expect(service.store.isPreparedWorktree(linked)).toBe(true)
+  })
 })

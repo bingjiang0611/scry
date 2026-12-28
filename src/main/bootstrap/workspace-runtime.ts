@@ -8,8 +8,10 @@ import { isUnboundChatDirectory, isUnboundChatPath } from '../unbound-chat'
 export function createWorkspaceRuntime(deps: {
   appUserDataDir: string
   loadSessions: () => Array<{ cwd?: string; projectCwd?: string }>
-  /** Exact worktree cwd verified by a prepare journal; never a path-prefix grant. */
+  /** Exact run directory proven by a prepare journal; hidden from projects and browse roots. */
   isPreparedWorktree?: (canonical: string) => boolean
+  /** Exact prepared target proven by a prepare journal; authorizes sessions but stays out of projects. */
+  isPreparedTarget?: (canonical: string) => boolean
 }) {
   const homeDir = homedir()
   const homeFileAccess = new HomeFileAccess(homeDir)
@@ -18,6 +20,8 @@ export function createWorkspaceRuntime(deps: {
   let projectStoreInstance: ReturnType<typeof createProjectStore> | undefined
   const projectStore = () => projectStoreInstance ??= createProjectStore(deps.appUserDataDir)
   const isUnboundChat = (cwd: string): boolean => isUnboundChatDirectory(deps.appUserDataDir, cwd)
+  const isPreparedTarget = (canonical: string): boolean =>
+    deps.isPreparedTarget ? deps.isPreparedTarget(canonical) : deps.isPreparedWorktree?.(canonical) === true
   const rememberProject = (cwd: string): void => {
     const canonical = canonicalExistingDirectory(cwd)
     // A dedicated unbound-chat directory is a conversation workspace, not a project.
@@ -38,7 +42,7 @@ export function createWorkspaceRuntime(deps: {
       .filter((cwd): cwd is string => !!cwd && !isUnboundChatPath(deps.appUserDataDir, cwd))
   ])
   const resolveKnownProjectDirectory = (cwd: string): string => {
-    if (!isUnboundChatPath(deps.appUserDataDir, cwd)) return knownProjectDirectory(cwd, knownProjectDirectories(), deps.isPreparedWorktree)
+    if (!isUnboundChatPath(deps.appUserDataDir, cwd)) return knownProjectDirectory(cwd, knownProjectDirectories(), isPreparedTarget)
     if (!isUnboundChat(cwd)) throw new Error('专用对话目录无效')
     return cwd
   }
@@ -46,7 +50,7 @@ export function createWorkspaceRuntime(deps: {
   const resolveRemoteProjectDirectory = (cwd: string): string => {
     const canonical = canonicalExistingDirectory(cwd)
     // 准备日志只证明这一个 canonical 目录，既不是前缀授权，也不进入项目或浏览根。
-    if (deps.isPreparedWorktree?.(canonical)) return canonical
+    if (isPreparedTarget(canonical)) return canonical
     return resolveRemoteDescendant(canonical, knownProjectDirectories())
   }
 

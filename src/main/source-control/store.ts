@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
+import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { writeJsonAtomic } from '../../shared/turn-capture/io'
 import type { ScCommitDraft, ScOperation, ScPrRef, ScReviewDraft } from '../../shared/source-control'
 import { isScOperationAction } from '../../shared/desktop-workbench'
@@ -45,6 +46,21 @@ interface JournalEntry {
   file: string
   privateCreation: boolean
   record: StoredOperation
+}
+
+// A linked worktree's `.git` file points under `<commonDir>/worktrees`; a main checkout
+// (including one with --separate-git-dir or a submodule) never does.
+function isLinkedWorktreeCheckout(cwd: string, commonDir: string): boolean {
+  try {
+    const dotGit = join(cwd, '.git')
+    if (!lstatSync(dotGit).isFile()) return false
+    const match = /^gitdir:\s*(\S.*)$/m.exec(readFileSync(dotGit, 'utf8'))
+    if (!match?.[1]) return false
+    const inside = relative(join(realpathSync(commonDir), 'worktrees'), realpathSync(resolve(cwd, match[1].trim())))
+    return inside !== '' && !inside.startsWith('..') && !isAbsolute(inside)
+  } catch {
+    return false
+  }
 }
 
 function matchingCompletion(pending: StoredOperation, completed: StoredOperation): boolean {
@@ -281,6 +297,17 @@ export class ScStore {
     return undefined
   }
 
+  // Exact canonical target proven by a completed prepare journal; grants only this directory.
+  isPreparedTarget(canonical: string): boolean {
+    for (const record of this.records.values()) {
+      if (record.operation.action !== 'prepareWorkspace') continue
+      const journal = record.intent.workspace
+      if (journal?.prepared?.cwd === canonical && journal.plan.cwd === canonical &&
+        ['prepared', 'start_requested', 'registered'].includes(journal.phase)) return true
+    }
+    return false
+  }
+
   // Compare against the recorded canonical target. Resolving it again could follow a replaced symlink.
   isPreparedWorktree(canonical: string): boolean {
     for (const record of this.records.values()) {
@@ -288,7 +315,12 @@ export class ScStore {
       const journal = record.intent.workspace
       if (journal?.prepared?.cwd === canonical && journal.prepared.repositoryId !== record.operation.repositoryId &&
         journal.plan.cwd === canonical &&
-        ['prepared', 'start_requested', 'registered'].includes(journal.phase)) return true
+        ['prepared', 'start_requested', 'registered'].includes(journal.phase)) {
+        // A prepared target whose identity differs from the source is a run directory only
+        // when it is a real linked worktree. Selecting the main checkout from a linked-worktree
+        // project also changes identity, but that checkout is still the repository's project.
+        if (journal.plan.write === 'create' || isLinkedWorktreeCheckout(canonical, record.commonDir)) return true
+      }
     }
     return false
   }
