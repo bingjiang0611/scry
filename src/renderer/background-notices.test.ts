@@ -42,6 +42,17 @@ describe('background notices', () => {
       .toMatchObject({ kind: 'attention', title: '等待回复的对话', target: { kind: 'conversation' } })
   })
 
+  it('shows a pending project question under the App trace while retaining the host control identity', () => {
+    const main = { id: 'main', cwd: project.cwd, title: 'Check', revision: 1, turnCount: 1,
+      projectMain: true as const, activeRunId: 'ledger', activeTraceRunId: 'app' }
+    const catalog = [{ ...project, conversations: [main] }]
+    const id = conversationAttentionKey(main.id)
+    expect(resolveNotice(id, catalog, none, new Set(['app']))).toMatchObject({
+      kind: 'attention', target: { kind: 'conversation', conversation: { activeRunId: 'ledger' } }
+    })
+    expect(resolveNotice(id, catalog, none, none)).toBeUndefined()
+  })
+
   it('gives no notice for running, archived, side-chat or unknown keys', () => {
     expect(resolveNotice(key('done', 'claude'), [project], new Set(['run-done']), none)).toBeUndefined()
     expect(resolveNotice(key('archived', 'codex'), [project], none, none)).toBeUndefined()

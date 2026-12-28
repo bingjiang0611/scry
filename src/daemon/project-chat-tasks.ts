@@ -24,7 +24,9 @@ function projectRoot(sink: EventSink, rootId: string, cwd: string) {
 
 function publicTitle(title: string): string {
   const clean = maskSecrets(title.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim()) ?? ''
-  return clean && !/(?:^|\s)(?:~?\/|[A-Za-z]:\\)/.test(clean) ? clean.slice(0, 120) : '委派任务'
+  // A slash inside a label such as CI/CD is allowed. Delimiters can start a path without a space.
+  const path = /(?:^|[^\w])\/|[A-Za-z]:[\\/]|\\\\/
+  return clean && !path.test(clean) ? clean.slice(0, 120) : '委派任务'
 }
 
 function projectTask(sink: EventSink, rootId: string, cwd: string, row: Reservation): ProjectChatTask {

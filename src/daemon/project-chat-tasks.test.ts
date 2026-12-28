@@ -88,6 +88,23 @@ describe('project task snapshots', () => {
     expect(projectChatTasks(sink, root, cwd).tasks[0].delivery).toBe('confirmed')
   })
 
+  it.each([
+    'Fix (/Users/alice/private-repo)', '检查:/Users/alice/private-repo', '检查「~/private-repo」',
+    '检查/private-repo', 'Review=C:\\Users\\alice\\private-repo', 'Open[C:/private-repo]',
+    'Share: \\\\host\\private-repo', 'file:///Users/alice/private-repo'
+  ])('omits absolute paths from both the client snapshot and the coordinator note: %s', async title => {
+    await delegate(title, true)
+    expect(projectChatTasks(sink, root, cwd).tasks[0].title).toBe('委派任务')
+    const note = projectCoordinatorNote(sink, root, cwd, first)
+    expect(note).toContain('委派任务')
+    expect(note).not.toContain('private-repo')
+  })
+
+  it('keeps ordinary slash-separated labels', async () => {
+    await delegate('CI/CD for iOS/macOS', true)
+    expect(projectChatTasks(sink, root, cwd).tasks[0].title).toBe('CI/CD for iOS/macOS')
+  })
+
   it('redacts private settings before a title reaches clients or the next coordinator', async () => {
     await delegate('Review api_key=fixture_private_setting', true)
     const title = projectChatTasks(sink, root, cwd).tasks[0].title

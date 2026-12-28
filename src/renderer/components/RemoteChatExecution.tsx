@@ -259,11 +259,12 @@ export function useRemoteChatExecution(foundation: FoundationState, presentation
     const request = ++olderRequest.current
     const sequence = ++generation.current
     try {
-      const history = await remoteHistory(api, connectionId, context, cursor)
+      const history = await remoteHistory(api, connectionId, context, { ...cursor, projectPages: historyEvidence?.projectPages })
       if (sequence !== generation.current) return
       setTurns((current) => [...historyTurns(history), ...current])
       setHistoryError(null)
-      setHistoryEvidence({ status: history.status, reason: history.reason, hasOlder: history.hasOlder, before: history.before, snapshot: history.snapshot, detailCursor: history.detailCursor, partial: history.partial })
+      setHistoryEvidence({ status: history.status, reason: history.reason, hasOlder: history.hasOlder, before: history.before,
+        snapshot: history.snapshot, detailCursor: history.detailCursor, partial: history.partial, projectPages: history.projectPages })
     } catch (reason) { if (sequence === generation.current) setHistoryError(errorText(reason)) }
     finally { if (request === olderRequest.current) setHistoryOlderLoading(false) }
   }

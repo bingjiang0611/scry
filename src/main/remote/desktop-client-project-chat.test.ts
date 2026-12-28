@@ -209,6 +209,12 @@ describe('paired project conversations', () => {
 
   it('rejects foreign snapshots and non-public or non-advancing history', () => {
     const query = { cwd, ...target, before: 2 }
+    const verified = { ...page, pageComplete: true }
+    expect(projectHistoryPage(verified, query)).toEqual(verified)
+    expect(() => projectHistoryPage({ ...page, pageComplete: 'true' }, query)).toThrow('invalid_history_response')
+    expect(() => projectHistoryPage({ ...page, completeness: 'complete' }, query)).toThrow('invalid_history_response')
+    expect(() => projectHistoryPage({ ...verified, offset: 0, totalTurns: 1, hasOlder: false }, { cwd, ...target }))
+      .toThrow('invalid_history_response')
     const versions = { ...snapshot, historyRevision: 5, tasks: [{ ...snapshot.tasks[0], historyRevision: 3 }] }
     expect(projectSnapshot(versions, query)).toEqual(versions)
     expect(() => projectSnapshot({ ...snapshot, historyRevision: -1 }, query)).toThrow('invalid_project_chat_response')

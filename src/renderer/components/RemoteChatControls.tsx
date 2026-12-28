@@ -70,7 +70,8 @@ export function useRemoteChatControls(foundation: FoundationState, { connectionI
         setTurns(parsed)
         setHistoryError(null)
         setHistoryLoading(false)
-        setHistoryEvidence({ status: history.status, reason: history.reason, hasOlder: history.hasOlder, before: history.before, snapshot: history.snapshot, partial: history.partial })
+        setHistoryEvidence({ status: history.status, reason: history.reason, hasOlder: history.hasOlder, before: history.before,
+          snapshot: history.snapshot, partial: history.partial, projectPages: history.projectPages })
         presentedHistoryContext.current = context
       }
       if (presentedHistoryContext.current !== context && parsed.length > 0) runStructuralTransition('session', commit)

@@ -4,7 +4,8 @@ import type { ActiveRun, TraceEvent } from '@shared/trace'
 import { type WorkspaceOpenRequest } from './WorkspacePanel'
 import { createRemoteWorkbench } from '../remote-workbench'
 import type { RightSurfaceAction } from '../right-surface'
-import type { DesktopRemoteContext, DesktopRemoteHistory, DesktopRemoteIntent, DesktopRemoteRunStatus, DesktopRemoteLiveRun, RemoteProviderRef } from '@shared/desktop-remote'
+import type { DesktopRemoteContext, DesktopRemoteIntent, DesktopRemoteRunStatus, DesktopRemoteLiveRun, RemoteProviderRef } from '@shared/desktop-remote'
+import type { RemoteHistoryEvidence } from '../remote-project-history'
 import type { WorkspaceStartSelection } from '@shared/workspace-selection'
 import type { Turn } from '../format'
 import { updateComposerDraft, type ComposerDraft, type ComposerDraftAttachment } from '../composer-drafts'
@@ -86,7 +87,7 @@ export function useRemoteChatFoundation({ connectionId, cwd, project, session, p
   const initializedControlsContext = useRef<string | undefined>(undefined)
   const [turns, setTurns] = useState<Turn[]>(() => preparedHistory?.status === 'ready' ? historyTurns(preparedHistory.history) : [])
   const [selected, setSelected] = useState<TraceEvent | null>(null)
-  const [historyEvidence, setHistoryEvidence] = useState<Pick<DesktopRemoteHistory, 'status' | 'reason' | 'hasOlder' | 'before' | 'snapshot' | 'detailCursor'> & { partial?: boolean } | null>(preparedHistory?.status === 'ready' ? preparedHistory.history : null)
+  const [historyEvidence, setHistoryEvidence] = useState<RemoteHistoryEvidence | null>(preparedHistory?.status === 'ready' ? preparedHistory.history : null)
   const [historyLoading, setHistoryLoading] = useState(preparedHistory?.status === 'loading')
   const [historyRevision, setHistoryRevision] = useState(0)
   const [live, setLive] = useState<{ run: ActiveRun; ledgerRunId?: string } | null>(null)

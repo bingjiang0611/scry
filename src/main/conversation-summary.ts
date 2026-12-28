@@ -61,6 +61,8 @@ export function conversationSummary(
     ...(latest && providerId ? { lastTurn: { runId: latest.runId, providerId } } : {}),
     ...(lastRunOutcome ? { lastRunOutcome } : {}),
     ...(delivering ? { activeRunId: pending.runId } : {}),
+    ...(pending && projection?.activeRunId === pending.commandId && pending.runId !== pending.commandId
+      ? { activeTraceRunId: pending.runId } : {}),
     ...(pending ? { blockedReason: delivering ? '当前轮仍在投递' : '投递结果尚未确认，且没有可关联的运行；请重启核查' } : {})
   }
   return projection ? withConversationProjection(summary, projection) : summary

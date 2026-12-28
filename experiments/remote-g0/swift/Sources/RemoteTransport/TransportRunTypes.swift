@@ -250,13 +250,15 @@ extension G0Transport {
     public static let maxHistorySnapshotBytes = 512
     public let turns: [RunHistoryTurn]; public let offset: Int; public let totalTurns: Int
     public let hasOlder: Bool; public let snapshot: String; public let source: String; public let completeness: String
+    public let pageComplete: Bool?
     public let sourceWarning: String?
     public let background: RunHistoryBackground?
     public init(turns: [RunHistoryTurn], offset: Int, totalTurns: Int, hasOlder: Bool,
                 snapshot: String, source: String, completeness: String, sourceWarning: String? = nil,
-                background: RunHistoryBackground? = nil) {
+                background: RunHistoryBackground? = nil, pageComplete: Bool? = nil) {
       self.turns = turns; self.offset = offset; self.totalTurns = totalTurns; self.hasOlder = hasOlder
       self.snapshot = snapshot; self.source = source; self.completeness = completeness; self.sourceWarning = sourceWarning
+      self.pageComplete = pageComplete
       self.background = background
     }
     /// G6: what the transcript actually shows. A discarded turn keeps its slot on the wire so the host's
@@ -270,6 +272,7 @@ extension G0Transport {
             ["active_memory", "indexed_archive", "index_rebuild", "monolithic", "claude_transcript", "pi_native", "rotom_native", "managed_conversation"].contains(source),
             sourceWarning == nil || sourceWarning == "native_unavailable",
             ["partial", "complete"].contains(completeness),
+            pageComplete == nil || (pageComplete == true && source == "managed_conversation" && turns.count < totalTurns),
             completeness != "complete" || (offset == 0 && turns.count == totalTurns && source != "active_memory") else {
         throw ProbeError.unexpectedReply
       }

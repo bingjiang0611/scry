@@ -78,14 +78,15 @@ struct ProjectChatHistory: Equatable {
   private(set) var offset: Int
   let total: Int
   let snapshot: String
-  private(set) var partial: Bool
+  private var containsGap: Bool
+  var partial: Bool { offset > 0 || containsGap }
 
   init(latest page: G0Transport.RunHistoryTurnsPage) {
     turns = page.turns
     offset = page.offset
     total = page.totalTurns
     snapshot = page.snapshot
-    partial = page.completeness != "complete"
+    containsGap = page.completeness != "complete" && page.pageComplete != true
   }
 
   mutating func prepend(_ page: G0Transport.RunHistoryTurnsPage) throws {
@@ -93,7 +94,8 @@ struct ProjectChatHistory: Equatable {
           page.turns.count == offset - page.offset else { throw ProjectChatFailure.historyChanged }
     turns = page.turns + turns
     offset = page.offset
-    partial = partial || page.completeness != "complete"
+    // A legacy host cannot distinguish a page boundary from missing evidence.
+    containsGap = containsGap || page.pageComplete != true
   }
 
   enum Entry: Equatable {

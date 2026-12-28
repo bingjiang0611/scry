@@ -33,6 +33,23 @@ private final class ProjectHistorySource: ProjectChatSource {
 }
 
 extension RemoteRunStore {
+  private static func checkProjectPages(_ checks: inout [(String, Bool)]) throws {
+    let cases: [(String, [Int])] = [("complete", []), ("newest", [2]), ("middle", [1]), ("oldest", [0]), ("legacy", [0, 1, 2])]
+    for (name, gaps) in cases {
+      func page(_ offset: Int) -> G0Transport.RunHistoryTurnsPage {
+        .init(turns: [.init(runId: "trace-\(offset)", userText: "same", items: [])],
+              offset: offset, totalTurns: 3, hasOlder: offset > 0, snapshot: "version",
+              source: "managed_conversation", completeness: "partial", pageComplete: gaps.contains(offset) ? nil : true)
+      }
+      var history = ProjectChatHistory(latest: page(2))
+      let first = history.partial
+      try history.prepend(page(1))
+      let middle = history.partial
+      try history.prepend(page(0))
+      checks.append(("project.pageEvidence.\(name)", first && middle && history.partial == !gaps.isEmpty))
+    }
+  }
+
   static func checkProjectConversationHistory(directory: URL, connections: RemoteConnectionStore, disk: RemoteHistoryCache,
       scope: ExecutionTargetScope, checks: inout [(String, Bool)]) async {
     let source = ProjectHistorySource()
@@ -49,7 +66,8 @@ extension RemoteRunStore {
     store.terminalDrainCompleted = true
     store.archiveActiveTurnIfNeeded()
     func timeline() -> [ProjectChatHistory.Entry] { reader.history?.entries(focused: store) ?? [] }
-    checks.append(("project.archiveReplacesCompletedOutput", timeline() == [.history(0, source.first)]))
+    checks.append(("project.archiveReplacesCompletedOutput", timeline() == [.history(0, source.first)] &&
+      reader.history?.partial == false))
     let window = G0Transport.RunHistoryTurnsPage(turns: [source.next], offset: 1, totalTurns: 2, hasOlder: true,
       snapshot: "two", source: "managed_conversation", completeness: "partial")
     source.latest = window
@@ -117,6 +135,7 @@ extension RemoteRunStore {
   static func checkProjectConversationDelivery(directory: URL, connection: RemoteConnection,
       connections: RemoteConnectionStore, disk: RemoteHistoryCache, scope: ExecutionTargetScope,
       checks: inout [(String, Bool)]) throws {
+    try checkProjectPages(&checks)
     let root = UUID().uuidString.lowercased()
     let child = UUID().uuidString.lowercased()
     let provider = G0Transport.RunProviderRef(id: "rotom", label: "Rotom", available: true, agentProfileId: "rotom:default",

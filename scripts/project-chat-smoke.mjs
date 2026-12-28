@@ -83,6 +83,17 @@ export async function exerciseProjectChat({ cdp, evaluate, fixture, wait, click,
   await click('.conversation-chat button.send:not(:disabled)')
   const page = await settled(evaluate, rootId, 1)
   assert.equal(page.summary.projectMain, true)
+  const rootRow = `.sidebar [data-conversation-id=${json(rootId)}]`
+  await click(`${thread} .sb-sesstext`)
+  await expectUI(`${selected} === ${json(threadId)}`, 'leave the completed project')
+  await click('.sb-activity-toggle')
+  await expectUI(`Boolean(${q(rootRow)})`, 'project result is reachable in Activity')
+  assert.equal(await evaluate(`Boolean(${q(`[data-conversation-act="pin"][data-conversation-action-for=${json(rootId)}]`)})`), false,
+    'Activity must not offer a separate pin for the project conversation')
+  await click(`${rootRow} .sb-sesstext`)
+  await expectUI(`${selected} === ${json(rootId)} && ${q(rootRow)}?.getAttribute('aria-current') === 'true'`, 'Activity returns to the project conversation')
+  await click('.sb-activity-toggle')
+  await expectUI(`${isRoot} && Boolean(${q(thread)}) && !${q(rootRow)}`, 'project stays out of the ordinary thread list')
   assert.deepEqual(inputs(fixture).map(input => input.prompt), [ordinary, main])
   return { projectChat: true, rootId, threadId, nativeKeyboard: true, minimumWidth: true, draftAfterReload: true, providerInvocations: 2 }
 }

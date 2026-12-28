@@ -81,7 +81,7 @@ export class ConversationService {
   }
 
   async list(cwd: string): Promise<ConversationSummary[]> {
-    return (await this.listCatalog(cwd)).conversations
+    return (await this.listCatalog(cwd)).conversations.filter(row => !row.projectMain || row.archivedAt !== undefined)
   }
 
   async listArchived(): Promise<ConversationSummary[]> {
@@ -131,7 +131,8 @@ export class ConversationService {
         const projection = this.deps.readProjection?.(conversation)
         if (projection === null && !conversation.deletion) return []
         const summary = conversationSummary(conversation, this.active, projection)
-        if (summary.projectMain && !summary.archivedAt) return []
+        // Activity needs the real project run. The project list hides its duplicate row.
+        if (summary.projectMain && !summary.archivedAt && !summary.activeRunId && summary.turnCount === 0) return []
         // A side chat of an adopted Provider session belongs to the adopting conversation's row.
         const adopted = summary.sideChat && adoptingConversationOf(summary.sideChat.source, stored)
         return [adopted && summary.sideChat ? { ...summary, sideChat: { ...summary.sideChat, parentConversationId: adopted.id } } : summary]

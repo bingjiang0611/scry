@@ -70,7 +70,7 @@ export function createSessionCatalog({
       })
     return traceCatalogRecovery
   }
-  const listProjectCatalog = async (): Promise<ProjectMeta[]> => {
+  const listProjectCatalog = async () => {
     // A queued wake can replace lastRunId before the running turn's native binding
     // is durable. The projection still identifies the exact conversation owner.
     const owners = projection && await conversationStore().loadOwnership()

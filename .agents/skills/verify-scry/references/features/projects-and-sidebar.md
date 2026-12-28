@@ -22,6 +22,11 @@
 
 ## 怎么验证
 
+- 运行 `src/daemon/project-chat-tasks.test.ts`，确认括号、冒号、引号等标点后的本机绝对路径不会进入任务标题或下一轮协调提示。正常的 CI/CD 等标签仍保留。
+- 运行 `node scripts/daemon-ipc-matrix.mjs --check`。主机处理 `conversation:projectChat`，配对桌面经主进程的 `desktopRemote:projectChat` 和 `desktopRemote:projectHistory` 访问。
+- 本机主对话完成后，从普通线程切到动态页，点击完成项应回到同一主对话。再切回项目页，只保留项目名入口和普通线程，没有原生副本。
+- 手机发起的轮次若在等人回答，桌面动态和后台提示都按同一条实时提问判断，控制仍绑定主机记录。主对话只随项目置顶。
+
 - `npx vitest run src/main/conversation-project-main.test.ts src/daemon/host-process-project-chat.test.ts src/renderer/project-chat.test.ts src/renderer/components/ProjectChatSummary.test.tsx src/renderer/session-restore.test.ts`。核对相同主机同时进入只产生一个主对话，主机或项目改变后不能沿用旧绑定。
 - 构建后执行 `node scripts/electron-security-smoke.mjs --dev-unified-conversation-only --project-chat`。拖到最窄侧栏，用 Tab、回车和空格分别操作项目名与箭头。核对普通和主对话草稿、首发、重载和直接选择。打开项目不产生调用，实际发送两次恰好有两次受控 Provider 输入。
 

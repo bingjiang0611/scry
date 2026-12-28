@@ -39,7 +39,8 @@ function publicTurn(turn: ConversationPage['turns'][number]): { value: RemoteHis
       partial = true
       return false
     }
-    if (content && (content.storage !== 'complete' || content.sourceCompleteness !== 'complete' || content.contentRef)) partial = true
+    if (content && (content.storage !== 'complete' || content.sourceCompleteness !== 'complete' ||
+        content.redaction === 'applied' || content.contentRef)) partial = true
     return true
   })
   const answer = flattenTraceItems(visible)[0]?.text ?? ''
@@ -67,7 +68,7 @@ export async function readProjectChatHistory(
   if (end > totalTurns || (page.nextBeforeOrdinal ?? 0) + page.turns.length !== end) throw new Error('invalid_history_cursor')
   const snapshot = createHash('sha256').update(JSON.stringify([rootId, conversationId, summary.revision, totalTurns])).digest('hex')
   const turns: RemoteHistoryTurn[] = []
-  let partial = end !== totalTurns || Boolean(summary.activeRunId)
+  let partial = Boolean(summary.activeRunId)
   const budget = HISTORY_PAGE_BUDGET.first
   let remaining = budget.bytes - 512 // JSON envelope, including the version stamp
   for (const turn of page.turns.slice(-budget.turns).reverse()) {
@@ -89,8 +90,12 @@ export async function readProjectChatHistory(
     partial ||= projected.partial
   }
   const offset = end - turns.length
+  // Old clients require a partial window to stay partial. A newer reader
+  // can join these windows only when each one proves that no content was lost.
+  const windowed = turns.length < totalTurns
   return {
     turns, totalTurns, offset, hasOlder: offset > 0, snapshot, source: 'managed_conversation',
-    completeness: partial || offset > 0 ? 'partial' : 'complete'
+    completeness: partial || windowed ? 'partial' : 'complete',
+    ...(windowed && !partial ? { pageComplete: true } : {})
   }
 }

@@ -200,6 +200,16 @@ describe('sidebar activity projection', () => {
     expect(new Set(rows.map((row) => row.key)).size).toBe(5)
   })
 
+  it('routes attention for a phone-initiated project turn by its actual question trace', () => {
+    const main = { id: 'project', cwd: '/work/store', title: 'Main', projectMain: true as const, revision: 1,
+      turnCount: 1, activeRunId: 'ledger', activeTraceRunId: 'app' }
+    const activity = (waiting: string[]) => sidebarActivity([{ ...projects[0], sessions: [], conversations: [main] }],
+      empty, new Set(waiting), '').map(row => row.group)
+    expect(activity(['app'])).toEqual(['attention'])
+    expect(activity(['unrelated'])).toEqual(['working'])
+    expect(activity([])).toEqual(['working'])
+  })
+
   it('puts a durable conversation block in attention and keeps ordinary progress working', () => {
     const conversation = (extra: { activeRunId?: string; blockedReason?: string; deletion?: boolean
       fork?: { status: 'pending' | 'unknown' | 'not_sent' | 'accepted' } }): ProjectMeta[] => [{

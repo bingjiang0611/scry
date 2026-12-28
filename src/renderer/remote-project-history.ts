@@ -28,12 +28,14 @@ export function projectTurns(page: RemoteHistoryTurnsPage): Turn[] {
   })
 }
 
-type HistoryRead = Pick<DesktopRemoteHistory, 'status' | 'reason' | 'turns' | 'before' | 'hasOlder' | 'snapshot' | 'detailCursor'> & {
+export type RemoteHistoryEvidence = Pick<DesktopRemoteHistory, 'status' | 'reason' | 'before' | 'hasOlder' | 'snapshot' | 'detailCursor'> & {
   partial?: boolean
+  projectPages?: { totalTurns: number; complete: boolean }
 }
 
 export async function remoteHistory(api: DesktopRemoteAPI, id: string, context: DesktopRemoteContext,
-  cursor?: { before?: number; snapshot?: string; detailCursor?: string }): Promise<HistoryRead> {
+  cursor?: Pick<RemoteHistoryEvidence, 'before' | 'snapshot' | 'detailCursor' | 'projectPages'>
+): Promise<RemoteHistoryEvidence & Pick<DesktopRemoteHistory, 'turns'>> {
   if (!context.projectChat) {
     if (!cursor) return api.history(id, context)
     return cursor.detailCursor
@@ -42,6 +44,12 @@ export async function remoteHistory(api: DesktopRemoteAPI, id: string, context: 
   }
   const page = await api.projectHistory(id, { cwd: context.cwd, ...context.projectChat,
     ...(cursor?.before !== undefined ? { before: cursor.before } : {}) })
+  if (cursor && (cursor.snapshot !== page.snapshot || cursor.projectPages?.totalTurns !== page.totalTurns)) {
+    throw new Error(REMOTE_PROJECT_CHAT_COPY.history)
+  }
+  const complete = (page.completeness === 'complete' || page.pageComplete === true) &&
+    (!cursor || cursor.projectPages?.complete === true)
   return { turns: projectTurns(page), status: 'available', hasOlder: page.hasOlder,
-    before: page.offset, partial: page.completeness === 'partial' }
+    before: page.offset, snapshot: page.snapshot, projectPages: { totalTurns: page.totalTurns, complete },
+    partial: page.hasOlder || !complete }
 }

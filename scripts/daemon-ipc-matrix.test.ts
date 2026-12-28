@@ -16,7 +16,8 @@ describe('daemon IPC routing matrix', () => {
     // Seven snapshot operations and three editor operations are served only by the desktop window.
     // Remote project actions add desktopRemote:projectAction; archived conversation listing
     // Qoder auth access/settings channels and DingTalk channels bring the count to 231; the DingTalk inbox adds five read channels (236). Fleet adds fleet:request (237).
-    expect(matrix.channels).toBe(237)
+    // One project conversation operation and two desktop client methods.
+    expect(matrix.channels).toBe(240)
     expect(matrix.defects).toEqual([])
     expect(matrix.rows.filter((row) => row.route === 'main').length).toBeGreaterThan(0)
     expect(matrix.rows.filter((row) => row.route === 'forward').length).toBeGreaterThan(0)
@@ -62,14 +63,15 @@ describe('daemon IPC routing matrix', () => {
 
   it('fails when the preload invokes a channel the registration scan did not find', () => {
     const invoked = preloadChannels()
-    expect(invoked.size).toBe(237)
+    expect(invoked.size).toBe(240)
     const missed = buildMatrix(routing, undefined, new Set([...invoked, 'agent:registeredSomeNewWay']))
     expect(missed.defects).toEqual([{ channel: 'agent:registeredSomeNewWay', problem: expect.stringContaining('registration scan did not find it') }])
   })
 
   it('reads its own inputs instead of trusting an empty scan', () => {
     const channels = collectChannels().map((entry) => entry.channel)
-    expect(channels.length).toBe(237)
+    expect(channels.length).toBe(240)
+    expect(channels).toEqual(expect.arrayContaining(['conversation:projectChat', 'desktopRemote:projectChat', 'desktopRemote:projectHistory']))
     // Registered through a handler table and through the `handle(` parameter name; both
     // were missing from the first scan, which only matched handleTrusted('literal').
     expect(channels).toContain('sourceControl:read')
@@ -93,7 +95,8 @@ describe('daemon IPC routing matrix', () => {
     // entry registers none of them in process: each must be a channel the daemon answers
     // (the gate's local-op or forward tables), or a channel the App keeps (route main).
     const gate = gateTableChannels()
-    expect(gate.size).toBe(135)
+    expect(gate.size).toBe(136)
+    expect(gate.has('conversation:projectChat')).toBe(true)
     const kept = new Set(routing.channels.filter((row: { route: string }) => row.route === 'main').map((row: { channel: string }) => row.channel))
     const mainSources = (directory: string): string[] => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
       const path = join(directory, entry.name)

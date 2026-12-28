@@ -168,6 +168,24 @@ export async function exerciseOverlays(contents) {
   const baseline = await read(layout)
   key('Escape')
   await wait(`${css('.probe-modal')} == null && ${css('.sb-session-menu')} == null`)
+  // Arm before navigation so the first sample comes from the very first
+  // layout with both portals mounted. An IPC read or an early rAF can see
+  // a moving trigger before the positioner has run for that same paint.
+  await read(`(() => {
+    const frames = window.overlayPlacementFrames = []
+    const sample = () => observer.observe(document.body)
+    const observer = new ResizeObserver(() => {
+      observer.disconnect()
+      frames.push(${layout})
+      if (frames.length < 4) requestAnimationFrame(sample)
+    })
+    const mounted = new MutationObserver(() => {
+      if (!${css('.probe-modal')} || !${css('.sb-session-menu')}) return
+      mounted.disconnect()
+      sample()
+    })
+    mounted.observe(document.body, { childList: true, subtree: true })
+  })()`)
   await click(css('.sb-nav .sb-navitem'))
   await wait(`document.getAnimations().some(animation => animation.id === 'scry-structure' && animation.currentTime < 100) && ${css('#probe-both')}?.closest('.main-content') != null`)
   await click(css('#probe-both'))
@@ -175,19 +193,9 @@ export async function exerciseOverlays(contents) {
   const openedAt = await read(`Number(document.getElementById('overlay-probe-host').dataset.openTime)`)
   check(openedAt >= 0 && openedAt <= 100, `Placement probes opened ${openedAt}ms into the page entrance`)
   check(await read(`getComputedStyle(document.querySelector('.main-content')).transform !== 'none'`), 'Placement check waited out the page transform')
-  // An animation frame callback can run before the positioning callback.
-  // Sample once immediately, then after layout and before each paint.
-  const samples = await read(`new Promise(resolve => {
-    const frames = [${layout}]
-    const sample = () => observer.observe(document.body)
-    const observer = new ResizeObserver(() => {
-      observer.disconnect()
-      frames.push(${layout})
-      if (frames.length === 4) resolve(frames)
-      else requestAnimationFrame(sample)
-    })
-    requestAnimationFrame(sample)
-  })`)
+  await wait('window.overlayPlacementFrames.length === 4')
+  const samples = await read('window.overlayPlacementFrames')
+  await read('delete window.overlayPlacementFrames')
   await read(`document.getElementById('probe-settle')?.remove()`)
   for (const animated of samples) {
     for (const field of ['dialog', 'overlay', 'menu']) check(animated[field].every((value, index) => Math.abs(value - baseline[field][index]) <= 1), `${field} moved under the page transform: ${JSON.stringify({ baseline, samples })}`)

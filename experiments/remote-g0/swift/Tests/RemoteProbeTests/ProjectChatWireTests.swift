@@ -82,14 +82,21 @@ final class ProjectChatWireTests: XCTestCase {
     XCTAssertEqual(request["rootId"] as? String, root)
     XCTAssertEqual(request["conversationId"] as? String, child)
     XCTAssertEqual(request["before"] as? Int, 1)
-    func reply(offset: Int, count: Int = 1, source: String = "managed_conversation") throws -> Data {
+    func reply(offset: Int, count: Int = 1, source: String = "managed_conversation", proof: Any? = nil) throws -> Data {
       let page = G0Transport.RunHistoryTurnsPage(turns: (0..<count).map { .init(runId: "trace-\($0)", userText: "prompt", items: []) },
         offset: offset, totalTurns: 12, hasOlder: offset > 0, snapshot: String(repeating: "a", count: 64),
         source: source, completeness: "partial")
-      return try JSONSerialization.data(withJSONObject: ["page": object(JSONEncoder().encode(page)),
+      var body = try object(JSONEncoder().encode(page))
+      body["pageComplete"] = proof
+      return try JSONSerialization.data(withJSONObject: ["page": body,
         "executionTarget": object(JSONEncoder().encode(peer))])
     }
     let managed = try query.read(reply(offset: 0), target: peer)
+    XCTAssertNil(managed.pageComplete)
+    let verified = try query.read(reply(offset: 0, proof: true), target: peer)
+    XCTAssertEqual(verified.pageComplete, true)
+    XCTAssertThrowsError(try query.read(reply(offset: 0, proof: false), target: peer))
+    XCTAssertThrowsError(try query.read(reply(offset: 0, proof: "true"), target: peer))
     XCTAssertEqual(managed.turns.first?.userText, "prompt")
     XCTAssertThrowsError(try managed.validated(before: 1, limit: 10, expectedSnapshot: nil))
     XCTAssertThrowsError(try managed.validatedOlder(limit: 10, expectedSnapshot: nil))

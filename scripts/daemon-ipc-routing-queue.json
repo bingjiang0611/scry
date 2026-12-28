@@ -2,6 +2,14 @@
   "schema": 1,
   "channels": [
     {
+      "channel": "conversation:projectChat",
+      "route": "new-op",
+      "op": "conversation",
+      "method": "projectChat",
+      "why": "执行机维护项目主对话和任务归属，首次打开时可创建空主对话",
+      "path": "navigation"
+    },
+    {
       "channel": "agent:hostQueue",
       "route": "new-op",
       "op": "hostQueue",

@@ -1,7 +1,7 @@
 import type { ConversationSummary } from '@shared/conversation-api'
 import { conversationAttentionKey, sessionAttentionKey } from '@shared/session-attention'
 import type { ProjectMeta, SessionMeta } from './env'
-import { activityGroupOf } from './sidebar-activity'
+import { activityGroupOf, conversationQuestionRunId } from './sidebar-activity'
 import { uiProviderLabel } from './constants/provider-copy'
 import { conversationTaskId, conversationTitle } from './collaboration-model'
 import { hideFilesystemPaths, visibleTitle } from './task-title'
@@ -81,7 +81,7 @@ export function resolveNotice(
       if (conversation.sideChat || conversation.archivedAt || conversationAttentionKey(conversation.id) !== key) continue
       const active = Boolean(conversation.activeRunId)
       // Same blocking rule as the sidebar's conversation rows.
-      const blocked = waiting(conversation.activeRunId) || Boolean(conversation.deletion) ||
+      const blocked = waiting(conversationQuestionRunId(conversation)) || Boolean(conversation.deletion) ||
         (conversation.fork !== undefined && conversation.fork.status !== 'accepted') ||
         (!active && conversation.blockedReason !== undefined)
       const kind = noticeKind({ active, blocked, outcome: conversation.lastRunOutcome })

@@ -55,7 +55,9 @@ describe('project main conversation', () => {
     const draft = await service.create(cwd)
     expect(await service.openProjectMain(cwd)).toEqual(renamed)
     const catalog = await service.listCatalog(cwd)
-    expect(catalog.conversations).toEqual([draft])
+    expect(await service.list(cwd)).toEqual([draft])
+    expect(catalog.conversations).toEqual(expect.arrayContaining([draft, renamed]))
+    expect(catalog.conversations).toHaveLength(2)
     expect(catalog.ownedNativeAliases.has(['codex', '', cwd, saved.bindings[0].nativeSessionId].join('\0'))).toBe(true)
     expect(catalog.ownedRunIds.has(['codex', cwd, saved.turns[0].runId].join('\0'))).toBe(true)
     const archived = await service.update(main.id, renamed.revision, { kind: 'archive', archived: true })
@@ -115,9 +117,25 @@ describe('project main conversation', () => {
     expect(await catalog.listProjectCatalog()).toEqual([])
     projects.remember(cwd)
     expect(await catalog.listProjectCatalog()).toMatchObject([{
-      cwd, name: 'Another name', conversations: [], sessions: [{ sessionId: 'unrelated' }]
+      cwd, name: 'Another name', conversations: [{ id: main.id, projectMain: true, lastRunOutcome: 'completed' }],
+      sessions: [{ sessionId: 'unrelated' }]
     }])
     expect(await catalog.conversationStore().openProjectMain(cwd)).toEqual(saved)
+  })
+
+  it('associates an active host command only with its own pending project trace', async () => {
+    const { cwd, store } = fixture
+    const root = await store.openProjectMain(cwd)
+    const commandId = randomUUID()
+    const runId = randomUUID()
+    await store.begin(root.id, { expectedRevision: 0, commandId, runId, target: { providerId: 'codex', continuationKey: 'target' },
+      payloadHash: 'a'.repeat(64), items: [], selectedItems: [], firstQuestion: 'check' })
+    const catalogFor = async (activeRunId: string | null) => (await reopen(() => ({
+      revSeq: 2, legacy: false, title: null, pinnedAt: null, archivedAt: null, activeRunId, turnOrdinals: () => new Map<string, number>()
+    })).listCatalog(cwd)).conversations[0]
+    expect(await catalogFor(commandId)).toMatchObject({ activeRunId: commandId, activeTraceRunId: runId })
+    expect(await catalogFor(randomUUID())).not.toHaveProperty('activeTraceRunId')
+    expect(await catalogFor(null)).not.toHaveProperty('activeTraceRunId')
   })
 
   it('uses the host projection for current activity and rejects unavailable or archived ownership', async () => {

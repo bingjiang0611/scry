@@ -94,8 +94,14 @@ describe('new managed conversations show as one sidebar row', () => {
       const base = { cwd, providerId: 'codex' as const, runtimeProvider: 'codex_cli' as const, prompt: 'same title' }
       catalog.appSessionStore().record({ ...base, runId, externalSessionId: 'native-project' })
       catalog.appSessionStore().record({ ...base, runId: 'other-run', externalSessionId: 'unrelated' })
-      const expected = [{ cwd, sessions: [{ sessionId: 'unrelated' }], conversations: [{ id: ordinary.id }] }]
-      expect(await catalog.listProjectCatalog()).toMatchObject(expected)
+      const checkCatalog = async () => {
+        const projects = await catalog.listProjectCatalog()
+        expect(projects).toMatchObject([{ cwd, sessions: [{ sessionId: 'unrelated' }] }])
+        const rows = projects[0].conversations
+        expect(rows.filter(row => !row.projectMain)).toMatchObject([{ id: ordinary.id }])
+        expect(rows.filter(row => row.projectMain)).toMatchObject(role === 'main' ? [{ id: main.id, activeRunId: runId }] : [])
+      }
+      await checkCatalog()
       const approval = { runId, step: 'question_opened' as const, questionId: 'permission', questionKind: 'approval' }
       expect(sink.execute({
         type: 'run.effect_result', commandId: 'approval', actor: 'system', scope: 'system', at: Date.now(),
@@ -104,7 +110,7 @@ describe('new managed conversations show as one sidebar row', () => {
       submit('project-queued', 'queued')
       expect((await store.required(owner.id)).bindings[0].nativeSessionId).toBeUndefined()
       expect(projection.read()).toContainEqual(expect.objectContaining({ sessionId: 'native-project', runId: 'project-queued' }))
-      expect(await catalog.listProjectCatalog()).toMatchObject(expected)
+      await checkCatalog()
       expect(sink.getSession(owner.id)).toMatchObject({ activeRunId: runId, lastRunId: 'project-queued', pendingQuestions: 1 })
       expect(sink.getInteraction(runId, 'permission')).toMatchObject({ kind: 'approval', state: 'open' })
     } finally { sink.close() }
@@ -122,12 +128,11 @@ describe('new managed conversations show as one sidebar row', () => {
       sessionId: 'native-a', externalSessionId: 'native-a', runId: sent.runId, providerId: 'codex',
       cwd: current.cwd, preview: 'hello', ts: 1_700_000_000_000, runtimeProvider: 'codex_cli'
     }]))
-    type ListedProject = Awaited<ReturnType<typeof current.catalog.listProjectCatalog>>[number] & { conversations?: Array<{ id: string }> }
-    const listed = await current.catalog.listProjectCatalog() as ListedProject[]
+    const listed = await current.catalog.listProjectCatalog()
     const project = listed.find(item => item.cwd === current.cwd)
     expect(project?.conversations?.map(item => item.id)).toEqual([conversation.id])
     expect(project?.sessions).toEqual([])
-    const again = await current.catalog.listProjectCatalog() as ListedProject[]
+    const again = await current.catalog.listProjectCatalog()
     expect(again.find(item => item.cwd === current.cwd)?.sessions).toEqual([])
   })
 
@@ -153,8 +158,7 @@ describe('new managed conversations show as one sidebar row', () => {
       }
     ]))
     const spy = vi.spyOn(service, 'listCatalog')
-    type ListedProject = Awaited<ReturnType<typeof current.catalog.listProjectCatalog>>[number] & { conversations?: Array<{ id: string }> }
-    const listed = await current.catalog.listProjectCatalog() as ListedProject[]
+    const listed = await current.catalog.listProjectCatalog()
     const project = listed.find(item => item.cwd === current.cwd)
     expect(project?.conversations?.map(item => item.id)).toEqual([conversation.id])
     expect(project?.sessions.map(item => item.sessionId)).toEqual(['native-source'])

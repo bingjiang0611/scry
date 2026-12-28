@@ -18,6 +18,7 @@
 | `conversation:previewAdoption` | new-op | `conversation:previewAdoption` | history | — | 对话账本在 daemon 的 SQLite 里 |
 | `conversation:previewDeletion` | new-op | `conversation:previewDeletion` | navigation | — | 对话账本在 daemon 的 SQLite 里 |
 | `conversation:previewSideChat` | new-op | `conversation:previewSideChat` | compose | — | 对话账本在 daemon 的 SQLite 里 |
+| `conversation:projectChat` | new-op | `conversation:projectChat` | navigation | — | 执行机维护项目主对话和任务归属，首次打开时可创建空主对话 |
 | `conversation:read` | new-op | `conversation:read` | history | — | 对话账本在 daemon 的 SQLite 里 |
 | `conversation:readItem` | new-op | `conversation:readItem` | history | — | 对话账本在 daemon 的 SQLite 里 |
 | `conversation:readSideChatSnapshot` | new-op | `conversation:readSideChatSnapshot` | history | — | 对话账本在 daemon 的 SQLite 里 |

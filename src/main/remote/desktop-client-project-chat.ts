@@ -61,11 +61,14 @@ function historyTurn(value: unknown): RemoteHistoryTurn {
 
 export function projectHistoryPage(value: unknown, query: ProjectChatHistoryQuery): RemoteHistoryTurnsPage {
   if (!record(value)) fail('invalid_history_response')
-  const { source, snapshot, completeness, offset, totalTurns, turns, hasOlder } = value
+  const { source, snapshot, completeness, pageComplete, offset, totalTurns, turns, hasOlder } = value
   if (source !== 'managed_conversation' || !text(snapshot, 512) || !oneOf(completeness, ['partial', 'complete']) ||
       !Array.isArray(turns) || turns.length > 200 || typeof totalTurns !== 'number' || !Number.isSafeInteger(totalTurns) ||
       typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || hasOlder !== (offset > 0) ||
       offset + turns.length !== (query.before ?? totalTurns) || offset + turns.length > totalTurns ||
+      (completeness === 'complete' && turns.length !== totalTurns) ||
+      (pageComplete !== undefined && (pageComplete !== true || turns.length === totalTurns)) ||
       (hasOlder && !turns.length)) fail('invalid_history_response')
-  return { source, snapshot, completeness, offset, totalTurns, turns: turns.map(historyTurn), hasOlder }
+  return { source, snapshot, completeness, offset, totalTurns, turns: turns.map(historyTurn), hasOlder,
+    ...(pageComplete === true ? { pageComplete } : {}) }
 }

@@ -156,15 +156,35 @@ describe('managed history for paired devices', () => {
     const newest = await readProjectChatHistory(service, query)
     expect(newest.snapshot).toMatch(/^[a-f0-9]{64}$/)
     expect(newest.snapshot).not.toBe(original.snapshot)
-    expect(newest).toMatchObject({ offset: 13, totalTurns: 23, hasOlder: true, completeness: 'partial' })
+    expect(newest).toMatchObject({ offset: 13, totalTurns: 23, hasOlder: true, completeness: 'partial', pageComplete: true })
     const middle = await readProjectChatHistory(service, { ...query, before: newest.offset })
     const oldest = await readProjectChatHistory(service, { ...query, before: middle.offset })
-    expect(middle).toMatchObject({ offset: 3, snapshot: newest.snapshot, hasOlder: true })
-    expect(oldest).toMatchObject({ offset: 0, snapshot: newest.snapshot, hasOlder: false, completeness: 'partial' })
+    expect(middle).toMatchObject({ offset: 3, snapshot: newest.snapshot, hasOlder: true, pageComplete: true })
+    expect(oldest).toMatchObject({ offset: 0, snapshot: newest.snapshot, hasOlder: false, completeness: 'partial', pageComplete: true })
     expect([...oldest.turns, ...middle.turns, ...newest.turns].map(turn => turn.runId)).toEqual(
       Array.from({ length: 24 }, (_, index) => 'trace-' + (index + 1)).filter(id => id !== 'trace-2'))
     for (const before of [0, -1, 1.5, 24]) {
       await expect(readProjectChatHistory(service, { ...query, before })).rejects.toThrow('invalid_history_cursor')
+    }
+  })
+
+  it('does not certify a window containing a masked, missing or truncated turn', async () => {
+    const bodies = await seed(31)
+    bodies.delete('trace-1')
+    bodies.get('trace-2')!.userText = 'password=private'
+    bodies.get('trace-12')!.items = [modelEvent('trace-12', 'masked', { modelContent: {
+      storage: 'complete', encoding: 'utf8', source: 'provider', savedBytes: 6, content: 'masked',
+      sourceCompleteness: 'complete', redaction: 'applied', reasons: []
+    } })]
+    bodies.get('trace-22')!.items = [modelEvent('trace-22', 'short', { modelContent: {
+      storage: 'truncated', encoding: 'utf8', source: 'provider', savedBytes: 5, content: 'short',
+      sourceCompleteness: 'partial', redaction: 'disabled', reasons: ['source_truncated']
+    } })]
+    const service = reader(bodies)
+    for (const before of [31, 21, 11, 1]) {
+      const page = await readProjectChatHistory(service, { ...query, before })
+      expect(page.completeness).toBe('partial')
+      expect(page).not.toHaveProperty('pageComplete')
     }
   })
 
@@ -210,10 +230,11 @@ describe('managed history for paired devices', () => {
     const service = reader(bodies)
     const last = await readProjectChatHistory(service, { ...query, before: 2 })
     expect(last).toMatchObject({ offset: 1, hasOlder: true, completeness: 'partial', turns: [{ runId: 'trace-2' }] })
+    expect(last).not.toHaveProperty('pageComplete')
     expect(last.turns[0].items[0].text.startsWith('private')).toBe(false)
     expect(last.turns[0].items[0].text).toHaveLength(large.length)
     const first = await readProjectChatHistory(service, { ...query, before: last.offset })
-    expect(first).toMatchObject({ offset: 0, hasOlder: false, turns: [{ runId: 'trace-1' }] })
+    expect(first).toMatchObject({ offset: 0, hasOlder: false, pageComplete: true, turns: [{ runId: 'trace-1' }] })
     const second = bodies.get('trace-2')!
     second.items = [second.items[0], modelEvent('trace-2', 'private-omission', { kind: 'harness', stage: 'result' })]
     expect((await readProjectChatHistory(service, query)).turns.at(-1)?.items).toEqual([])
@@ -231,6 +252,7 @@ describe('managed history for paired devices', () => {
     body.items = [modelEvent('trace-1', 'x' + '🙂\u0001'.repeat(160_000))]
     const page = await readProjectChatHistory(service, query)
     expect(page).toMatchObject({ offset: 0, totalTurns: 1, completeness: 'partial', hasOlder: false })
+    expect(page).not.toHaveProperty('pageComplete')
     expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(HISTORY_PAGE_BUDGET.first.bytes)
     const text = page.turns[0].items[0].text
     expect(text.length).toBeGreaterThan(0)

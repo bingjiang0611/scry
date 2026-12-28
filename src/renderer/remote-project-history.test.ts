@@ -48,6 +48,29 @@ describe('remote project conversation', () => {
     expect(() => projectTurns({ ...page, turns: [{ userText: '', items: [] }] })).toThrow()
   })
 
+  it.each(['none', 'first', 'middle', 'last', 'legacy'])('keeps partial until every page is proven (gap: %s)', async gap => {
+    const projectHistory = vi.fn()
+    const api = { projectHistory } as unknown as DesktopRemoteAPI
+    for (const [index, name] of ['first', 'middle', 'last'].entries()) {
+      projectHistory.mockResolvedValueOnce({ ...page, offset: 2 - index, hasOlder: index !== 2,
+        ...(gap === 'legacy' || gap === name ? {} : { pageComplete: true }) })
+    }
+    const first = await remoteHistory(api, id, context)
+    const middle = await remoteHistory(api, id, context, first)
+    const last = await remoteHistory(api, id, context, middle)
+    expect([first.partial, middle.partial, last.partial]).toEqual([true, true, gap !== 'none'])
+  })
+
+  it('rejects stale pages instead of certifying a mixed project history', async () => {
+    const projectHistory = vi.fn().mockResolvedValueOnce({ ...page, pageComplete: true })
+    const api = { projectHistory } as unknown as DesktopRemoteAPI
+    const first = await remoteHistory(api, id, context)
+    for (const changed of [{ snapshot: 'different' }, { totalTurns: 4 }]) {
+      projectHistory.mockResolvedValueOnce({ ...page, offset: 1, pageComplete: true, ...changed })
+      await expect(remoteHistory(api, id, context, first)).rejects.toThrow()
+    }
+  })
+
   it('isolates project receipts, drafts and queued messages even when paths and provider names match', () => {
     const receipt: DesktopRemoteIntent = { context, connectionId: id, createdAt: 1, intentId: 'pending', status: 'unknown' }
     expect(intentMatches(receipt, context)).toBe(true)
