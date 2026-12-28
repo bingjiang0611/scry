@@ -54,8 +54,31 @@ export function parseWorkspaceStartSelection(value: unknown): WorkspaceStartSele
 }
 
 
+const workspaceDependencyReasons = [
+  'disabled', 'unsupported', 'not-installed', 'mismatch', 'unsafe', 'unavailable', 'unknown'
+] as const
+
+export type WorkspaceDependencyReason = typeof workspaceDependencyReasons[number]
+export type WorkspaceDependencyResult =
+  | { status: 'reused'; source: 'project' | 'cache'; files: number; bytes: number }
+  | { status: 'skipped'; reason: WorkspaceDependencyReason }
+
+export function parseWorkspaceDependencyResult(value: unknown): WorkspaceDependencyResult | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const data = value as Record<string, unknown>
+  if (data.status === 'skipped') {
+    const reason = workspaceDependencyReasons.find(item => item === data.reason)
+    return reason ? { status: 'skipped', reason } : undefined
+  }
+  const { source, files, bytes } = data
+  if (data.status !== 'reused' || (source !== 'project' && source !== 'cache') ||
+      typeof files !== 'number' || !Number.isSafeInteger(files) || files <= 0 ||
+      typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0) return undefined
+  return { status: 'reused', source, files, bytes }
+}
+
 const STAGES: ReadonlySet<string> = new Set([
-  'preparing', 'checking_out', 'verifying', 'cancelling', 'cancelled', 'completed', 'failed'
+  'preparing', 'checking_out', 'verifying', 'dependencies', 'cancelling', 'cancelled', 'completed', 'failed'
 ])
 const HASH = /^[a-f0-9]{64}$/
 
@@ -84,6 +107,7 @@ export function parseWorkspacePrepareProgress(value: unknown): WorkspacePrepareP
     ) return undefined
     checkout = { completed, total, percent }
   }
+  const dependencies = parseWorkspaceDependencyResult(value.dependencies)
   const details: string[] = []
   if (Array.isArray(value.details)) {
     for (const entry of value.details.slice(-40)) {
@@ -95,6 +119,7 @@ export function parseWorkspacePrepareProgress(value: unknown): WorkspacePrepareP
     repositoryId: value.repositoryId,
     stage: value.stage as WorkspacePrepareStage,
     workspacePrepared: value.workspacePrepared,
+    ...(dependencies ? { dependencies } : {}),
     ...(checkout ? { checkout } : {}),
     cancellable: value.cancellable,
     details,

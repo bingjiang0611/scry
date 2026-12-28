@@ -15,7 +15,8 @@ import type {
 } from '../../shared/source-control'
 import type { PreparedWorkspace, WorkspaceChoices, WorkspaceChoicesRequest, WorkspacePrepareRequest, WorkspaceStartStatus } from '../../shared/workspace-selection'
 import { inspectWorkspaceStart, prepareWorkspace as prepareWorkspaceTarget, startWorkspace, type StartPreparedWorkspace, type WorkspaceBusyScope, type WorkspaceStartDependencies, type WorkspaceStartOptions, type WorkspaceStartRequest } from './workspace-start'
-import { readWorkspaceChoices, validateWorkspaceBranch } from './workspace-choices'
+import { checkedBranch, workspaceInventory } from './workspace-inventory'
+import { worktreeTools } from './worktree-tools'
 import { runWorkspaceOperation, type WorkspaceOperationHost } from './workspace-operation'
 import { ScGit, isNotRepository, type GitIdentity } from './git'
 import { ScGithub, type GithubSession } from './github'
@@ -159,52 +160,18 @@ export class SourceControlService {
     }
   }
 
-  async workspaceChoices(request: WorkspaceChoicesRequest): Promise<ScRead<WorkspaceChoices>> {
-    try {
-      if (this.closed) throw new Error('应用正在退出')
-      await this.store.ready
-      const directory = this.options.authorizeDirectory(request.cwd)
-      const identity = await this.git.identity(directory)
-      this.options.authorizeDirectory(identity.root)
-      this.identities.set(identity.id, identity)
-      const snapshot = await this.git.revisionSnapshot(identity)
-      const busyRoots = new Set<string>()
-      let unknownCwd = false
-      for (const cwd of new Set(this.options.unsettledDirectories())) {
-        if (!cwd) {
-          unknownCwd = true
-          continue
-        }
-        try {
-          if (cwd === directory || cwd === identity.root) {
-            busyRoots.add(identity.root)
-            continue
-          }
-          const active = await this.git.identity(cwd)
-          if (active.commonDir === identity.commonDir) busyRoots.add(active.root)
-        } catch (error) {
-          if (!isNotRepository(error)) throw error
-        }
-      }
-      const commonDirBusy = unknownCwd || busyRoots.size > 0 || this.active.has(identity.commonDir)
-      if (await this.store.unresolved(identity.commonDir))
-        snapshot.writeBlocker = '有尚未核查的操作，请先查看操作记录'
-      return { status: 'available', data: await readWorkspaceChoices(this.git, identity, snapshot, request, {
-        commonDirBusy, busyRoots, unknownCwd, recentWorktrees: await this.store.recentWorktrees(identity.commonDir)
-      }) }
-    } catch (error) {
-      return { status: isNotRepository(error) ? 'unavailable' : 'failed', reason: scMessage(error) }
-    }
+  workspaceChoices(request: WorkspaceChoicesRequest): Promise<ScRead<WorkspaceChoices>> {
+    return workspaceInventory({
+      closed: this.closed, store: this.store, git: this.git, options: this.options, active: this.active, identities: this.identities
+    }, request)
   }
 
-  async validateWorkspaceBranch(request: ScRef & { name: string }): Promise<ScRead<{ name: string }>> {
-    try {
-      const identity = await this.identity(request)
-      await validateWorkspaceBranch(this.git, identity, request.name)
-      return { status: 'available', data: { name: request.name } }
-    } catch (error) {
-      return { status: 'failed', reason: scMessage(error) }
-    }
+  validateWorkspaceBranch(request: ScRef & { name: string }): Promise<ScRead<{ name: string }>> {
+    return checkedBranch({ git: this.git, identity: ref => this.identity(ref) }, request)
+  }
+
+  worktreeTools(onProgress?: WorkspaceStartOptions['onProgress']) {
+    return worktreeTools(this.workspaceOperationHost(), (from, to) => this.rememberPreparedWorkspaceSource(from, to), onProgress)
   }
 
   private workspaceDependencies(identity: GitIdentity): WorkspaceStartDependencies {
@@ -290,6 +257,8 @@ export class SourceControlService {
     try {
       const identity = await this.identity(ref)
       return await this.exclusive(identity, async () => {
+        const conflict = await this.store.journalConflict(ref)
+        if (conflict) return { status: 'available', data: { phase: 'git_requested', operation: conflict } }
         const record = await this.store.get(ref.operationId)
         if (!record) return { status: 'available', data: null }
         return { status: 'available', data: await inspectWorkspaceStart(identity, record, this.workspaceDependencies(identity)) }
@@ -434,6 +403,8 @@ export class SourceControlService {
   async reconcile(ref: ScRef & { operationId: string }): Promise<ScOperation> {
     const identity = await this.identity(ref)
     return this.exclusive(identity, async () => {
+      const conflict = await this.store.journalConflict(ref)
+      if (conflict) return conflict
       const record = await this.store.get(ref.operationId)
       if (!record || record.operation.repositoryId !== identity.id) throw new Error('操作不属于此仓库')
       return reconcileUnknownOperation(identity, record, {
@@ -449,6 +420,8 @@ export class SourceControlService {
   async acknowledge(ref: ScRef & { operationId: string }): Promise<ScOperation> {
     const identity = await this.identity(ref)
     return this.exclusive(identity, async () => {
+      const conflict = await this.store.journalConflict(ref, true)
+      if (conflict) return conflict
       const record = await this.store.get(ref.operationId)
       if (!record || record.operation.repositoryId !== identity.id || record.operation.status !== 'unknown')
         throw new Error('只能处理本仓库结果未知的操作')
@@ -490,7 +463,7 @@ export class SourceControlService {
   async dispose(): Promise<void> {
     this.closed = true
     this.git.process.dispose()
-    await Promise.allSettled([...this.pending])
+    await Promise.allSettled([this.store.ready, ...this.pending])
     await this.store.flushDrafts()
   }
 }

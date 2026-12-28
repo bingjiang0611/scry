@@ -40,6 +40,7 @@ export async function reconcileUnknownOperation(
   deps: ReconcileDependencies
 ): Promise<ScOperation> {
   if (record.operation.status !== 'unknown') return record.operation
+  if (record.operation.action === 'worktreeSnapshot') return record.operation
   if (record.operation.action === 'prepareWorkspace')
     return (await inspectWorkspaceStart(identity, record, deps.workspaceDependencies(identity))).operation
   const { intent } = record

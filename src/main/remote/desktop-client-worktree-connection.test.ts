@@ -111,6 +111,7 @@ describe('DesktopRemoteClient managed worktree and receipt recovery', () => {
   it('projects host workspaceProgress onto runStatus and follows the completed step after admission', async () => {
     const runId = randomUUID()
     const operationId = randomUUID()
+    const dependencies = { status: 'skipped', reason: 'mismatch' }
     const progress = {
       operationId,
       repositoryId: 'a'.repeat(64),
@@ -134,7 +135,7 @@ describe('DesktopRemoteClient managed worktree and receipt recovery', () => {
         if (!request.known) return statusSnapshot(fixture.host.hostId, { runs: [statusRun(runId, { workspaceProgress: progress })] })
         if (follows++ > 0) return new Promise<never>(() => {})
         return admitted.then(() => ({ subscribe: { mode: 'events', hostId: fixture.host.hostId, logId: 'fixture-log', seq: 2, events: [],
-          hints: [{ kind: 'run', runId, outputSeq: 0, workspaceProgress: { ...progress, stage: 'completed', cancellable: false } }] } }))
+          hints: [{ kind: 'run', runId, outputSeq: 0, workspaceProgress: { ...progress, stage: 'completed', cancellable: false, dependencies } }] } }))
       }
     })
     try {
@@ -152,7 +153,7 @@ describe('DesktopRemoteClient managed worktree and receipt recovery', () => {
       })
       releaseAdmitted()
       await vi.waitFor(async () => {
-        expect((await fixture.client.runStatus(id, runId)).workspaceProgress).toMatchObject({ stage: 'completed', cancellable: false })
+        expect((await fixture.client.runStatus(id, runId)).workspaceProgress).toMatchObject({ stage: 'completed', cancellable: false, dependencies })
       })
       const operations = fixture.tlsRequest.mock.calls.map(call => (call[0].request as { op?: string }).op)
       expect(operations).not.toContain('watch')

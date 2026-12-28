@@ -17,6 +17,7 @@ import { SourceControlOperations } from './SourceControlOperations'
 import { SourceControlFileRow } from './SourceControlFileRow'
 import { SourceControlTransportDialog } from './SourceControlTransportDialog'
 import { SourceControlRepositoryDialog } from './SourceControlRepositoryDialog'
+import { WorktreeTools } from './WorktreeTools'
 import { sourceControlActionNames as actionNames, sourceControlStatusNames as statusNames, sourceControlOperationCopy, sourceControlFileCopy } from '../constants/source-control-copy'
 import { Notice } from './primitives/Notice'
 import { IconButton } from './primitives/IconButton'
@@ -103,18 +104,20 @@ export function SourceControlPanel({ cwd, active, api: injectedApi }: { cwd: str
       diffEpoch.current++
     }
   }, [])
-  const refresh = useCallback(async (): Promise<void> => {
+  const refresh = useCallback(async (preserve?: ScRepository): Promise<void> => {
     const ticket = ++epoch.current
     const editingVersion = messageVersion.current
     const next = await api.read(cwd)
     if (!alive.current || ticket !== epoch.current) return
-    diffEpoch.current++
     setState(next)
     setCachedAt(null)
     setFreshReadFailed(false)
-    setSelected([])
-    setDiff(null)
-    setSelection(null)
+    if (next.status !== 'available' || next.data.id !== preserve?.id || next.data.revision !== preserve.revision) {
+      diffEpoch.current++
+      setSelected([])
+      setDiff(null)
+      setSelection(null)
+    }
     if (next.status === 'available') {
       await messageQueue.current
       const [latest, commitDraft] = await Promise.all([
@@ -299,7 +302,11 @@ export function SourceControlPanel({ cwd, active, api: injectedApi }: { cwd: str
         <div><strong>{repo ? basename(repo.root) : '源代码管理'}</strong><span className="sc-branch"> / {repo?.branch ?? 'Detached / unborn'}</span>
           {repo && <small>{repo.upstream ? `上游 ${repo.upstream}` : '尚未设置上游'} · {pushed ? '本次推送已确认' : `↑${repo.ahead ?? '未知'} ↓${repo.behind ?? '未知'}`}</small>}
         </div>
-        <div className="sc-header-actions"><button disabled={busy} onClick={() => setDetailsOpen(true)}>详情</button>
+        <div className="sc-header-actions">
+          {!injectedApi && repo && active && typeof window !== 'undefined' && window.scry?.workspaceSelection?.tools &&
+            <WorktreeTools key={repo.id} repo={repo} api={window.scry.workspaceSelection.tools}
+              disabled={locked || refreshing} refresh={() => refresh(repo)} />}
+          <button disabled={busy} onClick={() => setDetailsOpen(true)}>详情</button>
           <button disabled={busy} aria-busy={refreshing} aria-disabled={refreshing} title="刷新后需要重新选择工作区提交范围" onClick={manualRefresh}><BusyLabel busy={showRefreshing}>刷新</BusyLabel></button></div>
       </header>
       {error && <Notice tone="bad" role="alert" className="sc-notice sc-error" action={<>
