@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ConversationForkRequest, ConversationMetadataChange, ConversationPage, ConversationSummary } from '@shared/conversation-api'
 import { composerDraftKey, type ComposerDraftAttachment, type ComposerDraftStore } from '../composer-drafts'
+import type { OpenProjectChat } from '../project-chat'
 import { forkableRunIdsOf, rewindRunIdsOf } from '../conversation-view-availability'
 export { forkableRunIdsOf, rewindRunIdsOf } from '../conversation-view-availability'
 import type { ConversationHostChatProps } from '../conversation-chat-props'
@@ -25,7 +26,7 @@ import { latestSteerCapability } from '../steer'
 import { pendingRecovery } from '../composer-pending'
 import { runStructuralTransition } from '../structural-motion'
 import { useRunTraceStream } from '../hooks/useRunTraceStream'
-import { missingConversationTurns, projectConversationTurns } from '../conversation-turn-projection'
+import { conversationLiveRun, conversationTraceRunId, missingConversationTurns, projectConversationTurns } from '../conversation-turn-projection'
 
 
 import '../conversation.css'
@@ -37,7 +38,7 @@ const message = ipcErrorMessage
 export interface ConversationProjection { conversationId: string; turns: Turn[]; busy: boolean; atNewest: boolean }
 
 /** Same chat/composer, separate durable ownership from each native session. */
-export function ConversationView({ conversation, draftStore, chatProps, initialAgentId, onChanged, onProjection, onOpenConversation, initialViewPosition, embedded, liveVisible = true }: {
+export function ConversationView({ conversation, draftStore, chatProps, initialAgentId, onChanged, onProjection, onOpenConversation, onOpenProjectChat, initialViewPosition, embedded, liveVisible = true }: {
   conversation: ConversationSummary
   draftStore: ComposerDraftStore
   chatProps: ConversationHostChatProps
@@ -45,6 +46,7 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
   onChanged: () => void
   onProjection: (projection: ConversationProjection) => void
   onOpenConversation: (conversation: ConversationSummary) => void
+  onOpenProjectChat?: OpenProjectChat
   /**
    * Remembered position of this exact view. It is applied once, in the same commit that
    * first shows authoritative turns, so the restore never races the asynchronous page.
@@ -147,12 +149,14 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
   }, [conversation.id])
 
   const activeRunId = page?.summary.activeRunId
+  const traceRunId = useMemo(() => conversationTraceRunId(page, conversation), [page, conversation])
   // 只有正在看的这一个 run 走自己的有界流：没有可见流时读一次权威分页，不做定时轮询。
-  const stream = useRunTraceStream(liveVisible ? activeRunId : undefined, () => {
+  const stream = useRunTraceStream(liveVisible ? traceRunId : undefined, () => {
     // 终态事件到达：先读回权威分页（含归档后的正式轮次），下一次渲染再让分页接管时间线。
     void refresh().catch(error => { if (mounted.current) setError(`读取本轮最终记录失败：${message(error)}`) })
   })
-  const live = stream.run
+  const live = liveVisible && (stream.status === 'live' || stream.run?.done)
+    ? conversationLiveRun(conversation, traceRunId, stream.run) : undefined
   useConversationSessionsViewed(conversation.id, !embedded, page)
   useEffect(() => {
     if (stream.status === 'limit') setNotice(CONVERSATION_COPY.liveStreamLimited)
@@ -171,7 +175,7 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
       if ((event?.kind === 'conversation_changed' && event.conversationId === conversation.id) || event?.kind === 'resynchronize') resync()
       // 终态可先清除 activeRunId，归档正文随后才可读。本页已结束的轮次仍需
       // 响应落库通知；不因一次缺失正文的分页快照而永久停留在旧时间线。
-      if (event?.kind === 'turn_recorded' && (event.runId === activeRunId ||
+      if (event?.kind === 'turn_recorded' && (event.runId === traceRunId ||
         pageRef.current?.turns.some(turn => turn.runId === event.runId))) resync()
     })
     document.addEventListener('visibilitychange', resume)
@@ -179,7 +183,7 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
       disposed = true; mounted.current = false; ++refreshGeneration.current
       off?.(); document.removeEventListener('visibilitychange', resume)
     }
-  }, [refresh, reload, conversation.id, activeRunId])
+  }, [refresh, reload, conversation.id, activeRunId, traceRunId])
 
   useEffect(() => {
     const history = historyRef.current
@@ -267,9 +271,9 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
   })
   const { pending, pendingHealth, working: submitting, checkPending, continuePending, settlePending, dismissReceipt } = submission
   const receipts = drafts.get(draftKey)?.receipts
-  const turns = useMemo<Turn[]>(() => projectConversationTurns({ pageTurns: page?.turns ?? [], activeRunId, live,
+  const turns = useMemo<Turn[]>(() => projectConversationTurns({ pageTurns: page?.turns ?? [], activeRunId: traceRunId, live,
     cwd: conversation.cwd, ...(pending ? { pending: { commandId: pending.commandId, prompt: pending.prompt } } : {}) }),
-  [page, live, activeRunId, conversation.cwd, pending])
+  [page, live, traceRunId, conversation.cwd, pending])
   useEffect(() => { onProjection({ conversationId: conversation.id, turns, busy: Boolean(activeRunId), atNewest: true }) }, [conversation.id, turns, activeRunId, onProjection])
   useEffect(() => {
     if (!page || submitting) return
@@ -384,10 +388,11 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
       if (mounted.current) setError(`分支结果尚未确认：${message(error)}。不会自动重建；核对 / 继续使用同一条请求，宿主若尚未收到则可能首次执行。`)
     } finally { busyRef.current = false; if (mounted.current) setWorking(false) }
   }
-  const missing = missingConversationTurns(page?.turns ?? [], activeRunId, live)
+  const missing = missingConversationTurns(page?.turns ?? [], traceRunId, live)
   const inherited = page?.bindings.some(binding => binding.retiredReason && binding.continuationKey.startsWith('unverified-legacy:'))
   const firstHandoff = inherited && page?.turns.every(turn => turn.delivery.status === 'imported')
   return <ConversationViewBody
+    onOpenProjectChat={onOpenProjectChat}
     conversation={conversation} liveVisible={liveVisible} draftKey={draftKey} page={page} input={input} missing={missing}
     olderLoading={olderLoading} onLoadOlder={() => { void loadOlder() }}
     working={working || submitting} submitting={submitting} managing={managing} forkAttempt={forkAttempt}

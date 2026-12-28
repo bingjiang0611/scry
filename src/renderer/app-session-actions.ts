@@ -5,6 +5,7 @@ import { LOADING_COPY, SESSION_EMPTY_COPY, SESSION_SAVE_COPY } from './constants
 import { runStructuralTransition } from './structural-motion'
 import { browserStorage } from './browser-storage'
 import { loadStoredConversation, persistSessionSelection, readStoredSessionSelection } from './session-restore'
+import { readProjectConversation } from './project-chat'
 import { workspaceRunSession } from './workspace-drafts'
 import type { ProviderContext, SessionProviderId } from '@shared/provider'
 import type { ConversationSummary } from '@shared/conversation-api'
@@ -345,8 +346,9 @@ export function createSessionActions({
     const stored = readStoredSessionSelection(browserStorage())
     if (!stored) return
     if (stored.conversationId) {
-      const conversation = await loadStoredConversation(stored, async id =>
-        (await window.scry.conversations.list(stored.cwd)).find(item => item.id === id) ?? null)
+      const conversation = await loadStoredConversation(stored, async id => stored.projectRootId
+        ? readProjectConversation(window.scry.conversations, stored.cwd, { rootId: stored.projectRootId, conversationId: id }, isCurrent)
+        : (await window.scry.conversations.list(stored.cwd)).find(item => item.id === id) ?? null)
       if (!isCurrent()) return
       if (conversation) return pickConversation(conversation) ? 'conversation' : undefined
       await pickRecent(stored.cwd)

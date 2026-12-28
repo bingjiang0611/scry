@@ -49,6 +49,7 @@ export const Sidebar = memo(function Sidebar({
   activeCwd,
   activeSessionId = null,
   activeConversationId,
+  activeProjectMain,
   onPickConversation,
   activeProviderId,
   collaboration,
@@ -71,6 +72,7 @@ export const Sidebar = memo(function Sidebar({
   onArchiveConversation,
   onRenameConversation,
   onNewProjectChat,
+  onOpenProjectChat,
   onToggleProjectPin,
   onRenameProject,
   onRemoveProject,
@@ -103,6 +105,7 @@ export const Sidebar = memo(function Sidebar({
   activeRemote = null,
   onPickRemoteSession,
   onNewRemoteProjectChat,
+  onOpenRemoteProjectChat,
   onArchiveRemoteSession,
   onArchivedRemoteSession,
   onRemovedRemoteProject
@@ -112,6 +115,7 @@ export const Sidebar = memo(function Sidebar({
   activeCwd: string | null
   activeSessionId?: string | null
   activeConversationId?: string
+  activeProjectMain?: boolean
   onPickConversation?: (conversation: ConversationSummary) => void
   activeProviderId?: SessionProviderId
   collaboration?: SessionCollaboration
@@ -134,6 +138,7 @@ export const Sidebar = memo(function Sidebar({
   onArchiveConversation?: (conversation: ConversationSummary) => Promise<void>
   onRenameConversation?: (conversation: ConversationSummary, title: string) => Promise<void>
   onNewProjectChat?: (cwd: string) => void
+  onOpenProjectChat?: (cwd: string) => Promise<void>
   onToggleProjectPin?: (project: ProjectMeta) => void
   onRenameProject?: (project: ProjectMeta, name: string) => void | Promise<void>
   onRemoveProject?: (project: ProjectMeta) => void | Promise<void>
@@ -168,6 +173,7 @@ export const Sidebar = memo(function Sidebar({
   activeRemote?: ActiveRemoteLocation | null
   onPickRemoteSession?: (connectionId: string, session: RemoteSessionRef) => void
   onNewRemoteProjectChat?: (connectionId: string, cwd: string) => void
+  onOpenRemoteProjectChat?: (connectionId: string, cwd: string) => void
   onArchiveRemoteSession?: (connectionId: string, session: RemoteSessionRef) => void
   onArchivedRemoteSession?: (connectionId: string, session: RemoteSessionRef) => void
   onRemovedRemoteProject?: (connectionId: string, cwd: string) => void
@@ -424,11 +430,13 @@ export const Sidebar = memo(function Sidebar({
             activeCwd={activeCwd} activeSessionId={activeSessionId} activeConversationId={activeConversationId}
             activeProviderId={activeProviderId} activeAgentProfileId={activeAgentProfileId}
             collapsed={collapsed} toggle={toggle}
+            activeProjectMain={activeProjectMain} onOpenProjectChat={onOpenProjectChat}
             onNewProjectChat={onNewProjectChat} openProjectMenu={openProjectMenu}
             collaboration={collaboration}
             renderSession={renderSession} renderConversation={renderConversation}
             renderRemoteProject={(project) => <SidebarRemoteProjects key={project.key} groups={[project]}
               draftStore={draftStore} active={activeRemote} collapsed={collapsed} onToggle={toggle}
+              onOpenProjectChat={onOpenRemoteProjectChat}
               onPickSession={onPickRemoteSession!} onNewProjectChat={onNewRemoteProjectChat!}
               onArchiveSession={onArchiveRemoteSession} onArchivedSession={onArchivedRemoteSession}
               onRemovedProject={onRemovedRemoteProject} />} />

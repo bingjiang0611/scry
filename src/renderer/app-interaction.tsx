@@ -68,13 +68,14 @@ export function useAppInteraction(context: AppInteractionContext) {
     persistSessionSelection({
       cwd: logicalConversation.cwd,
       conversationId: logicalConversation.id,
+      projectRootId: logicalConversation.projectMain ? logicalConversation.id : logicalConversation.delegation?.parentSessionKey,
       sessionId: null,
       providerId: integrations.selectedProviderId,
       agentProfileId: integrations.providerContext.agentProfileId
     }, browserStorage())
   }, [view, logicalConversation, integrations.selectedProviderId, integrations.providerContext.agentProfileId])
   const {
-    remoteTarget, setRemoteTarget, remoteQueueStore, remoteAdoptedSession, setRemoteAdoptedSession,
+    remoteTarget, setRemoteTarget, remoteQueueStore, remoteAdoptedSession, setRemoteAdoptedSession, onProjectTargetChange,
     remoteSurfaces, remoteSurface, remoteSurfaceKey, remoteWorkspaceDirty, setRemoteWorkspaceDirty,
     remoteSurfaceTarget, setRemoteSurfaceTarget, remotePanelVisible, dispatchRemoteSurface, desktopConnections
   } = useRemoteWorkbench({ view, surfacePane })
@@ -234,17 +235,18 @@ export function useAppInteraction(context: AppInteractionContext) {
   const sidebarActions = useAppSidebarActions({
     startNewConversation, openRemoteLocation, remoteQueueStore, view, remoteTarget, remoteAdoptedSession, pickSession,
     togglePinSession, archiveSession, renameSession, ...conversationActions,
-    newConversationInProject, pickConversation, toggleProjectPin, renameProject,
+    newConversationInProject, openProjectChat: appView.openProjectChat, pickConversation, toggleProjectPin, renameProject,
     removeProject, undoArchive, changeView, openSkills, openMcp, openMetaPrompts,
     setSettingsTab
   })
 
   const adoptRemoteSession = (target: RemoteTarget, externalSessionId: string, provider: RemoteProviderRef, executionCwd = target.cwd): void => {
+    if (!remoteSurfaceKey || target.projectMain) return
     const adoptedKey = remoteDraftKey(target.connectionId, executionCwd, externalSessionId)
     remoteSurfaces.migrate(remoteSurfaceKey, adoptedKey)
     setRemoteAdoptedSession(externalSessionId)
     const metaPrompt = appView.metaPromptTarget.current
-    if (metaPrompt.view === 'remote' && metaPrompt.draftKey === remoteSurfaceKey) metaPrompt.draftKey = adoptedKey
+    if (metaPrompt.view === 'remote' && metaPrompt.generation === target.generation && metaPrompt.draftKey === remoteSurfaceKey) metaPrompt.draftKey = adoptedKey
     setRemoteTarget(current => current ? {
       ...current,
       cwd: executionCwd,
@@ -274,6 +276,7 @@ export function useAppInteraction(context: AppInteractionContext) {
     remoteAdoptedSession,
     remoteSurfaces,
     remoteTarget,
+    onProjectTargetChange,
     adoptRemoteSession,
     dispatchRemoteSurface,
     scrollRef,

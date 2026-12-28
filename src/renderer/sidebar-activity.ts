@@ -144,7 +144,7 @@ export function sidebarActivity(
     // Completion is host-persisted; never infer success from an inactive session.
     if (project.state !== 'connected') continue
     for (const session of project.sessions) {
-      if (session.archivedAt || !session.externalSessionId) continue
+      if (session.archivedAt || (!session.externalSessionId && !session.projectMain)) continue
       // The host reports both liveness and the questions its runs are blocked on, so a
       // remote run awaiting the user is attention rather than background progress.
       const status = activityGroupOf({
@@ -156,7 +156,9 @@ export function sidebarActivity(
       if (!status) continue
       if (needle && !`${project.connection.label} ${project.name} ${project.cwd} ${session.label}`.toLocaleLowerCase().includes(needle)) continue
       entries.push({
-        key: `remote:${JSON.stringify([project.connection.id, project.cwd, session.providerId, session.agentProfileId, session.externalSessionId])}`,
+        key: session.projectMain
+          ? `remote-main:${JSON.stringify([project.connection.id, session.cwd, session.sessionId])}`
+          : `remote:${JSON.stringify([project.connection.id, project.cwd, session.providerId, session.agentProfileId, session.externalSessionId])}`,
         kind: 'remote', project, session, group: status
       })
     }

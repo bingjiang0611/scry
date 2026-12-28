@@ -67,6 +67,7 @@ export interface RemoteCommandCatalog {
 }
 export interface RemoteSessionRef {
   sessionId: string
+  projectMain?: true
   externalSessionId?: string
   providerId: string
   agentProfileId?: string

@@ -34,7 +34,9 @@ export async function retryRemoteProject(connected: boolean, read?: () => void):
   else await refreshDesktopConnections()
 }
 
-export function RemoteProjectChat(props: Omit<RemoteChatProps, 'session' | 'preparedHistory' | 'project'>) {
+export function RemoteProjectChat({ requestedRootId, ...props }: Omit<RemoteChatProps, 'session' | 'preparedHistory' | 'project'> & {
+  requestedRootId?: string
+}) {
   const { connectionId, cwd, onProjectTargetChange } = props
   const api = bridge()
   const { connections, error: connectionError } = useDesktopConnections()
@@ -44,7 +46,7 @@ export function RemoteProjectChat(props: Omit<RemoteChatProps, 'session' | 'prep
   const [selected, setSelected] = useState<ProjectChatTask>()
   const [error, setError] = useState<string>()
   const [connecting, setConnecting] = useState(false)
-  const root = useRef<string>()
+  const root = useRef(requestedRootId)
   const refreshRef = useRef<() => void>()
   const refresh = useCallback(() => retryRemoteProject(connected, refreshRef.current), [connected])
   useEffect(() => {

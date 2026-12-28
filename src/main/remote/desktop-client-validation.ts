@@ -7,7 +7,7 @@ import type { TraceEvent } from '../../shared/trace'
 import type { LoadedSessionTurn } from '../../shared/session-history'
 import type { DesktopDeviceIdentity, DesktopSshTunnel } from './desktop-transport'
 import type { DesktopLaneConnector } from './desktop-lane'
-import { isProjectChatTarget } from '../../shared/project-chat'
+import { isProjectChatTarget, isProjectConversationId } from '../../shared/project-chat'
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const AGENT_WAKE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -240,6 +240,7 @@ export function validateProvider(value: unknown): RemoteProviderRef {
 }
 export function validateSession(value: unknown): RemoteSessionRef {
   if (!record(value) || !text(value.sessionId, 256) || !text(value.providerId, 256) || !text(value.cwd, 16_384) || !text(value.label, 512) || !Number.isSafeInteger(value.ts) ||
+      (value.projectMain !== undefined && (value.projectMain !== true || !isProjectConversationId(value.sessionId))) ||
       (value.projectCwd !== undefined && !text(value.projectCwd, 16_384)) ||
       (value.externalSessionId !== undefined && !text(value.externalSessionId, 256)) || (value.agentProfileId !== undefined && !text(value.agentProfileId, 256)) ||
       (value.pinnedAt !== undefined && (!Number.isSafeInteger(value.pinnedAt) || Number(value.pinnedAt) <= 0)) || (value.archivedAt !== undefined && (!Number.isSafeInteger(value.archivedAt) || Number(value.archivedAt) <= 0)) ||

@@ -56,7 +56,7 @@ export function AppShell(props: AppShellProps) {
     appStyle, view, sidebarPane, surfacePane, shellPanelMounted, shellPanelVisible, shellPanelMaximized,
     summaryVisible, summaryPersistent, draftStore, chatProps, sidebarActions, projects, cwd, activeSessionId,
     logicalConversation, conversationError, conversationAgent, loadProjects,
-    setConversationProjection, pickConversation, desktopConnections, remoteTarget, remoteQueueStore,
+    setConversationProjection, pickConversation, desktopConnections, remoteTarget, remoteQueueStore, onProjectTargetChange,
     setRemoteDraft, scrollRef, taRef, renderLocationPicker, remoteSurfaces,
     remoteSurfaceTarget, setRemoteSurfaceTarget, remoteSurface, remotePanelVisible, remoteAdoptedSession,
     adoptRemoteSession, dispatchRemoteSurface, returnToMainView, insertMetaPrompt,
@@ -175,7 +175,11 @@ export function AppShell(props: AppShellProps) {
         activeCwd={view === 'remote' ? null : cwd}
         activeSessionId={view === 'remote' || view === 'conversation' ? null : activeSessionId}
         activeConversationId={view === 'conversation' ? logicalConversation?.id : undefined}
-        activeRemote={view === 'remote' && remoteTarget ? { connectionId: remoteTarget.connectionId, cwd: remoteTarget.cwd, externalSessionId: remoteAdoptedSession } : null}
+        activeProjectMain={view === 'conversation' && logicalConversation?.projectMain}
+        activeRemote={view === 'remote' && remoteTarget ? {
+          connectionId: remoteTarget.connectionId, cwd: remoteTarget.cwd, externalSessionId: remoteAdoptedSession,
+          projectMain: Boolean(remoteTarget.projectChat && remoteTarget.projectChat.conversationId === remoteTarget.projectChat.rootId)
+        } : null}
         activeProviderId={integrations.selectedProviderId} activeAgentProfileId={integrations.providerContext.agentProfileId}
         runningRunIds={runningRunIds} waitingQuestionRunIds={waitingQuestionRunIds} unreadSessionKeys={unreadSessionKeys}
         backgroundNotices={backgroundNotices.notices} onOpenBackgroundNotice={backgroundNotices.open} onDismissBackgroundNotice={backgroundNotices.dismiss}
@@ -200,12 +204,13 @@ export function AppShell(props: AppShellProps) {
                   ? <SideChatSurface liveVisible={mainLiveVisible} key={logicalConversation.id} variant="main" conversation={logicalConversation} draftStore={draftStore}
                     agents={chatProps.agents} onOpenConversation={pickConversation} onChanged={() => { void loadProjects() }}
                     onProjection={setConversationProjection} {...(chatProps.onOpenFile ? { onOpenFile: chatProps.onOpenFile } : {})} />
-                  : <ConversationView liveVisible={mainLiveVisible} key={logicalConversation.id} conversation={logicalConversation} draftStore={draftStore} chatProps={chatProps} initialAgentId={conversationAgent} onChanged={() => { void loadProjects() }} onProjection={setConversationProjection} onOpenConversation={pickConversation} />}
+                  : <ConversationView liveVisible={mainLiveVisible} key={logicalConversation.id} conversation={logicalConversation} draftStore={draftStore} chatProps={chatProps} initialAgentId={conversationAgent} onChanged={() => { void loadProjects() }} onProjection={setConversationProjection} onOpenConversation={pickConversation} onOpenProjectChat={sidebarActions.onOpenProjectChat} />}
               </div>
             </> : !conversationError && <p role="status">正在打开对话…</p>}
           </> : (view === 'remote' || (view === 'meta-prompts' && metaPromptTarget.current.view === 'remote')) && remoteTarget ? <>
             <div style={{ display: view === 'remote' ? 'contents' : 'none' }}>
               <RemoteView target={remoteTarget} connections={desktopConnections} draftStore={draftStore} queueStore={remoteQueueStore}
+                onProjectTargetChange={onProjectTargetChange}
                 onDraftInput={setRemoteDraft} scrollRef={scrollRef} textareaRef={taRef}
                 renderLocationPicker={renderLocationPicker({ machineId: remoteTarget.connectionId, cwd: remoteTarget.cwd })}
                 onSessionAdopted={(...args) => adoptRemoteSession(remoteTarget, ...args)} showPanel={remotePanelVisible} onTogglePanel={() => dispatchRemoteSurface(remotePanelVisible ? { type: 'hide' } : { type: 'show' })}

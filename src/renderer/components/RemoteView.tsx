@@ -23,7 +23,8 @@ export function RemoteView({ target, connections, showPanel, onTogglePanel, ...c
       }} />
     <div className="main-content">
       {target.projectMain
-        ? <RemoteProjectChat key={target.generation} connectionId={target.connectionId} cwd={target.cwd} {...chat} />
+        ? <RemoteProjectChat key={target.generation} connectionId={target.connectionId} cwd={target.cwd}
+            requestedRootId={target.requestedRootId} {...chat} />
         : <RemoteChat key={target.generation} connectionId={target.connectionId} cwd={target.cwd}
             session={target.session} preparedHistory={target.preparedHistory} {...chat} />}
     </div>

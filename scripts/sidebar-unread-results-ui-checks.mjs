@@ -125,9 +125,9 @@ export async function exerciseSidebarUnreadResults(contents) {
   await wait("document.querySelectorAll('.sb-proj .sb-sess').length === 74 && !document.querySelector('.sb-search-drawer').dataset.open")
   await read('window.activityFixture.setBulk(false)')
   await wait(`${list}.scrollTop === 0 && ${list}.scrollHeight === ${list}.clientHeight`)
-  await click('.sb-proj-head')
+  await click('.sb-proj-toggle')
   await wait(`!document.querySelector('.sb-proj .sb-sess') && ${list}.scrollHeight === ${list}.clientHeight`)
-  await click('.sb-proj-head')
+  await click('.sb-proj-toggle')
   await wait(`document.querySelector('.sb-proj .sb-sess') && ${list}.scrollHeight === ${list}.clientHeight`)
   return { unknownAndFailedUnreadVisible: true, completedStartsInReview: true, completedSettlesWhenRead: true, readClearsUpdates: true, projectIndicatorParity: true, hoveredSessionAfterNotice: true }
 }

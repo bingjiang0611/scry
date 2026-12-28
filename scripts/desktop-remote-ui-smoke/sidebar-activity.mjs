@@ -77,7 +77,7 @@ export async function runSidebarActivity({ driver, options }) {
     check(!await read('document.querySelector("[data-remote-session=old-native] .sb-unread")'), 'Repeated catalog marked an already-read result')
     await click('.sb-activity-toggle')
   }
-  const projectAHead = '.sb-proj-head[aria-label="Project A · Fixture desktop · /fixture/project-a"]'
+  const projectAHead = '.sb-remote-proj .sb-proj-row:has(.sb-proj-head[aria-label="Project A · Fixture desktop · /fixture/project-a"]) .sb-proj-toggle'
   await click(projectAHead)
   await wait(`document.querySelector(${JSON.stringify(projectAHead)}).getAttribute('aria-expanded') === 'false'`, 'remote project collapsed')
   await openSearch()

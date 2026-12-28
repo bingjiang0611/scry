@@ -15,6 +15,7 @@ export interface RemoteTarget {
   connectionId: string
   cwd: string
   projectMain?: boolean
+  requestedRootId?: string
   projectChat?: ProjectChatTarget
   session?: RemoteSessionRef
   preparedHistory?: PreparedRemoteHistory
