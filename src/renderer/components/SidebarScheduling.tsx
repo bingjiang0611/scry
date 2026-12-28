@@ -75,8 +75,9 @@ function mainConversation(project: ProjectMeta): ConversationSummary | undefined
   return project.conversations?.find(conversation => conversation.projectMain && !conversation.archivedAt && !conversation.deletion)
 }
 
-function taskTone(task: ProjectChatTask): string {
+export function taskTone(task: ProjectChatTask): string {
   if (projectTaskNeedsAttention(task)) return 'attention'
+  if (task.status === 'waiting' && task.activeRunId) return 'active'
   const status = String(task.status)
   if (status === 'running' || status === 'queued' || status === 'pending' || status === 'stopping') return 'active'
   if (status === 'completed') return 'done'

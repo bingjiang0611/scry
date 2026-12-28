@@ -456,7 +456,7 @@ export const Sidebar = memo(function Sidebar({
           ) : catalogHealth?.status === 'degraded' && <div className="sb-empty" role="status">{projectCopy.catalogDegraded}</div>}
           {schedulingLoading &&
             <DelayedSkeletonRows loading rows={4} label={projectCopy.projectsLoading} />}
-          {(!projectsError || showSchedulingRemote) && !schedulingLoading && <SidebarScheduling
+          {((!projectsError && (schedulingProjects.length > 0 || canShowEmpty)) || showSchedulingRemote) && !schedulingLoading && <SidebarScheduling
             projects={schedulingProjects}
             remoteGroups={showSchedulingRemote ? remoteGroups : []}
             query={q}

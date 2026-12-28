@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { ProjectMeta } from '../env'
 import type { ProjectChatTask } from '@shared/project-chat'
-import { SidebarScheduling, activeChildTarget, projectSearchState, visibleProjectTasks } from './SidebarScheduling'
+import { SidebarScheduling, activeChildTarget, projectSearchState, taskTone, visibleProjectTasks } from './SidebarScheduling'
 import type { RemoteProjectGroup } from './SidebarRemoteProjects'
 
 const mainId = '11111111-1111-4111-8111-111111111111'
@@ -104,6 +104,11 @@ describe('scheduling search and active child helpers', () => {
     expect(visibleProjectTasks([task], 'alpha', true)).toEqual([task])
     expect(visibleProjectTasks([task], '检查', false)).toEqual([task])
     expect(visibleProjectTasks([task], 'missing', false)).toEqual([])
+  })
+
+  it('treats waiting tasks with an active run as active', () => {
+    expect(taskTone({ ...task, status: 'waiting', activeRunId: 'run-2' })).toBe('active')
+    expect(taskTone({ ...task, status: 'waiting', waitingFor: 'background' })).toBe('unknown')
   })
 
   it('targets only the active child host and project for auto-expansion', () => {
