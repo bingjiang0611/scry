@@ -76,7 +76,7 @@ export function useSessionCollaboration({ owner, runId, conversations = [], pick
         }
         watched = data.collaboration ? new Set([
           ...data.collaboration.members.map(member => member.sessionKey),
-          ...data.collaboration.activeRoots.flatMap(root => root.sessionKeys)
+          ...data.collaboration.roots.flatMap(root => root.sessionKeys)
         ]) : undefined
         setSnapshot({ key, data })
         setFailure(undefined)

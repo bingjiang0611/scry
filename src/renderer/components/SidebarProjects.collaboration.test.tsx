@@ -17,7 +17,7 @@ const project: ProjectMeta = {
 }
 
 const collaboration = {
-  rootId: 'conversation:root', pending: 1, activeRoots: [],
+  rootId: 'conversation:root', pending: 1, roots: [],
   members: [
     { rowId: 'root', parentRowId: null, sessionKey: 'root-session', parentKey: null, title: '主会话', provider: 'codex',
       status: 'completed', at: 3, task: null, target: { kind: 'native', cwd: '/work/rotom', sessionId: 'root-session' } },
@@ -75,7 +75,7 @@ describe('SidebarProjects collaboration groups', () => {
       }]
     }
     const rootOnly = {
-      rootId: 'conversation:root', pending: 0, activeRoots: [],
+      rootId: 'conversation:root', pending: 0, roots: [],
       members: [collaboration.members[0]!]
     } as unknown as SessionCollaboration
     const html = renderToStaticMarkup(<SidebarProjects
@@ -118,7 +118,7 @@ describe('SidebarProjects collaboration groups', () => {
       ]
     }
     const multiCollaboration = {
-      rootId: 'conversation:root', pending: 0, activeRoots: [],
+      rootId: 'conversation:root', pending: 0, roots: [],
       members: [
         { rowId: 'root-codex', parentRowId: null, sessionKey: 'session-codex-root', parentKey: null, title: 'Codex 主会话', provider: 'codex',
           status: 'completed', at: 5, task: null, target: { kind: 'native', cwd, sessionId: 'root-codex' } },
@@ -158,7 +158,7 @@ describe('SidebarProjects collaboration groups', () => {
     ]
     const nativeProject: ProjectMeta = { ...project, cwd, sessions }
     const nativeCollaboration = {
-      rootId: 'conversation:root', pending: 0, activeRoots: [],
+      rootId: 'conversation:root', pending: 0, roots: [],
       members: [
         { rowId: 'root-codex', parentRowId: null, sessionKey: 'session-codex-root', parentKey: null, title: 'Codex 主会话', provider: 'codex',
           status: 'completed', at: 5, task: null, target: { kind: 'native', cwd, sessionId: 'root-codex', profile: 'codex:default' } },
@@ -227,7 +227,7 @@ describe('SidebarProjects collaboration groups', () => {
       ]
     }
     const sidebarCollaboration = {
-      rootId: 'conversation:root', pending: 0, activeRoots: [],
+      rootId: 'conversation:root', pending: 0, roots: [],
       members: [
         { rowId: 'root-codex', parentRowId: null, sessionKey: 'session-codex-root', parentKey: null, title: 'Codex 主会话', provider: 'codex',
           status: 'completed', at: 5, task: null, target: { kind: 'native', cwd, sessionId: 'root-codex', profile: 'codex:default' } },
@@ -275,7 +275,7 @@ describe('SidebarProjects collaboration groups', () => {
       }]
     }
     const rootOnly = {
-      rootId: 'conversation:root', pending: 0, activeRoots: [],
+      rootId: 'conversation:root', pending: 0, roots: [],
       members: [collaboration.members[0]!]
     } as unknown as SessionCollaboration
     const html = renderToStaticMarkup(<SidebarProjects

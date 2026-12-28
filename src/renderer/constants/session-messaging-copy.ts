@@ -40,6 +40,7 @@ export const COLLABORATION_COPY = {
   back: '返回主会话',
   recent: '最近动态',
   otherRoots: '其他进行中的协作',
+  finishedRoots: '已结束的协作',
   activeTasks: (count: number) => `${count} 个任务`,
   open: (count: number) => `查看 ${count} 个协作会话`,
   total: (count: number) => `${count} 个协作会话`,

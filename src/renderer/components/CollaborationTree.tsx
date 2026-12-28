@@ -58,7 +58,8 @@ export function CollaborationTree({ controls }: { controls: CollaborationControl
   const collaborators = collaborationCollaboratorCount(tree)
   const counts = collaborationCounts(tree)
   const active = collaborationActiveCount(tree)
-  const otherRoots = tree.activeRoots.filter(candidate => candidate.rootId !== tree.rootId)
+  const otherActiveRoots = tree.roots.filter(candidate => candidate.active && candidate.rootId !== tree.rootId)
+  const otherFinishedRoots = tree.roots.filter(candidate => !candidate.active && candidate.rootId !== tree.rootId)
   const branch = (member: CollaborationMember): React.JSX.Element => {
     const { sessionKey, provider, target } = member
     const status = collaborationStatus(member)
@@ -100,11 +101,20 @@ export function CollaborationTree({ controls }: { controls: CollaborationControl
     <div className="collab-counts">{COPY.total(collaborators)}{counts.map(({ status, label, count }) =>
       <span key={status} data-state={status}>{count} {label}</span>)}</div>
     {error && <p role="alert">{error}</p>}
-    {otherRoots.length > 0 && <div className="collab-roots"><strong>{COPY.otherRoots}</strong>
-      {otherRoots.map(candidate => <Button key={candidate.rootId} variant="quiet" size="sm"
+    {otherActiveRoots.length > 0 && <div className="collab-roots"><strong>{COPY.otherRoots}</strong>
+      {otherActiveRoots.map(candidate => <Button key={candidate.rootId} variant="quiet" size="sm"
         onClick={() => selectRoot(candidate.rootId)}>
         <span>{collaborationRootTask(candidate)}</span>
-        <span className="collab-state">{COPY.activeTasks(candidate.pending)}</span>
+        <span className="collab-state" data-state={candidate.status}>
+          {candidate.pending > 0 ? COPY.activeTasks(candidate.pending) : collaborationStatusLabel(candidate.status)}
+        </span>
+      </Button>)}
+    </div>}
+    {otherFinishedRoots.length > 0 && <div className="collab-roots collab-history"><strong>{COPY.finishedRoots}</strong>
+      {otherFinishedRoots.map(candidate => <Button key={candidate.rootId} variant="quiet" size="sm"
+        onClick={() => selectRoot(candidate.rootId)}>
+        <span>{collaborationRootTask(candidate)}</span>
+        <span className="collab-state" data-state={candidate.status}>{collaborationStatusLabel(candidate.status)}</span>
       </Button>)}
     </div>}
     <ul>{branch(root)}</ul>

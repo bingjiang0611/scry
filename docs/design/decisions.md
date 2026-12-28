@@ -339,3 +339,9 @@ Agent 额度页和顶栏浮层的百分比、积分直接显示数值，不再�
 ## 单次计划过期后的操作（2026-12-27）
 
 桌面和 iOS 在保存时重新核对单次运行时间。已完成的计划不能编辑，仍能手动运行、查看历史或删除。桌面复制过期计划时会在编辑器里保留原内容并聚焦时间，选好未来时间后再保存。Mac 回执为已完成时不再提示已恢复。通过桌面定时任务 smoke、手机编辑器检查和 FleetScheduleUITests 验证。
+
+## Agents 面板展示已结束协作根（2026-12-28）
+
+会话协作面板新增根切换列表：当前树之外，同时列出其他进行中的协作与最近 5 个已结束的协作（带最终状态）。有活跃任务时不再隐藏已完成的委派；默认仍优先展示活跃根，用户切换后钉住所选根，新活跃根进入「其他进行中的协作」。标题任务数继续只统计当前树未结束的受管任务，停止按钮只停止当前树，不会跨根停止。daemon 的 `SessionCollaboration` 用 `roots` 替换只含活跃根的 `activeRoots`，并会穿过同会话唤醒 run 继续遍历其新发起的委派；唤醒轮次与仍在停止中的子任务会让根保持活跃，且不增加任务数或触发重复停止。设计说明见 [collaboration-roots.md](collaboration-roots.md)。
+
+通过 `src/daemon/session-messaging.test.ts`、`src/renderer/session-messaging-header.test.tsx`、`collaboration-model.test.ts`、`SidebarProjects.collaboration.test.tsx`、类型检查和设计审计验证；真实 App 外观未单独截图验证。

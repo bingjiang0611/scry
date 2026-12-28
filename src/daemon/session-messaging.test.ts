@@ -104,6 +104,13 @@ function send(sink: EventSink, request: { clientRequestId: string; message?: str
   )
 }
 
+function managedTask(sink: EventSink, commandId: string, parentRunId: string, runId: string, sessionKey = TARGET) {
+  return exec(sink, 'run.submit', commandId, {
+    runId, sessionKey, provider: 'claude', profile: null, cwd: '/w', promptPreview: '受管任务',
+    claimMode: 'immediate', origin: 'agent', parentRunId, permissionMode: 'default', grantId: GRANT_ID
+  })
+}
+
 it('never pumps an unrecorded message and prepares only one target snapshot after a retry', async () => {
   const { sink, userData } = open()
   try {
@@ -638,10 +645,8 @@ describe('collaboration tree selection and summaries', () => {
     try {
       seed(sink)
       const base = deps(sink)
-      const first = await sendSessionMessage(
-        { caller: caller(), request: { targetSessionKey: TARGET, message: '仍然运行', clientRequestId: 'req-active-root' } }, base
-      )
-      expect(first).toMatchObject({ status: 'accepted' })
+      const firstRunId = 'run-managed-active'
+      expect(managedTask(sink, 'session-delegation-complete:active-root', CALLER_RUN, firstRunId).kind).toBe('accepted')
       expect(effect(sink, 'settle-root-1', CALLER_RUN, 'settled', AT + 1).kind).toBe('accepted')
       const secondRoot = 'run-root-2'
       expect(exec(sink, 'run.submit', 'submit-root-2', {
@@ -654,16 +659,29 @@ describe('collaboration tree selection and summaries', () => {
       )
       expect(newer).toMatchObject({ status: 'accepted' })
       if (newer.status === 'accepted') expect(effect(sink, 'fail-c', newer.runId, 'failed', AT + 10).kind).toBe('accepted')
+      expect(effect(sink, 'settle-root-2', secondRoot, 'settled', AT + 11).kind).toBe('accepted')
       const active = sessionCollaboration(sink, CALLER)
       expect(active?.collaboration).toMatchObject({ rootId: CALLER_RUN, pending: 1 })
       expect(active?.collaboration.members.map(member => member.sessionKey)).toEqual([CALLER, TARGET])
-      if (first.status === 'accepted') {
-        expect(effect(sink, 'dispatch-target', first.runId, 'admitted_and_dispatched', AT + 20).kind).toBe('accepted')
-        expect(effect(sink, 'settle-target', first.runId, 'settled', AT + 21).kind).toBe('accepted')
-      }
+      expect(active?.collaboration.roots).toEqual(expect.arrayContaining([
+        expect.objectContaining({ rootId: CALLER_RUN, pending: 1 }),
+        expect.objectContaining({ rootId: secondRoot, pending: 0, status: 'failed' })
+      ]))
+      const pinnedFinished = sessionCollaboration(sink, CALLER, secondRoot)
+      expect(pinnedFinished?.collaboration).toMatchObject({ rootId: secondRoot, pending: 0 })
+      expect(pinnedFinished?.collaboration.members.map(member => member.sessionKey)).toEqual([CALLER, 'sess-c'])
+      expect(pinnedFinished?.collaboration.roots).toEqual(expect.arrayContaining([
+        expect.objectContaining({ rootId: CALLER_RUN, pending: 1 }),
+        expect.objectContaining({ rootId: secondRoot, pending: 0, status: 'failed' })
+      ]))
+      expect(effect(sink, 'dispatch-target', firstRunId, 'admitted_and_dispatched', AT + 20).kind).toBe('accepted')
+      expect(effect(sink, 'settle-target', firstRunId, 'settled', AT + 21).kind).toBe('accepted')
       const finished = sessionCollaboration(sink, CALLER)
-      expect(finished?.collaboration).toMatchObject({ rootId: secondRoot, pending: 0 })
-      expect(finished?.collaboration.members.map(member => member.sessionKey)).toEqual([CALLER, 'sess-c'])
+      expect(finished?.collaboration).toMatchObject({ rootId: CALLER_RUN, pending: 0 })
+      expect(finished?.collaboration.members.map(member => member.sessionKey)).toEqual([CALLER, TARGET])
+      expect(finished?.collaboration.roots.map(root => [root.rootId, root.pending, root.status])).toEqual([
+        [CALLER_RUN, 0, 'completed'], [secondRoot, 0, 'failed']
+      ])
     } finally {
       sink.close()
       rmSync(userData, { recursive: true, force: true })
@@ -674,11 +692,7 @@ describe('collaboration tree selection and summaries', () => {
     const { sink, userData } = open()
     try {
       seed(sink)
-      const base = deps(sink)
-      const first = await sendSessionMessage(
-        { caller: caller(), request: { targetSessionKey: TARGET, message: '旧协作', clientRequestId: 'req-older-active' } }, base
-      )
-      expect(first).toMatchObject({ status: 'accepted' })
+      expect(managedTask(sink, 'session-delegation-complete:older-active', CALLER_RUN, 'run-managed-older').kind).toBe('accepted')
       expect(effect(sink, 'settle-older-root', CALLER_RUN, 'settled', AT + 1).kind).toBe('accepted')
       const secondRoot = 'run-root-2'
       expect(exec(sink, 'run.submit', 'submit-second-root', {
@@ -686,23 +700,512 @@ describe('collaboration tree selection and summaries', () => {
         claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'default'
       }).kind).toBe('accepted')
       expect(exec(sink, 'session.create', 'session-c2', { sessionKey: 'sess-c', provider: 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
-      const second = await sendSessionMessage(
-        { caller: caller({ runId: secondRoot }), request: { targetSessionKey: 'sess-c', message: '新协作', clientRequestId: 'req-newer-active' } }, base
-      )
-      expect(second).toMatchObject({ status: 'accepted' })
+      expect(managedTask(sink, 'session-delegation-complete:newer-active', secondRoot, 'run-managed-newer', 'sess-c').kind).toBe('accepted')
       const both = sessionCollaboration(sink, CALLER)
       expect(both?.collaboration).toMatchObject({ rootId: secondRoot, pending: 1 })
-      expect(both?.collaboration.activeRoots.map(root => [root.rootId, root.pending])).toEqual([
+      expect(both?.collaboration.roots.map(root => [root.rootId, root.pending])).toEqual([
         [secondRoot, 1], [CALLER_RUN, 1]
       ])
-      expect(both?.collaboration.activeRoots[0]?.sessionKeys).toEqual(expect.arrayContaining([CALLER, 'sess-c']))
+      expect(both?.collaboration.roots[0]?.sessionKeys).toEqual(expect.arrayContaining([CALLER, 'sess-c']))
       const pinnedActive = sessionCollaboration(sink, CALLER, secondRoot)
-      expect(pinnedActive?.collaboration.activeRoots.map(root => root.rootId)).toEqual([secondRoot, CALLER_RUN])
-      if (second.status === 'accepted') expect(effect(sink, 'fail-newer', second.runId, 'failed', AT + 10).kind).toBe('accepted')
+      expect(pinnedActive?.collaboration.roots.map(root => root.rootId)).toEqual([secondRoot, CALLER_RUN])
+      expect(effect(sink, 'fail-newer', 'run-managed-newer', 'failed', AT + 10).kind).toBe('accepted')
+      expect(effect(sink, 'settle-newer-root', secondRoot, 'settled', AT + 11).kind).toBe('accepted')
       const pinnedFinished = sessionCollaboration(sink, CALLER, secondRoot)
       expect(pinnedFinished?.collaboration).toMatchObject({ rootId: secondRoot, pending: 0 })
-      expect(pinnedFinished?.collaboration.activeRoots.map(root => [root.rootId, root.pending])).toEqual([[CALLER_RUN, 1]])
+      expect(pinnedFinished?.collaboration.roots.map(root => [root.rootId, root.pending, root.status])).toEqual([
+        [CALLER_RUN, 1, 'pending'], [secondRoot, 0, 'failed']
+      ])
       expect(sessionCollaboration(sink, CALLER, CALLER_RUN)?.collaboration).toMatchObject({ rootId: CALLER_RUN, pending: 1 })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a running root with settled child tasks out of history', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = deps(sink)
+      const sent = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '子任务已完成', clientRequestId: 'req-root-still-running' } }, base
+      )
+      expect(sent).toMatchObject({ status: 'accepted' })
+      if (sent.status !== 'accepted') return
+      expect(effect(sink, 'dispatch-root-still-running', sent.runId, 'admitted_and_dispatched', AT + 1).kind).toBe('accepted')
+      expect(effect(sink, 'settle-root-still-running', sent.runId, 'settled', AT + 2).kind).toBe('accepted')
+      const tree = sessionCollaboration(sink, CALLER)
+      expect(tree?.collaboration).toMatchObject({ rootId: CALLER_RUN, pending: 0 })
+      expect(tree?.collaboration.roots).toEqual([
+        expect.objectContaining({ rootId: CALLER_RUN, pending: 0, status: 'running' })
+      ])
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('attaches a delegation started by a same-session wake run to the same tree', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      expect(effect(sink, 'settle-root-wake', CALLER_RUN, 'settled', AT + 1).kind).toBe('accepted')
+      const wakeRun = 'run-wake'
+      const wakePayload = {
+        runId: wakeRun, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w',
+        claimMode: 'immediate', origin: 'agent', parentRunId: CALLER_RUN
+      }
+      expect(sink.execute({
+        type: 'run.submit', commandId: 'agent-wake:delegation:run-a:wake-1', actor: 'system', scope: 'system', at: AT,
+        payload: wakePayload, payloadSha256: sha256Hex(canonicalJson(wakePayload))
+      } as never).kind).toBe('accepted')
+      expect(effect(sink, 'dispatch-wake', wakeRun, 'admitted_and_dispatched', AT + 2).kind).toBe('accepted')
+      const wakeTaskId = 'run-managed-wake'
+      expect(managedTask(sink, 'session-delegation-complete:wake-new', wakeRun, wakeTaskId).kind).toBe('accepted')
+      const tree = sessionCollaboration(sink, CALLER)
+      expect(tree?.collaboration).toMatchObject({ rootId: CALLER_RUN, pending: 1 })
+      expect(tree?.collaboration.members.map(member => member.sessionKey)).toEqual([CALLER, TARGET])
+      expect(tree?.collaboration.roots[0]).toMatchObject({ rootId: CALLER_RUN, pending: 1 })
+      expect(effect(sink, 'dispatch-wake-task', wakeTaskId, 'admitted_and_dispatched', AT + 10).kind).toBe('accepted')
+      expect(effect(sink, 'settle-wake-task', wakeTaskId, 'settled', AT + 11).kind).toBe('accepted')
+      const wakeRunning = sessionCollaboration(sink, CALLER)
+      expect(wakeRunning?.collaboration).toMatchObject({ rootId: CALLER_RUN, pending: 0 })
+      expect(wakeRunning?.collaboration.members.find(member => member.sessionKey === CALLER)?.status).toBe('running')
+      expect(wakeRunning?.collaboration.roots[0]).toMatchObject({ rootId: CALLER_RUN, pending: 0, status: 'running' })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a running parent member when a queued wake arrives', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const taskRun = 'run-queued-wake-task'
+      expect(managedTask(sink, 'session-delegation-complete:queued-wake-task', CALLER_RUN, taskRun).kind).toBe('accepted')
+      expect(effect(sink, 'dispatch-queued-wake-task', taskRun, 'admitted_and_dispatched', AT + 1).kind).toBe('accepted')
+      expect(effect(sink, 'settle-queued-wake-task', taskRun, 'settled', AT + 2).kind).toBe('accepted')
+      const wakeRun = 'run-queued-wake'
+      const wakePayload = {
+        runId: wakeRun, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w',
+        claimMode: 'queued', origin: 'agent', parentRunId: CALLER_RUN
+      }
+      expect(sink.execute({
+        type: 'run.submit', commandId: 'agent-wake:delegation:queued-wake', actor: 'system', scope: 'system', at: AT + 4,
+        payload: wakePayload, payloadSha256: sha256Hex(canonicalJson(wakePayload))
+      } as never).kind).toBe('accepted')
+      const tree = sessionCollaboration(sink, CALLER)
+      expect(tree?.collaboration.members.find(member => member.sessionKey === CALLER)?.status).toBe('running')
+      expect(tree?.collaboration.roots[0]).toMatchObject({ rootId: CALLER_RUN, status: 'running', active: true })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('updates the parent member target and activity time from the chosen wake run', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const taskRun = 'run-wake-activity-task'
+      expect(managedTask(sink, 'session-delegation-complete:wake-activity-task', CALLER_RUN, taskRun).kind).toBe('accepted')
+      expect(effect(sink, 'dispatch-wake-activity-task', taskRun, 'admitted_and_dispatched', AT + 1).kind).toBe('accepted')
+      expect(effect(sink, 'settle-wake-activity-task', taskRun, 'settled', AT + 2).kind).toBe('accepted')
+      expect(effect(sink, 'settle-wake-activity-root', CALLER_RUN, 'settled', AT + 3).kind).toBe('accepted')
+      const wakeRun = 'run-wake-activity'
+      const wakePayload = {
+        runId: wakeRun, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w',
+        claimMode: 'immediate', dispatchImmediately: true, origin: 'agent', parentRunId: CALLER_RUN
+      }
+      expect(sink.execute({
+        type: 'run.submit', commandId: 'agent-wake:delegation:wake-activity', actor: 'system', scope: 'system', at: AT + 20,
+        payload: wakePayload, payloadSha256: sha256Hex(canonicalJson(wakePayload))
+      } as never).kind).toBe('accepted')
+      expect(effect(sink, 'settle-wake-activity-run', wakeRun, 'settled', AT + 30).kind).toBe('accepted')
+      const tree = sessionCollaboration(sink, CALLER)
+      const rootMember = tree?.collaboration.members.find(member => member.sessionKey === CALLER)
+      expect(rootMember?.status).toBe('completed')
+      expect(rootMember?.at).toBe(AT + 30)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('does not let an older wake completion hide a newer task failure', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const firstTask = 'run-continuation-first'
+      expect(managedTask(sink, 'session-delegation-complete:continuation-first', CALLER_RUN, firstTask).kind).toBe('accepted')
+      expect(effect(sink, 'dispatch-continuation-first', firstTask, 'admitted_and_dispatched', AT + 1).kind).toBe('accepted')
+      expect(effect(sink, 'settle-continuation-first', firstTask, 'settled', AT + 2).kind).toBe('accepted')
+      const wakeRun = 'run-continuation-wake'
+      const wakePayload = {
+        runId: wakeRun, sessionKey: TARGET, provider: 'claude', profile: null, cwd: '/w',
+        claimMode: 'immediate', dispatchImmediately: true, origin: 'agent', parentRunId: firstTask
+      }
+      expect(sink.execute({
+        type: 'run.submit', commandId: 'agent-wake:delegation:continuation-first:wake-old', actor: 'system', scope: 'system', at: AT + 3,
+        payload: wakePayload, payloadSha256: sha256Hex(canonicalJson(wakePayload))
+      } as never).kind).toBe('accepted')
+      expect(effect(sink, 'settle-continuation-wake', wakeRun, 'settled', AT + 4).kind).toBe('accepted')
+      const secondTask = 'run-continuation-second'
+      expect(managedTask(sink, 'session-delegation-complete:continuation-second', CALLER_RUN, secondTask).kind).toBe('accepted')
+      expect(effect(sink, 'fail-continuation-second', secondTask, 'failed', AT + 6).kind).toBe('accepted')
+      expect(effect(sink, 'settle-continuation-root', CALLER_RUN, 'settled', AT + 10).kind).toBe('accepted')
+      const tree = sessionCollaboration(sink, CALLER)
+      expect(tree?.collaboration.members.find(member => member.sessionKey === TARGET)?.status).toBe('failed')
+      expect(tree?.collaboration.roots[0]).toMatchObject({ rootId: CALLER_RUN, status: 'failed' })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('orders finished roots by their actual finish time across the history limit', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = deps(sink)
+      expect(effect(sink, 'settle-seed-root', CALLER_RUN, 'settled', AT).kind).toBe('accepted')
+      const longRoot = 'run-long-history'
+      expect(exec(sink, 'run.submit', 'submit-long-history', {
+        runId: longRoot, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w',
+        claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'default'
+      }).kind).toBe('accepted')
+      const longTask = await sendSessionMessage(
+        { caller: caller({ runId: longRoot }), request: { targetSessionKey: TARGET, message: '长任务', clientRequestId: 'req-long-history' } }, base
+      )
+      expect(longTask).toMatchObject({ status: 'accepted' })
+      if (longTask.status !== 'accepted') return
+      expect(effect(sink, 'settle-long-root', longRoot, 'settled', AT + 1).kind).toBe('accepted')
+      for (let index = 0; index < 5; index += 1) {
+        const rootId = `run-short-history-${index}`
+        const target = `sess-short-history-${index}`
+        expect(exec(sink, 'run.submit', `submit-short-history-${index}`, {
+          runId: rootId, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w',
+          claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'default'
+        }).kind).toBe('accepted')
+        expect(exec(sink, 'session.create', `session-short-history-${index}`, {
+          sessionKey: target, provider: 'claude', profile: null, cwd: '/w'
+        }).kind).toBe('accepted')
+        const short = await sendSessionMessage(
+          { caller: caller({ runId: rootId }), request: { targetSessionKey: target, message: `短任务 ${index}`, clientRequestId: `req-short-history-${index}` } }, base
+        )
+        expect(short).toMatchObject({ status: 'accepted' })
+        if (short.status !== 'accepted') return
+        expect(effect(sink, `dispatch-short-history-${index}`, short.runId, 'admitted_and_dispatched', AT + 10 + index).kind).toBe('accepted')
+        expect(effect(sink, `settle-short-history-${index}`, short.runId, 'settled', AT + 11 + index).kind).toBe('accepted')
+        expect(effect(sink, `settle-short-history-root-${index}`, rootId, 'settled', AT + 12 + index).kind).toBe('accepted')
+      }
+      expect(effect(sink, 'dispatch-long-task', longTask.runId, 'admitted_and_dispatched', AT + 40).kind).toBe('accepted')
+      expect(effect(sink, 'settle-long-task', longTask.runId, 'settled', AT + 50).kind).toBe('accepted')
+      const tree = sessionCollaboration(sink, CALLER)
+      const roots = tree?.collaboration.roots ?? []
+      expect(roots).toHaveLength(5)
+      expect(roots[0]).toMatchObject({ rootId: longRoot, status: 'completed' })
+      expect(roots).toEqual(expect.arrayContaining([
+        expect.objectContaining({ rootId: longRoot, status: 'completed' })
+      ]))
+      expect(tree?.collaboration.rootId).toBe(longRoot)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a stopping child tree active even beyond the finished history limit', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = deps(sink)
+      const stopping = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '正在停止的任务', clientRequestId: 'req-stopping-root' } }, base
+      )
+      expect(stopping).toMatchObject({ status: 'accepted' })
+      if (stopping.status !== 'accepted') return
+      expect(exec(sink, 'run.stop', 'stop-stopping-child', { runId: stopping.runId }).kind).toBe('accepted')
+      expect(effect(sink, 'settle-stopping-root', CALLER_RUN, 'settled', AT + 2).kind).toBe('accepted')
+      for (let index = 0; index < 5; index += 1) {
+        const rootId = `run-finished-${index}`
+        const target = `sess-finished-${index}`
+        expect(exec(sink, 'run.submit', `submit-finished-${index}`, {
+          runId: rootId, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w',
+          claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'default'
+        }).kind).toBe('accepted')
+        expect(exec(sink, 'session.create', `session-finished-${index}`, {
+          sessionKey: target, provider: 'claude', profile: null, cwd: '/w'
+        }).kind).toBe('accepted')
+        const finished = await sendSessionMessage(
+          { caller: caller({ runId: rootId }), request: { targetSessionKey: target, message: `已完成任务 ${index}`, clientRequestId: `req-finished-${index}` } }, base
+        )
+        expect(finished).toMatchObject({ status: 'accepted' })
+        if (finished.status !== 'accepted') return
+        expect(effect(sink, `dispatch-finished-${index}`, finished.runId, 'admitted_and_dispatched', AT + 10 + index).kind).toBe('accepted')
+        expect(effect(sink, `settle-finished-${index}`, finished.runId, 'settled', AT + 11 + index).kind).toBe('accepted')
+        expect(effect(sink, `settle-finished-root-${index}`, rootId, 'settled', AT + 12 + index).kind).toBe('accepted')
+      }
+      const tree = sessionCollaboration(sink, CALLER)
+      const roots = tree?.collaboration.roots ?? []
+      expect(roots).toHaveLength(6)
+      expect(roots).toEqual(expect.arrayContaining([
+        expect.objectContaining({ rootId: CALLER_RUN, pending: 0, status: 'stopping' })
+      ]))
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a steered live target tree active beyond the finished history limit', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      expect(exec(sink, 'run.submit', 'target-live', {
+        runId: 'run-b-live', sessionKey: TARGET, provider: 'claude', profile: null, cwd: '/w',
+        claimMode: 'immediate', dispatchImmediately: true
+      }).kind).toBe('accepted')
+      const base = { ...deps(sink), steerSupported: () => true }
+      const steered = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '插话', clientRequestId: 'req-steer-active-root' } }, base
+      )
+      expect(steered).toMatchObject({ status: 'accepted' })
+      expect(effect(sink, 'settle-steer-root', CALLER_RUN, 'settled', AT + 1).kind).toBe('accepted')
+      for (let index = 0; index < 5; index += 1) {
+        const rootId = `run-steer-finished-${index}`
+        const target = `sess-steer-finished-${index}`
+        expect(exec(sink, 'run.submit', `submit-steer-finished-${index}`, {
+          runId: rootId, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w',
+          claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'default'
+        }).kind).toBe('accepted')
+        expect(exec(sink, 'session.create', `session-steer-finished-${index}`, {
+          sessionKey: target, provider: 'claude', profile: null, cwd: '/w'
+        }).kind).toBe('accepted')
+        const finished = await sendSessionMessage(
+          { caller: caller({ runId: rootId }), request: { targetSessionKey: target, message: `已完成 ${index}`, clientRequestId: `req-steer-finished-${index}` } }, base
+        )
+        expect(finished).toMatchObject({ status: 'accepted' })
+        if (finished.status !== 'accepted') return
+        expect(effect(sink, `dispatch-steer-finished-${index}`, finished.runId, 'admitted_and_dispatched', AT + 10 + index).kind).toBe('accepted')
+        expect(effect(sink, `settle-steer-finished-${index}`, finished.runId, 'settled', AT + 11 + index).kind).toBe('accepted')
+        expect(effect(sink, `settle-steer-finished-root-${index}`, rootId, 'settled', AT + 12 + index).kind).toBe('accepted')
+      }
+      const tree = sessionCollaboration(sink, CALLER)
+      const roots = tree?.collaboration.roots ?? []
+      expect(roots).toHaveLength(6)
+      expect(roots).toEqual(expect.arrayContaining([
+        expect.objectContaining({ rootId: CALLER_RUN, status: 'running' })
+      ]))
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('does not count or stop ordinary sends with managed collaboration tasks', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      expect(exec(sink, 'session.create', 'session-ordinary', {
+        sessionKey: 'sess-ordinary', provider: 'claude', profile: null, cwd: '/w'
+      }).kind).toBe('accepted')
+      expect(exec(sink, 'session.create', 'session-owned', {
+        sessionKey: 'sess-owned', provider: 'claude', profile: null, cwd: '/w'
+      }).kind).toBe('accepted')
+      const managedRun = 'run-managed-stop'
+      expect(managedTask(sink, 'session-delegation-complete:ordinary-regression', CALLER_RUN, managedRun, 'sess-owned').kind).toBe('accepted')
+      const ordinary = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: 'sess-ordinary', message: '普通消息', clientRequestId: 'req-ordinary-not-task' } }, deps(sink)
+      )
+      expect(ordinary).toMatchObject({ status: 'accepted' })
+      if (ordinary.status !== 'accepted') return
+      expect(exec(sink, 'session.create', 'session-ordinary-child', {
+        sessionKey: 'sess-ordinary-child', provider: 'claude', profile: null, cwd: '/w'
+      }).kind).toBe('accepted')
+      const ordinaryChild = 'run-ordinary-child'
+      expect(managedTask(sink, 'session-delegation-complete:ordinary-child', ordinary.runId, ordinaryChild, 'sess-ordinary-child').kind).toBe('accepted')
+      const tree = sessionCollaboration(sink, CALLER)
+      expect(tree?.collaboration.pending).toBe(1)
+      expect(tree?.collaboration.members.map(member => member.sessionKey)).toEqual(expect.arrayContaining([
+        CALLER, 'sess-ordinary', 'sess-owned', 'sess-ordinary-child'
+      ]))
+      const admin = createSessionMessagingAdmin({ authority: () => ({ sink, prepareTrustGate: () => {} }), now: () => AT })
+      const stopped = admin.stopAll(CALLER, CALLER_RUN)
+      expect(stopped).toMatchObject({ stopped: true, cancelledRunIds: [managedRun] })
+      expect(sink.getRun(managedRun)?.stopState).toBe('requested')
+      expect(sink.getRun(ordinary.runId)?.stopState).not.toBe('requested')
+      expect(sink.getRun(ordinaryChild)?.stopState).not.toBe('requested')
+      const fromOrdinary = sessionCollaboration(sink, 'sess-ordinary')
+      expect(fromOrdinary?.collaboration).toMatchObject({ rootId: ordinary.runId, pending: 1 })
+      expect(fromOrdinary?.collaboration.members.map(member => member.sessionKey)).toEqual(expect.arrayContaining([
+        'sess-ordinary', 'sess-ordinary-child'
+      ]))
+      const stoppedFromOrdinary = admin.stopAll('sess-ordinary', ordinary.runId)
+      expect(stoppedFromOrdinary).toMatchObject({ stopped: true, cancelledRunIds: [ordinaryChild] })
+      expect(sink.getRun(ordinaryChild)?.stopState).toBe('requested')
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps an upstream root active when an ordinary recipient steers a live unknown target', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      expect(exec(sink, 'session.create', 'session-ordinary-unknown', {
+        sessionKey: 'sess-ordinary', provider: 'claude', profile: null, cwd: '/w'
+      }).kind).toBe('accepted')
+      expect(exec(sink, 'session.create', 'session-steer-target', {
+        sessionKey: 'sess-steer-target', provider: 'claude', profile: null, cwd: '/w'
+      }).kind).toBe('accepted')
+      expect(exec(sink, 'session_message.grant', 'g2', {
+        callerSessionKey: 'sess-ordinary', targetSessionKey: 'sess-steer-target'
+      }).kind).toBe('accepted')
+      expect(exec(sink, 'run.submit', 'target-unknown-live', {
+        runId: 'run-target-unknown-live', sessionKey: 'sess-steer-target', provider: 'claude', profile: null, cwd: '/w',
+        claimMode: 'immediate', dispatchImmediately: true
+      }).kind).toBe('accepted')
+      const ordinary = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: 'sess-ordinary', message: '普通消息', clientRequestId: 'req-ordinary-unknown' } }, deps(sink)
+      )
+      expect(ordinary).toMatchObject({ status: 'accepted' })
+      if (ordinary.status !== 'accepted') return
+      const steerBase = { ...deps(sink), steerSupported: () => true, steer: async () => ({ status: 'unknown' }) as never }
+      const steer = await sendSessionMessage({
+        caller: caller({ sessionKey: 'sess-ordinary', runId: ordinary.runId, grantId: 'grant:g2' }),
+        request: { targetSessionKey: 'sess-steer-target', message: '未知插话', clientRequestId: 'req-ordinary-steer-unknown' }
+      }, steerBase)
+      expect(steer).toMatchObject({ status: 'rejected', code: 'orchestration_unavailable' })
+      expect(effect(sink, 'dispatch-ordinary-unknown-run', ordinary.runId, 'admitted_and_dispatched', AT + 1).kind).toBe('accepted')
+      expect(effect(sink, 'settle-ordinary-unknown-run', ordinary.runId, 'settled', AT + 2).kind).toBe('accepted')
+      expect(effect(sink, 'settle-ordinary-unknown-root', CALLER_RUN, 'settled', AT + 3).kind).toBe('accepted')
+      const tree = sessionCollaboration(sink, CALLER)
+      expect(tree?.collaboration).toMatchObject({ rootId: CALLER_RUN, pending: 0 })
+      expect(tree?.collaboration.members.find(member => member.sessionKey === 'sess-steer-target')?.status).toBe('unknown')
+      expect(tree?.collaboration.roots[0]).toMatchObject({ rootId: CALLER_RUN, status: 'unknown', active: true })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a running wake state when a newer wake queues or is cancelled', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const taskRun = 'run-wake-priority-task'
+      expect(managedTask(sink, 'session-delegation-complete:wake-priority-task', CALLER_RUN, taskRun).kind).toBe('accepted')
+      expect(effect(sink, 'dispatch-wake-priority-task', taskRun, 'admitted_and_dispatched', AT + 1).kind).toBe('accepted')
+      expect(effect(sink, 'settle-wake-priority-task', taskRun, 'settled', AT + 2).kind).toBe('accepted')
+      expect(effect(sink, 'settle-wake-priority-root', CALLER_RUN, 'settled', AT + 3).kind).toBe('accepted')
+      const firstWake = 'run-wake-priority-first'
+      const secondWake = 'run-wake-priority-second'
+      for (const [runId, commandId, claimMode, dispatch] of [
+        [firstWake, 'agent-wake:delegation:wake-priority:1', 'immediate', true],
+        [secondWake, 'agent-wake:delegation:wake-priority:2', 'queued', false]
+      ] as const) {
+        const payload = {
+          runId, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w',
+          claimMode, origin: 'agent', parentRunId: CALLER_RUN,
+          ...(dispatch ? { dispatchImmediately: true } : {})
+        }
+        expect(sink.execute({
+          type: 'run.submit', commandId, actor: 'system', scope: 'system', at: AT + 4,
+          payload, payloadSha256: sha256Hex(canonicalJson(payload))
+        } as never).kind).toBe('accepted')
+      }
+      expect(sessionCollaboration(sink, CALLER)?.collaboration.roots[0]).toMatchObject({
+        rootId: CALLER_RUN, active: true, status: 'running'
+      })
+      expect(effect(sink, 'cancel-wake-priority-second', secondWake, 'cancelled', AT + 6).kind).toBe('accepted')
+      const tree = sessionCollaboration(sink, CALLER)
+      expect(tree?.collaboration.members.find(member => member.sessionKey === CALLER)?.status).toBe('running')
+      expect(tree?.collaboration.roots[0]).toMatchObject({ rootId: CALLER_RUN, active: true, status: 'running' })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('moves a stopped root with terminal cancellation out of active roots', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const taskRun = 'run-stopped-root-task'
+      expect(managedTask(sink, 'session-delegation-complete:stopped-root-task', CALLER_RUN, taskRun).kind).toBe('accepted')
+      expect(effect(sink, 'dispatch-stopped-root-task', taskRun, 'admitted_and_dispatched', AT + 1).kind).toBe('accepted')
+      expect(effect(sink, 'settle-stopped-root-task', taskRun, 'settled', AT + 2).kind).toBe('accepted')
+      expect(exec(sink, 'run.stop', 'stop-stopped-root', { runId: CALLER_RUN }).kind).toBe('accepted')
+      expect(effect(sink, 'cancel-stopped-root', CALLER_RUN, 'cancelled', AT + 3).kind).toBe('accepted')
+      const newerRoot = 'run-newer-finished-root'
+      expect(exec(sink, 'run.submit', 'submit-newer-finished-root', {
+        runId: newerRoot, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w',
+        claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'default'
+      }).kind).toBe('accepted')
+      expect(exec(sink, 'session.create', 'session-newer-finished', {
+        sessionKey: 'sess-newer-finished', provider: 'claude', profile: null, cwd: '/w'
+      }).kind).toBe('accepted')
+      expect(managedTask(sink, 'session-delegation-complete:newer-finished-task', newerRoot, 'run-newer-finished-task', 'sess-newer-finished').kind).toBe('accepted')
+      expect(effect(sink, 'dispatch-newer-finished-task', 'run-newer-finished-task', 'admitted_and_dispatched', AT + 10).kind).toBe('accepted')
+      expect(effect(sink, 'settle-newer-finished-task', 'run-newer-finished-task', 'settled', AT + 11).kind).toBe('accepted')
+      expect(effect(sink, 'settle-newer-finished-root', newerRoot, 'settled', AT + 12).kind).toBe('accepted')
+      const tree = sessionCollaboration(sink, CALLER)
+      expect(tree?.collaboration.rootId).toBe(newerRoot)
+      expect(tree?.collaboration.roots).toEqual(expect.arrayContaining([
+        expect.objectContaining({ rootId: CALLER_RUN, status: 'stopped', active: false }),
+        expect.objectContaining({ rootId: newerRoot, status: 'completed', active: false })
+      ]))
+      expect(tree?.collaboration.roots[0]).toMatchObject({ rootId: newerRoot, active: false })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a steered target with unknown delivery active across the history limit', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      expect(exec(sink, 'run.submit', 'target-live-unknown', {
+        runId: 'run-b-live-unknown', sessionKey: TARGET, provider: 'claude', profile: null, cwd: '/w',
+        claimMode: 'immediate', dispatchImmediately: true
+      }).kind).toBe('accepted')
+      const base = { ...deps(sink), steerSupported: () => true, steer: async () => ({ status: 'unknown' }) as never }
+      const steer = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '未知插话', clientRequestId: 'req-steer-unknown' } }, base
+      )
+      expect(steer).toMatchObject({ status: 'rejected', code: 'orchestration_unavailable' })
+      expect(effect(sink, 'settle-unknown-root', CALLER_RUN, 'settled', AT + 1).kind).toBe('accepted')
+      for (let index = 0; index < 5; index += 1) {
+        const rootId = `run-unknown-finished-${index}`
+        const target = `sess-unknown-finished-${index}`
+        expect(exec(sink, 'run.submit', `submit-unknown-finished-${index}`, {
+          runId: rootId, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w',
+          claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'default'
+        }).kind).toBe('accepted')
+        expect(exec(sink, 'session.create', `session-unknown-finished-${index}`, {
+          sessionKey: target, provider: 'claude', profile: null, cwd: '/w'
+        }).kind).toBe('accepted')
+        const finished = await sendSessionMessage(
+          { caller: caller({ runId: rootId }), request: { targetSessionKey: target, message: `已完成 ${index}`, clientRequestId: `req-unknown-finished-${index}` } }, base
+        )
+        expect(finished).toMatchObject({ status: 'accepted' })
+        if (finished.status !== 'accepted') return
+        expect(effect(sink, `dispatch-unknown-finished-${index}`, finished.runId, 'admitted_and_dispatched', AT + 10 + index).kind).toBe('accepted')
+        expect(effect(sink, `settle-unknown-finished-${index}`, finished.runId, 'settled', AT + 11 + index).kind).toBe('accepted')
+        expect(effect(sink, `settle-unknown-finished-root-${index}`, rootId, 'settled', AT + 12 + index).kind).toBe('accepted')
+      }
+      const tree = sessionCollaboration(sink, CALLER)
+      expect(tree?.collaboration).toMatchObject({ rootId: CALLER_RUN, pending: 0 })
+      expect(tree?.collaboration.members.find(member => member.sessionKey === TARGET)?.status).toBe('unknown')
+      expect(tree?.collaboration.roots).toHaveLength(6)
+      expect(tree?.collaboration.roots).toEqual(expect.arrayContaining([
+        expect.objectContaining({ rootId: CALLER_RUN, pending: 0, status: 'unknown', active: true })
+      ]))
     } finally {
       sink.close()
       rmSync(userData, { recursive: true, force: true })

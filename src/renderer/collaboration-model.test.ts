@@ -54,7 +54,7 @@ describe('collaboration display model', () => {
   })
 
   it('hides filesystem paths in other active root task labels', () => {
-    const root = (task: string | null) => ({ rootId: 'task-9f8e7d6c5b4a', pending: 1, task, sessionKeys: ['conversation:root'] })
+    const root = (task: string | null) => ({ rootId: 'task-9f8e7d6c5b4a', pending: 1, task, sessionKeys: ['conversation:root'], status: 'running' as const, active: true })
     expect(collaborationRootTask(root('读取 /Users/me/private/plan.md'))).toBe('读取 本地文件「plan.md」')
     expect(collaborationRootTask(root('排查 Rotom 后台任务'))).toBe('排查 Rotom 后台任务')
     expect(collaborationRootTask(root('[prompt redacted]'))).toBe('任务 · 6c5b4a')
@@ -87,7 +87,7 @@ describe('collaboration display model', () => {
         permissionMode: 'full_access' as const }
     }
     const tree: SessionCollaboration = {
-      rootId: 'conversation:root', pending: 0, activeRoots: [],
+      rootId: 'conversation:root', pending: 0, roots: [],
       members: [
         member({ rowId: 'root', sessionKey: 'conversation:root', title: '主会话', target: { kind: 'conversation', conversationId: 'root' } }),
         spaced
@@ -117,7 +117,7 @@ describe('collaboration display model', () => {
     const tree: SessionCollaboration = {
       rootId: 'root',
       pending: 2,
-      activeRoots: [],
+      roots: [],
       members: [
         member({ rowId: 'a', sessionKey: 'a', title: '主任务' }),
         member({ rowId: 'x', parentRowId: 'a', sessionKey: 'b', status: 'completed', title: 'B' }),
@@ -189,7 +189,7 @@ describe('sidebar collaboration matching and folding', () => {
         permissionMode: 'full_access' as const }
     }
     const tree: SessionCollaboration = {
-      rootId: 'conversation:root', pending: 0, activeRoots: [],
+      rootId: 'conversation:root', pending: 0, roots: [],
       members: [
         member({ rowId: 'root', sessionKey: 'conversation:root', title: '主会话', target: { kind: 'conversation', conversationId: 'root' } }),
         member({ rowId: 'root\0rotom', parentRowId: 'root', sessionKey: 'native:rotom', provider: 'rotom' as never,
