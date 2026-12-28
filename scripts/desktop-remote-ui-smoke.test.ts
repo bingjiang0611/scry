@@ -33,8 +33,8 @@ function unboundNames(): { actual: string[]; control: string[] } {
 }
 
 describe('DesktopRemote UI scenario organization', () => {
-  it('runs all four independent responsibilities by default, including mutation runs', () => {
-    expect(defaultScenarios).toEqual(['activity', 'workbench', 'runtime', 'hosts'])
+  it('runs each responsibility by default, including mutation runs', () => {
+    expect(defaultScenarios).toEqual(['activity', 'workbench', 'runtime', 'hosts', 'project'])
     expect(selectScenario([])).toBeNull()
     expect(selectScenario(['--negative-workspace-control'])).toBeNull()
   })

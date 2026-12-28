@@ -14,6 +14,12 @@ export async function exerciseUnified(smokeContext) {
 
     const fixtureValue = fixture || { workspace: canonicalWorkspace, userData: userDataDir, inputsFile: conversationInputs, callsFile: conversationCalls }
     const result = await exerciseUnifiedConversation(cdp, evaluate, fixtureValue)
+    if (process.argv.includes('--project-chat')) {
+      assert.equal(result.projectChat, true)
+      cdp.close()
+      console.log(JSON.stringify(result))
+      return
+    }
     for (const changedIdentity of [false, true]) {
       cdp.close()
       await stopOwnedApp(child)

@@ -1,4 +1,4 @@
-export const defaultScenarios = ['activity', 'workbench', 'runtime', 'hosts']
+export const defaultScenarios = ['activity', 'workbench', 'runtime', 'hosts', 'project']
 
 export function selectScenario(args) {
   const selected = args.find(arg => arg.startsWith('--scenario='))?.slice('--scenario='.length)

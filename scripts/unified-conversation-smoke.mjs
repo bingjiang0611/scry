@@ -9,6 +9,7 @@ import { aimNativeUiPointer } from './native-ui-pointer.mjs'
 import { checkConversationLayout } from './unified-conversation-layout.mjs'
 import { clickConversationAction } from './conversation-row-actions.mjs'
 import { exerciseConversationManagement } from './conversation-management-smoke.mjs'
+import { exerciseProjectChat } from './project-chat-smoke.mjs'
 import { exercisePiAgentSwitch, exerciseConversationImages } from './conversation-agent-switch-smoke.mjs'
 import { exerciseConversationDeletion, verifyConversationDeletionRestart } from './conversation-deletion-smoke.mjs'
 
@@ -90,7 +91,8 @@ export async function exerciseUnifiedConversation(cdp, evaluate, fixture) {
     await wait(() => evaluate(`document.querySelector('textarea[aria-label="描述任务"]').value === ''`), 'send registered by production IPC')
     assert.equal(await evaluate("Boolean(document.querySelector('.unified-preview:not(.unified-delete):not(.unified-adoption)'))"), false, 'normal sends never open a history confirmation dialog')
   }
-  const rootSelector = `.sb-proj-head[data-project-path=${json(fixture.workspace)}]`
+  if (process.argv.includes('--project-chat')) return exerciseProjectChat({ cdp, evaluate, fixture, wait, click, key, read, settled, inputs })
+  const rootSelector = `.sb-proj-toggle:has(+ .sb-proj-head[data-project-path=${json(fixture.workspace)}])`
   await wait(() => evaluate(`Boolean(document.querySelector(${json(rootSelector)}))`), 'workspace in sidebar')
   if (!await evaluate(`document.querySelector(${json(rootSelector)}).getAttribute('aria-expanded') === 'true'`)) await click(rootSelector)
   // Seed blank managed drafts through the production API. User-facing entry is

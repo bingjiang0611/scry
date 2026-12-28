@@ -15,6 +15,8 @@
 
 ## 怎么验证
 
+- 在同一项目分别通过项目名和 `+` 输入两份草稿，先发送普通会话，再回主对话。确认草稿、附件和目标没有串用。切换为不支持分派的 Agent、关闭会话间消息、切换项目后返回，分别核对提示与真实派发情况。
+
 - 单测：`npx vitest run src/renderer/composer-pending.test.ts src/renderer/composer-pending-preparation.test.ts src/renderer/composer-drafts.test.ts src/renderer/conversation-queue-steer.test.ts src/renderer/components/PendingSubmissionDialog.test.tsx src/renderer/components/render.test.tsx --maxWorkers 1`（另含 managed-first-send、focus、workspace-drafts、Pickers）
 - UI 夹具：`node scripts/model-picker-ui-smoke.mjs`、`npm run test:provider-menu:ui`。它们使用受控 provider 清单，不能证明真实 CLI 发现。
 - 真实 App：`npm run build && node scripts/electron-security-smoke.mjs --dev-unified-conversation-only --workspace-start`；发送与附件路径看 `npm run test:conversation:ipc:prebuilt`。

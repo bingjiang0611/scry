@@ -2,6 +2,11 @@
 
 ## Sub-features
 
+- 远端桌面和 iOS 选择项目名时使用执行机的固定主对话。空项目、会话全部置顶的项目仍可打开。普通会话与项目主对话的历史、草稿和待核对回执各自独立。旧主机不支持时提示更新，不能回落到新建原生会话。
+- 远程主对话取得原生会话编号后，项目行下不能多出一个原生副本。动态页的待回答项必须仍在，点击按执行机、目录和已知主对话编号读取，不能出现普通会话的归档菜单。用 `node scripts/desktop-remote-ui-smoke.mjs --scenario=project` 验证跨设备回报和草稿归属。
+- iPhone 动态列表保留主对话里的提问和运行，点按后回到所属执行机与项目。其它会话更新时仍能翻页，已完成的回复移出首页或倒回后不会追加到末尾。重新翻到原位置时只显示一份。核对 `apps/ios/Checks/home-sections.py` 和 `apps/ios/Checks/catalog-refresh.py --require-isolation`。
+- 手机经桌面转发时，在执行结束且中转桌面重启后查回原请求。相同内容只执行一次，换内容或设备时不能误用回执。主机明确拒绝新请求时仍保留原草稿。若上次是否送达未知，后续一次拒绝不能解除核对要求。
+
 - 打开远端：从「机器」页选目标机和项目进入远端工作区/会话，读取远程历史和运行状态。
 - 远端发送与控制：发送、排队、steer、停止、fork、回执未知阻断；控制发送到执行端主机。Rotom 远端会话按 `rotom`/`rotom:default` 解析 Provider 身份，不折叠成 Pi；注册 Profile id 已带 Provider 前缀时不重复拼接。
 - 远程创建 Pi 或 Rotom 原生分支时，明确的请求权限、主机策略和原会话权限必须一致允许。检查原 Profile、目录和授权状态，凭据撤销、来源不完整或分支能力已关闭时拒绝执行。
@@ -15,6 +20,10 @@
 打开「机器」，连接目标机，展开项目点会话（或「新建会话」）。在远端对话输入/排队/停止；右侧打开工作台页签；在侧栏或已存档里管理远端会话。
 
 ## 怎么验证
+
+- `npx vitest run src/main/remote/project-submit.test.ts src/main/remote/desktop-client-project-chat.test.ts src/main/remote/execution-targets.test.ts src/daemon/host-process-project-chat.test.ts src/daemon/project-chat-history.test.ts src/renderer/remote-project-history.test.ts`。覆盖两台主机同路径、回执重放、授权变化、项目移除和跨项目拒绝。
+- `swift test --package-path experiments/remote-g0/swift --filter ProjectChatWireTests`、`python3 -B apps/ios/Checks/catalog-refresh.py --require-isolation` 和 `HomeUITests` 覆盖协议、回读与入口。配对测试还应从项目主对话发送，桌面续聊，再从 iPhone 重开。两端看见两轮，Provider 只收到两次输入。授权失效时，不重发待核对的消息。
+- iPhone 从项目切到动态时，待“已完成”分区出现后核对两条宿主确认为完成的会话。中断的会话不能进入该分区。
 
 - 设置刷新失败时，当前任务和历史会话应给出「重试」。核对当前工作区的设置读取成功前，不能按旧数据恢复默认值，也不能清掉有效选项。用 `catalog-refresh.py --require-isolation` 覆盖 Pi、Rotom 和 Codex。用 `ComposerDeadEndUITests/testFailedRotomControlsRetryKeepsDraftAndRequiresPermission` 验证点重试后草稿保留，只有明确选择完全访问后发送按钮才可用。
 
