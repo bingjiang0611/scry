@@ -764,42 +764,36 @@ export class FleetTransport {
     this.#dropRuntime(peerId)
   }
 
+  #clearPendingPairing(peer: FleetStoredPeer): void {
+    const next = { ...peer }
+    delete next.pending
+    try { this.#storePeer(next) } catch { this.#log(`fleet.pairing_cleanup_failed peer=${peer.id}`) }
+  }
+
   #schedulePairingPoll(peerId: string): void {
     if (this.#closed) return
     const peer = this.#peers.get(peerId)
     if (!peer?.pending) return
+    const pending = peer.pending
+    const expired = () => this.#now() >= pending.expiresAt + 5_000
+    if (expired()) return this.#clearPendingPairing(peer)
     const runtime = this.#runtimeFor(peerId)
     if (runtime.pairingTimer) return
     const timer = setTimeout(() => {
       if (runtime.pairingTimer === timer) runtime.pairingTimer = undefined
       if (this.#closed) return
       const current = this.#peers.get(peerId)
-      if (!current?.pending) return
-      const pending = current.pending
-      void this.#startPairingPoll(peerId).then(
-        (result) => {
-          if (result.state === 'pending') {
-            const still = this.#peers.get(peerId)
-            if (still?.pending === pending) {
-              if (this.#now() >= pending.expiresAt + 5_000) {
-                const next = { ...still }
-                delete next.pending
-                try { this.#storePeer(next) } catch { /* ignore polling expiry save errors */ }
-              } else this.#schedulePairingPoll(peerId)
-            }
-          }
-        },
-        (error: unknown) => {
-          const code = sanitizeFleetErrorCode(error)
-          const still = this.#peers.get(peerId)
-          if (still?.pending !== pending) return
-          if (code === 'pairing_expired' || code === 'pairing_not_active' || code === 'pairing_cancelled' || code === 'pairing_rejected') {
-            const next = { ...still }
-            delete next.pending
-            try { this.#storePeer(next) } catch { /* ignore */ }
-          } else if (code !== 'fleet_pairing_superseded') this.#schedulePairingPoll(peerId)
-        }
-      )
+      if (current?.pending !== pending) return
+      if (expired()) return this.#clearPendingPairing(current)
+      // A pending reply schedules its next poll in #handlePairingReply.
+      void this.#startPairingPoll(peerId).catch((error: unknown) => {
+        const still = this.#peers.get(peerId)
+        if (this.#closed || still?.pending !== pending) return
+        const code = sanitizeFleetErrorCode(error)
+        if (code === 'pairing_expired' || code === 'pairing_not_active' || code === 'pairing_cancelled' || code === 'pairing_rejected') {
+          this.#clearPendingPairing(still)
+        } else if (code !== 'fleet_pairing_superseded') this.#schedulePairingPoll(peerId)
+      })
     }, this.#pairingPollMs)
     timer.unref()
     runtime.pairingTimer = timer

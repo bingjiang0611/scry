@@ -1212,6 +1212,11 @@ describe('fleet runtime composition', () => {
       reason: 'provider_exit',
       evidence: ['provider:test']
     })
+    // The execution host already settled the session. The schedule catches up on its next tick.
+    expect(a.sink.getSession(run.sessionKey!)?.activeRunId).toBeNull()
+    expect((await history())[0]?.status).toBe('running')
+    expect((await list(['running'])).total).toBe(0)
+    expect((await list(['idle'])).sessions).toMatchObject([{ sessionKey: run.sessionKey, activeRunId: null }])
     clock.now += 6_000
     await a.runtime.tick()
     expect((await history())[0]?.status).toBe('failed')
