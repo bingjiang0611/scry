@@ -4,6 +4,7 @@
 import { useMemo, useRef, useState, type MouseEvent } from 'react'
 import type { DesktopRemoteAPI, RemoteSessionRef } from '@shared/desktop-remote'
 import type { ProjectMeta } from '../env'
+import type { ProjectChatTarget } from '@shared/project-chat'
 import { SESSION_MESSAGING_COPY } from '../constants/session-messaging-copy'
 import { REMOTE_SESSION_COPY as copy, SIDEBAR_PROJECT_COPY as projectCopy, SIDEBAR_SESSION_COPY as sessionCopy } from '../constants/copy'
 import { SessionRenameMenu, type SessionMenuTarget } from './SessionRename'
@@ -31,6 +32,7 @@ export interface ActiveRemoteLocation {
   cwd: string
   externalSessionId?: string
   projectMain?: boolean
+  projectChat?: ProjectChatTarget
 }
 
 export type RemoteProjectGroup = ReturnType<typeof useRemoteProjectGroups>[number]

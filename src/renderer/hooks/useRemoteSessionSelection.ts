@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import type { RemoteSessionRef } from '@shared/desktop-remote'
+import type { ProjectChatTask } from '@shared/project-chat'
 import type { AppViewContext } from '../app-view-types'
 import type { PreparedRemoteHistory } from '../app-types'
 import { REMOTE_ACCESS_COPY } from '../constants/copy'
@@ -16,11 +17,12 @@ closeOverlays: () => void) {
   const workspaceDirty = useRef(remoteWorkspaceDirty)
   workspaceDirty.current = remoteWorkspaceDirty
 
-  return (connectionId: string, cwd: string, session?: RemoteSessionRef, projectMain = false): void => {
+  return (connectionId: string, cwd: string, session?: RemoteSessionRef, projectMain = false, projectTask?: { rootId: string; task: ProjectChatTask }, rootId?: string): void => {
     if (projectMain && session) return
-    const requestedRootId = session?.projectMain ? session.sessionId : undefined
+    if (projectTask && !projectTask.task.conversationId) return
+    const requestedRootId = session?.projectMain ? session.sessionId : projectTask?.rootId ?? rootId
     if (session?.projectMain && (!requestedRootId || session.cwd !== cwd || session.archivedAt)) return
-    const key = JSON.stringify([connectionId, cwd, session?.providerId, session?.agentProfileId, session?.externalSessionId, projectMain, requestedRootId])
+    const key = JSON.stringify([connectionId, cwd, session?.providerId, session?.agentProfileId, session?.externalSessionId, projectMain, requestedRootId, projectTask?.task.taskId, projectTask?.task.parentRunId, projectTask?.task.conversationId])
     const pending = pendingSelection.current
     if (pending?.sequence === sessionSelectionSeqRef.current && pending.navigationSequence === sessionNavigationSeqRef.current && pending.key === key) return
     const sourceView = viewRef.current
@@ -37,7 +39,9 @@ closeOverlays: () => void) {
       cancelPaneMotion()
       runStructuralTransition('page', () => {
         setRemoteTarget((current) => ({ connectionId, cwd, generation: (current?.generation ?? 0) + 1,
-          ...(projectMain || requestedRootId ? { projectMain: true, requestedRootId } : { session, preparedHistory }) }))
+          ...(projectTask && projectTask.task.conversationId
+            ? { projectMain: true, requestedRootId, projectChat: { rootId: projectTask.rootId, conversationId: projectTask.task.conversationId }, projectTask: projectTask.task }
+            : projectMain || requestedRootId ? { projectMain: true, requestedRootId } : { session, preparedHistory }) }))
         setRemoteAdoptedSession(requestedRootId ? undefined : session?.externalSessionId)
         setView('remote')
       })

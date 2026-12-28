@@ -68,7 +68,7 @@ export function observeProjectChat(read: () => Promise<ProjectChatSnapshot>, sho
       let value: ProjectChatRead
       try { value = { snapshot: await read() } }
       catch (error) { value = { error } }
-      if (!closed && !changed) show(value)
+      if (!closed) show(value)
     } while (!closed && changed)
     reading = false
   }

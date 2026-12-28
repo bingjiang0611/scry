@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode, type RefObject } from 'react'
 import type { RightSurfaceAction, RightSurfaceState } from '../right-surface'
 import type { RemoteProviderRef, RemoteSessionRef } from '@shared/desktop-remote'
-import type { ProjectChatTarget } from '@shared/project-chat'
+import type { ProjectChatTarget, ProjectChatTask } from '@shared/project-chat'
 import { useWorkspaceSelection } from '../hooks/useWorkspaceSelection'
 import type { ComposerDraftStore } from '../composer-drafts'
 import type { PreparedRemoteHistory } from '../app-types'
@@ -23,7 +23,7 @@ export interface RemoteChatProps {
   connectionId: string
   cwd: string
   project?: OpenRemoteProject
-  onProjectTargetChange?: (target?: ProjectChatTarget) => void
+  onProjectTargetChange?: (target?: ProjectChatTarget, task?: ProjectChatTask) => void
   session?: RemoteSessionRef
   preparedHistory?: PreparedRemoteHistory
   draftStore: ComposerDraftStore

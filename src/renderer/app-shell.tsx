@@ -176,9 +176,11 @@ export function AppShell(props: AppShellProps) {
         activeSessionId={view === 'remote' || view === 'conversation' ? null : activeSessionId}
         activeConversationId={view === 'conversation' ? logicalConversation?.id : undefined}
         activeProjectMain={view === 'conversation' && logicalConversation?.projectMain}
+        activeConversationParentId={view === 'conversation' ? logicalConversation?.delegation?.parentSessionKey : undefined}
         activeRemote={view === 'remote' && remoteTarget ? {
           connectionId: remoteTarget.connectionId, cwd: remoteTarget.cwd, externalSessionId: remoteAdoptedSession,
-          projectMain: Boolean(remoteTarget.projectChat && remoteTarget.projectChat.conversationId === remoteTarget.projectChat.rootId)
+          projectMain: Boolean(remoteTarget.projectChat && remoteTarget.projectChat.conversationId === remoteTarget.projectChat.rootId),
+          ...(remoteTarget.projectChat ? { projectChat: remoteTarget.projectChat } : {})
         } : null}
         activeProviderId={integrations.selectedProviderId} activeAgentProfileId={integrations.providerContext.agentProfileId}
         runningRunIds={runningRunIds} waitingQuestionRunIds={waitingQuestionRunIds} unreadSessionKeys={unreadSessionKeys}

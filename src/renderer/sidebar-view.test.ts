@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SIDEBAR_VIEW_STORAGE_KEY, persistSidebarView, readStoredSidebarView } from './sidebar-view'
+import { SIDEBAR_TAB_STORAGE_KEY, SIDEBAR_VIEW_STORAGE_KEY, persistSidebarTab, persistSidebarView, readStoredSidebarTab, readStoredSidebarView, toggleSidebarViewShortcut } from './sidebar-view'
 
 const storageOf = (initial: Record<string, string> = {}): Storage => {
   const values = new Map(Object.entries(initial))
@@ -26,5 +26,26 @@ describe('sidebar view persistence', () => {
 
   it('does not fail the tab switch when storage rejects the write', () => {
     expect(() => persistSidebarView('activity', { setItem: () => { throw new Error('denied') } })).not.toThrow()
+  })
+})
+
+
+describe('sidebar view shortcut', () => {
+  it('switches from scheduling to sessions before toggling the visible view', () => {
+    expect(toggleSidebarViewShortcut({ tab: 'scheduling', view: 'projects' })).toEqual({ tab: 'sessions', view: 'activity' })
+    expect(toggleSidebarViewShortcut({ tab: 'sessions', view: 'activity' })).toEqual({ tab: 'sessions', view: 'projects' })
+  })
+})
+
+describe('sidebar top-level tab persistence', () => {
+  it('restores sessions/scheduling and falls back safely', () => {
+    const storage = storageOf()
+    expect(readStoredSidebarTab(storage)).toBe('sessions')
+    persistSidebarTab('scheduling', storage)
+    expect(storage.getItem(SIDEBAR_TAB_STORAGE_KEY)).toBe('scheduling')
+    expect(readStoredSidebarTab(storage)).toBe('scheduling')
+    expect(readStoredSidebarTab(storageOf({ [SIDEBAR_TAB_STORAGE_KEY]: 'invalid' }))).toBe('sessions')
+    expect(readStoredSidebarTab({ getItem: () => { throw new Error('denied') } })).toBe('sessions')
+    expect(() => persistSidebarTab('scheduling', { setItem: () => { throw new Error('denied') } })).not.toThrow()
   })
 })

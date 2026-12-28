@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { relTime } from '../format'
 import { conversationQuestionRunId, sidebarActivity } from '../sidebar-activity'
 import { SIDEBAR_ACTIVITY_COPY as activityCopy, SIDEBAR_PROJECT_COPY as projectCopy } from '../constants/copy'
+import { SIDEBAR_TAB_COPY as tabCopy } from '../constants/sidebar-copy'
 import { SidebarActivity } from './SidebarActivity'
 import { SessionRow } from './SidebarSessionRow'
 import { SidebarConversationRow } from './SidebarConversationRow'
@@ -14,11 +15,15 @@ import type { ConversationSummary } from '@shared/conversation-api'
 import { conversationAttentionKey, sessionAttentionKey } from '@shared/session-attention'
 import { Icon } from './primitives/Icon'
 import { SidebarNav } from './SidebarNav'
+import { Tabs } from './primitives/Tabs'
+import { SidebarScheduling } from './SidebarScheduling'
 import { EmptyState } from './primitives/EmptyState'
 import { DelayedSkeletonRows } from './primitives/Skeleton'
 import type { ProjectMeta, SessionMeta } from '../env'
 import type { SessionProviderId } from '@shared/provider'
 import type { SessionCollaboration } from '@shared/session-messaging-ipc'
+import type { ProjectChatTask } from '@shared/project-chat'
+import type { OpenProjectChat } from '../project-chat'
 import type { CatalogHealth } from '@shared/provider'
 import { sessionMatchesSelection } from '../session-selection'
 import { SessionRenameMenu, type SessionMenuTarget } from './SessionRename'
@@ -29,7 +34,7 @@ import type { RemoteSessionRef } from '@shared/desktop-remote'
 import { SidebarRemoteProjects, useRemoteProjectGroups, type ActiveRemoteLocation } from './SidebarRemoteProjects'
 import { SidebarProjectMenu } from './SidebarProjectMenu'
 import { browserStorage } from '../browser-storage'
-import { persistSidebarView, readStoredSidebarView, type SidebarView } from '../sidebar-view'
+import { persistSidebarTab, persistSidebarView, readStoredSidebarTab, readStoredSidebarView, toggleSidebarViewShortcut, type SidebarTab, type SidebarView } from '../sidebar-view'
 import { BackgroundNotices } from './BackgroundNotices'
 import type { BackgroundNotice } from '../background-notices'
 import { Button } from './primitives/Button'
@@ -50,6 +55,7 @@ export const Sidebar = memo(function Sidebar({
   activeSessionId = null,
   activeConversationId,
   activeProjectMain,
+  activeConversationParentId,
   onPickConversation,
   activeProviderId,
   collaboration,
@@ -106,6 +112,7 @@ export const Sidebar = memo(function Sidebar({
   onPickRemoteSession,
   onNewRemoteProjectChat,
   onOpenRemoteProjectChat,
+  onOpenRemoteProjectTask,
   onArchiveRemoteSession,
   onArchivedRemoteSession,
   onRemovedRemoteProject
@@ -116,6 +123,7 @@ export const Sidebar = memo(function Sidebar({
   activeSessionId?: string | null
   activeConversationId?: string
   activeProjectMain?: boolean
+  activeConversationParentId?: string
   onPickConversation?: (conversation: ConversationSummary) => void
   activeProviderId?: SessionProviderId
   collaboration?: SessionCollaboration
@@ -138,7 +146,7 @@ export const Sidebar = memo(function Sidebar({
   onArchiveConversation?: (conversation: ConversationSummary) => Promise<void>
   onRenameConversation?: (conversation: ConversationSummary, title: string) => Promise<void>
   onNewProjectChat?: (cwd: string) => void
-  onOpenProjectChat?: (cwd: string) => Promise<void>
+  onOpenProjectChat?: OpenProjectChat
   onToggleProjectPin?: (project: ProjectMeta) => void
   onRenameProject?: (project: ProjectMeta, name: string) => void | Promise<void>
   onRemoveProject?: (project: ProjectMeta) => void | Promise<void>
@@ -173,7 +181,8 @@ export const Sidebar = memo(function Sidebar({
   activeRemote?: ActiveRemoteLocation | null
   onPickRemoteSession?: (connectionId: string, session: RemoteSessionRef) => void
   onNewRemoteProjectChat?: (connectionId: string, cwd: string) => void
-  onOpenRemoteProjectChat?: (connectionId: string, cwd: string) => void
+  onOpenRemoteProjectChat?: (connectionId: string, cwd: string, rootId?: string) => void
+  onOpenRemoteProjectTask?: (connectionId: string, cwd: string, rootId: string, task: ProjectChatTask & { conversationId: string }) => void
   onArchiveRemoteSession?: (connectionId: string, session: RemoteSessionRef) => void
   onArchivedRemoteSession?: (connectionId: string, session: RemoteSessionRef) => void
   onRemovedRemoteProject?: (connectionId: string, cwd: string) => void
@@ -225,10 +234,17 @@ export const Sidebar = memo(function Sidebar({
   }
   // 侧栏视图必须跨 renderer 重载保留：崩溃后主进程自动 reload 会重挂全部组件。
   const [view, setViewState] = useState<SidebarView>(() => readStoredSidebarView(browserStorage()))
-  useLayoutEffect(holdListPosition, [view, q, holdListPosition])
+  const [tab, setTabState] = useState<SidebarTab>(() => readStoredSidebarTab(browserStorage()))
+  useLayoutEffect(holdListPosition, [view, q, tab, holdListPosition])
   const setView = useCallback((next: SidebarView): void => {
     persistSidebarView(next, browserStorage())
     setViewState(next)
+  }, [])
+  const setTab = useCallback((next: SidebarTab): void => {
+    persistSidebarTab(next, browserStorage())
+    setTabState(next)
+    setQ('')
+    setSearchOpen(false)
   }, [])
   const hasWorkbenchNav = Boolean(onAnalytics || onQuota || onMachines || onSkills || onMcp || onMetaPrompts || onFleet)
   const workbenchHasActivePage = Boolean(analyticsActive || quotaActive || machinesActive || metaPromptsActive || fleetActive)
@@ -243,11 +259,13 @@ export const Sidebar = memo(function Sidebar({
   const tooltip = useActionTooltip()
   const platform = detectRendererPlatform()
   const mod = shortcutModifierLabel(platform)
-  const activityShortcut = platform === 'macos' ? '⌥⌘U' : 'Ctrl+Alt+U'
   const collapseShortcut = `${mod}B`
   const settingsShortcut = `${mod},`
-  const remoteGroups = useRemoteProjectGroups(q)
-  const showRemote = Boolean(onPickRemoteSession && onNewRemoteProjectChat) && remoteGroups.length > 0
+  const remoteGroups = useRemoteProjectGroups(tab === 'scheduling' ? '' : q)
+  const showRemote = tab !== 'scheduling' && Boolean(onPickRemoteSession && onNewRemoteProjectChat) && remoteGroups.length > 0
+  const showSchedulingRemote = tab === 'scheduling' && Boolean(onPickRemoteSession && onNewRemoteProjectChat) && remoteGroups.length > 0
+  const schedulingProjects = useMemo(() => projectsError ? [] : projects, [projects, projectsError])
+  const schedulingLoading = !projectsError && projectsLoading && schedulingProjects.length === 0 && !showSchedulingRemote
   const activity = useMemo(() => view === 'activity'
     ? sidebarActivity(projects, runningRunIds, waitingQuestionRunIds, q, showRemote ? remoteGroups : [], unreadSessionKeys, backgroundWorkByRun) : [],
   [view, projects, runningRunIds, waitingQuestionRunIds, q, showRemote, remoteGroups, unreadSessionKeys, backgroundWorkByRun])
@@ -263,7 +281,9 @@ export const Sidebar = memo(function Sidebar({
       if (!primary) return
       if (event.altKey && event.code === 'KeyU') {
         event.preventDefault()
-        setView(view === 'projects' ? 'activity' : 'projects')
+        const next = toggleSidebarViewShortcut({ tab, view })
+        if (next.tab !== tab) setTab(next.tab)
+        setView(next.view)
         return
       }
       if (!event.altKey && !event.shiftKey && event.code === 'KeyB' && onToggleSidebar) {
@@ -273,7 +293,7 @@ export const Sidebar = memo(function Sidebar({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onToggleSidebar, platform, setView, view])
+  }, [onToggleSidebar, platform, setTab, setView, tab, view])
   const toggle = (key: string): void =>
     setCollapsed((prev) => {
       const next = new Set(prev)
@@ -311,9 +331,8 @@ export const Sidebar = memo(function Sidebar({
       onPick={onPickConversation} onTogglePin={conversation.projectMain ? undefined : onTogglePinConversation}
       onArchive={onArchiveConversation} onRename={onRenameConversation} />
   }
-  const activityToggleLabel = view === 'activity' ? projectCopy.returnToProjects : projectCopy.activityView
   return (
-    <aside className="sidebar" id={id} aria-label="会话导航" data-sidebar-view={view}>
+    <aside className="sidebar" id={id} aria-label="会话与调度导航" data-sidebar-view={view} data-sidebar-tab={tab}>
       <div className="sb-brand">
         {onToggleSidebar && (
           <button
@@ -352,13 +371,24 @@ export const Sidebar = memo(function Sidebar({
         </div>
       </div>
 
+      <Tabs
+        label={tabCopy.label}
+        value={tab}
+        onChange={setTab}
+        className="sb-mode-tabs"
+        items={[
+          { value: 'sessions', label: tabCopy.sessions, labelText: tabCopy.sessions, id: `${tabId}-sessions`, controls: `${tabId}-panel` },
+          { value: 'scheduling', label: tabCopy.scheduling, labelText: tabCopy.scheduling, id: `${tabId}-scheduling`, controls: `${tabId}-panel` }
+        ]}
+      />
+
       <div className="sb-search-drawer" data-open={searchExpanded ? 'true' : undefined}>
         <div className="sb-search-drawer-inner">
           <div className="sb-search">
             <Icon name="search" />
             <input
               ref={searchInput}
-              placeholder={projectCopy.searchPlaceholder}
+              placeholder={tab === 'scheduling' ? tabCopy.searchScheduling : tabCopy.searchSessions}
               value={q}
               tabIndex={searchExpanded ? 0 : -1}
               onFocus={() => setSearchOpen(true)}
@@ -382,31 +412,68 @@ export const Sidebar = memo(function Sidebar({
         </div>
       </div>
 
-      <div className="sb-list-header">
-        <button
-          type="button"
-          className="sb-activity-toggle"
-          aria-pressed={view === 'activity'}
-          aria-label={activityToggleLabel}
-          onClick={(event) => {
-            const next: SidebarView = view === 'projects' ? 'activity' : 'projects'
-            setView(next)
-            tooltip.show(
-              event.currentTarget,
-              next === 'activity' ? projectCopy.returnToProjects : projectCopy.activityView,
-              'bottom',
-              activityShortcut
-            )
-          }}
-          {...tooltip.bind(activityToggleLabel, 'bottom', activityShortcut)}
-        >
-          <Icon name="activity" />
-          {view === 'projects' && hasLiveActivity && <span className="sb-activity-live-dot" aria-hidden="true" />}
-        </button>
-      </div>
-      <SessionHoverProvider><div className="sb-list" role="tabpanel" id={`${tabId}-panel`} aria-label={view === 'projects' ? projectCopy.projects : activityCopy.activity} tabIndex={0}
+      {tab === 'sessions' && <div className="sb-list-header">
+        <div className="sb-viewswitch" role="group" aria-label={tabCopy.views}>
+          <button
+            type="button"
+            className="sb-projects-toggle"
+            aria-pressed={view === 'projects'}
+            aria-label={tabCopy.projectsViewLabel}
+            title={tabCopy.projectsViewLabel}
+            onClick={() => setView('projects')}
+          >
+            <Icon name="folder" />
+            <span>{tabCopy.byProject}</span>
+          </button>
+          <button
+            type="button"
+            className="sb-activity-toggle"
+            aria-pressed={view === 'activity'}
+            aria-label={tabCopy.activityViewLabel}
+            title={tabCopy.activityViewLabel}
+            onClick={() => setView(view === 'activity' ? 'projects' : 'activity')}
+          >
+            <Icon name="activity" />
+            <span>{tabCopy.byActivity}</span>
+            {view === 'projects' && hasLiveActivity && <span className="sb-activity-live-dot" aria-hidden="true" />}
+          </button>
+        </div>
+      </div>}
+      <SessionHoverProvider><div className="sb-list" role="tabpanel" id={`${tabId}-panel`}
+        aria-label={tab === 'scheduling' ? tabCopy.scheduling : view === 'projects' ? projectCopy.projects : activityCopy.activity} tabIndex={0}
         onPointerEnter={holdListPosition} onScroll={holdListPosition}
         onPointerLeave={releaseListPosition} onPointerCancel={releaseListPosition}>
+        {tab === 'scheduling' ? <>
+          {projectsError && <EmptyState size="card" className="sb-empty" picture="alert" announcement="alert"
+            title={projectCopy.projectsReadFailedTitle}
+            actions={onRetryProjects ? [{ label: projectCopy.retryProjects, onClick: onRetryProjects }] : undefined} />}
+          {!projectsError && (catalogHealthError || catalogHealth?.status === 'unavailable') ? (
+            <div data-catalog-read-error>
+              <EmptyState size="card" className="sb-empty" picture="alert" announcement="alert"
+                title={catalogHealthError ? projectCopy.catalogReadFailed : projectCopy.catalogUnavailable}
+                actions={onRetryProjects ? [{ label: projectCopy.retryProjects, onClick: onRetryProjects }] : undefined} />
+            </div>
+          ) : catalogHealth?.status === 'degraded' && <div className="sb-empty" role="status">{projectCopy.catalogDegraded}</div>}
+          {schedulingLoading &&
+            <DelayedSkeletonRows loading rows={4} label={projectCopy.projectsLoading} />}
+          {(!projectsError || showSchedulingRemote) && !schedulingLoading && <SidebarScheduling
+            projects={schedulingProjects}
+            remoteGroups={showSchedulingRemote ? remoteGroups : []}
+            query={q}
+            activeCwd={activeCwd}
+            activeConversationId={activeConversationId}
+            activeProjectMain={activeProjectMain}
+            activeConversationParentId={activeConversationParentId}
+            activeRemote={activeRemote}
+            onOpenProjectChat={onOpenProjectChat}
+            onNewProjectChat={onNewProjectChat}
+            onOpenRemoteProjectChat={onOpenRemoteProjectChat}
+            onNewRemoteProjectChat={onNewRemoteProjectChat}
+            onOpenProjectTask={onOpenProjectChat ? (cwd, rootId, task) => onOpenProjectChat(cwd, { rootId, task }) : undefined}
+            onOpenRemoteProjectTask={onOpenRemoteProjectTask}
+            onClearSearch={clearSearch}
+          />}
+        </> : <>
         {view === 'projects' && onOpenFleetSession && onOpenAllFleetSessions && (
           <SidebarFleetSessions copy={fleetCopy} onOpenSession={onOpenFleetSession} onOpenAll={onOpenAllFleetSessions} />
         )}
@@ -448,7 +515,8 @@ export const Sidebar = memo(function Sidebar({
               onArchiveSession={onArchiveRemoteSession} onArchivedSession={onArchivedRemoteSession}
               onRemovedProject={onRemovedRemoteProject} />} />
         </>}
-        <div key={`${view}:${q}`} ref={listTail} aria-hidden="true" />
+        </>}
+        <div key={`${tab}:${view}:${q}`} ref={listTail} aria-hidden="true" />
       </div></SessionHoverProvider>
 
       {sessionMenu && onRenameSession && (

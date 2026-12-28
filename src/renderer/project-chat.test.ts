@@ -105,7 +105,7 @@ describe('project task snapshots', () => {
     expect(projectChat.mock.calls).toEqual(Array.from({ length: 4 }, () => [{ cwd, rootId }]))
   })
 
-  it('coalesces changes during a read and drops results after leaving the project', async () => {
+  it('coalesces changes during a read, publishes each completed read, and drops results after leaving the project', async () => {
     const deferred = () => {
       let resolve!: (value: ProjectChatSnapshot) => void
       const promise = new Promise<ProjectChatSnapshot>(done => { resolve = done })
@@ -120,11 +120,11 @@ describe('project task snapshots', () => {
     watcher.refresh()
     expect(read).toHaveBeenCalledTimes(1)
     first.resolve(snapshot)
-    await first.promise
+    await vi.waitFor(() => expect(show).toHaveBeenCalledExactlyOnceWith({ snapshot }))
     expect(read).toHaveBeenCalledTimes(2)
     watcher.close()
     second.resolve({ ...snapshot, tasks: [] })
     await second.promise
-    expect(show).not.toHaveBeenCalled()
+    expect(show).toHaveBeenCalledTimes(1)
   })
 })

@@ -1,4 +1,5 @@
 import type { RemoteSessionRef } from '@shared/desktop-remote'
+import type { ProjectChatTask } from '@shared/project-chat'
 import type { OpenProjectChat } from './project-chat'
 import type { ProjectMeta } from './env'
 import type { RemotePromptQueueStore } from './remote-prompt-queue'
@@ -9,7 +10,7 @@ import { openFleetSession, requestFleetEntry } from './fleet-store'
 
 export interface AppSidebarActionsContext {
   startNewConversation: () => Promise<void>
-  openRemoteLocation: (connectionId: string, cwd: string, session?: RemoteSessionRef, projectMain?: boolean) => void
+  openRemoteLocation: (connectionId: string, cwd: string, session?: RemoteSessionRef, projectMain?: boolean, projectTask?: { rootId: string; task: ProjectChatTask }, rootId?: string) => void
   openProjectChat: OpenProjectChat
   remoteQueueStore: RemotePromptQueueStore
   view: AppView
@@ -45,7 +46,10 @@ export function useAppSidebarActions(context: AppSidebarActionsContext) {
     onNewChat: useEventCallback(startNewConversation),
     onPickRemoteSession: useEventCallback((connectionId: string, remoteSession: RemoteSessionRef) => openRemoteLocation(connectionId, remoteSession.cwd, remoteSession)),
     onNewRemoteProjectChat: useEventCallback((connectionId: string, remoteCwd: string) => openRemoteLocation(connectionId, remoteCwd)),
-    onOpenRemoteProjectChat: useEventCallback((connectionId: string, remoteCwd: string) => openRemoteLocation(connectionId, remoteCwd, undefined, true)),
+    onOpenRemoteProjectChat: useEventCallback((connectionId: string, remoteCwd: string, rootId?: string) => openRemoteLocation(connectionId, remoteCwd, undefined, true, undefined, rootId)),
+    onOpenRemoteProjectTask: useEventCallback((connectionId: string, remoteCwd: string, rootId: string, task: ProjectChatTask & { conversationId: string }) => {
+      openRemoteLocation(connectionId, remoteCwd, undefined, true, { rootId, task })
+    }),
     onArchiveRemoteSession: useEventCallback((connectionId: string, remoteSession: RemoteSessionRef) => {
       remoteQueueStore.clearSession(remoteDraftKey(connectionId, remoteSession.cwd, remoteSession.externalSessionId))
     }),

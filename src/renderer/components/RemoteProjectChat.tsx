@@ -34,8 +34,9 @@ export async function retryRemoteProject(connected: boolean, read?: () => void):
   else await refreshDesktopConnections()
 }
 
-export function RemoteProjectChat({ requestedRootId, ...props }: Omit<RemoteChatProps, 'session' | 'preparedHistory' | 'project'> & {
+export function RemoteProjectChat({ requestedRootId, initialTask, ...props }: Omit<RemoteChatProps, 'session' | 'preparedHistory' | 'project'> & {
   requestedRootId?: string
+  initialTask?: ProjectChatTask
 }) {
   const { connectionId, cwd, onProjectTargetChange } = props
   const api = bridge()
@@ -43,7 +44,7 @@ export function RemoteProjectChat({ requestedRootId, ...props }: Omit<RemoteChat
   const connection = connections.find(item => item.id === connectionId)
   const connected = !connectionError && connection?.state === 'connected'
   const [snapshot, setSnapshot] = useState<ProjectChatSnapshot>()
-  const [selected, setSelected] = useState<ProjectChatTask>()
+  const [selected, setSelected] = useState<ProjectChatTask | undefined>(initialTask)
   const [error, setError] = useState<string>()
   const [connecting, setConnecting] = useState(false)
   const root = useRef(requestedRootId)
@@ -103,11 +104,12 @@ export function RemoteProjectChat({ requestedRootId, ...props }: Omit<RemoteChat
   }), [snapshot?.rootId, selected])
   const task = selected && snapshot?.tasks.find(item => item.conversationId === selected.conversationId &&
     item.taskId === selected.taskId && item.parentRunId === selected.parentRunId)
-  const projectError = selected && !task ? copy.changed : error
+  const projectError = selected && snapshot && !task ? copy.changed : error
   useLayoutEffect(() => {
-    onProjectTargetChange?.(connected && !projectError ? target : undefined)
+    const nextTarget = connected && !projectError ? target : undefined
+    onProjectTargetChange?.(nextTarget, nextTarget ? selected : undefined)
     return () => onProjectTargetChange?.(undefined)
-  }, [connected, projectError, target, onProjectTargetChange])
+  }, [connected, projectError, target, selected, onProjectTargetChange])
   const connect = async () => {
     setConnecting(true)
     try {

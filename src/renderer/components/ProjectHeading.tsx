@@ -8,7 +8,7 @@ import { Notice } from './primitives/Notice'
 import './project-heading.css'
 
 export function ProjectHeading({
-  name, label, active, current = active, expanded, count, pinned, projectPath, host, onToggle, onOpen
+  name, label, active, current = active, expanded, count, pinned, projectPath, host, onToggle, onOpen, toggleDisabled = false
 }: {
   name: string
   label: string
@@ -21,6 +21,7 @@ export function ProjectHeading({
   host?: ReactNode
   onToggle: () => void
   onOpen?: () => void | Promise<void>
+  toggleDisabled?: boolean
 }) {
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState<string>()
@@ -36,7 +37,7 @@ export function ProjectHeading({
   }
   return <>
     <IconButton className="sb-proj-toggle" size="sm" aria-expanded={expanded} title={expanded ? copy.collapse(name) : copy.expand(name)}
-      label={expanded ? copy.collapse(label) : copy.expand(label)} onClick={onToggle}>
+      label={expanded ? copy.collapse(label) : copy.expand(label)} disabled={toggleDisabled} onClick={onToggle}>
       <Icon name={expanded ? 'chevronDown' : 'chevronRight'} />
     </IconButton>
     <button type="button" className={`sb-proj-head${active ? ' on' : ''}`} aria-label={label}
