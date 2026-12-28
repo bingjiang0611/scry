@@ -8,7 +8,7 @@ import { withConversationDelegations } from './collaboration-model'
 const controls: CollaborationControls = {
   current: 'b', showAgents: vi.fn(), open: vi.fn(), selectRoot: vi.fn(), selecting: false, stop: vi.fn(), stopping: false, disabled: false,
   enable: vi.fn(), enabling: false, error: undefined,
-  tree: { rootId: 'r', pending: 1, activeRoots: [], members: [
+  tree: { rootId: 'r', pending: 1, roots: [], members: [
     { sessionKey: 'a', parentKey: null, title: '主任务', provider: 'pi', status: 'running', at: 1, task: null,
       target: { kind: 'conversation', conversationId: 'a' } },
     { sessionKey: 'b', parentKey: 'a', title: '排查', provider: 'codex', status: 'queued', at: 2, task: '复现错误',
@@ -63,9 +63,9 @@ describe('协作看板', () => {
       ...controls,
       tree: {
         ...controls.tree!, pending: 0,
-        activeRoots: [
-          { rootId: 'r', pending: 0, task: '当前协作', sessionKeys: ['a'] },
-          { rootId: 'older', pending: 2, task: '旧协作', sessionKeys: ['a', 'b'] }
+        roots: [
+          { rootId: 'r', pending: 0, task: '当前协作', sessionKeys: ['a'], status: 'completed' as const, active: false },
+          { rootId: 'older', pending: 2, task: '旧协作', sessionKeys: ['a', 'b'], status: 'running' as const, active: true }
         ]
       }
     }
@@ -76,12 +76,73 @@ describe('协作看板', () => {
     expect(html).not.toContain('当前协作')
   })
 
+  it('有活跃协作时列出已结束的协作，计数与停止只作用于当前树', () => {
+    const withHistory = {
+      ...controls,
+      tree: {
+        ...controls.tree!, pending: 1,
+        roots: [
+          { rootId: 'r', pending: 1, task: '当前协作', sessionKeys: ['a', 'b'], status: 'running' as const, active: true },
+          { rootId: 'other-active', pending: 2, task: '并行协作', sessionKeys: ['a', 'c'], status: 'running' as const, active: true },
+          { rootId: 'finished', pending: 0, task: '合并 PR 449 到 main', sessionKeys: ['a', 'd'], status: 'completed' as const, active: false }
+        ]
+      }
+    }
+    const html = renderToStaticMarkup(<CollaborationTree controls={withHistory} />)
+    expect(html).toContain('其他进行中的协作')
+    expect(html).toContain('并行协作')
+    expect(html).toContain('已结束的协作')
+    expect(html).toContain('合并 PR 449 到 main')
+    expect(html).toContain('已完成')
+    expect(html).toContain('1 个任务')
+    expect(html).toContain('停止协作')
+    expect(html).not.toContain('当前协作')
+  })
+
+  it('无活跃任务时默认展示最新已结束树，并列出其他已结束协作', () => {
+    const finished = {
+      ...controls,
+      current: 'a',
+      tree: {
+        ...controls.tree!, pending: 0,
+        roots: [
+          { rootId: 'r', pending: 0, task: '刚结束的协作', sessionKeys: ['a', 'b'], status: 'completed' as const, active: false },
+          { rootId: 'older', pending: 0, task: '更早的协作', sessionKeys: ['a', 'c'], status: 'failed' as const, active: false }
+        ]
+      }
+    }
+    const html = renderToStaticMarkup(<CollaborationTree controls={finished} />)
+    expect(html).toContain('已结束的协作')
+    expect(html).toContain('更早的协作')
+    expect(html).toContain('失败')
+    expect(html).not.toContain('停止协作')
+    expect(html).not.toContain('个任务')
+  })
+
+  it('根仍在运行时即使没有待办任务也留在进行中列表', () => {
+    const runningRoot = {
+      ...controls,
+      tree: {
+        ...controls.tree!, pending: 1,
+        roots: [
+          { rootId: 'r', pending: 1, task: '当前协作', sessionKeys: ['a', 'b'], status: 'running' as const, active: true },
+          { rootId: 'still-running', pending: 0, task: '仍在运行的主会话', sessionKeys: ['a', 'c'], status: 'running' as const, active: true }
+        ]
+      }
+    }
+    const html = renderToStaticMarkup(<CollaborationTree controls={runningRoot} />)
+    expect(html).toContain('其他进行中的协作')
+    expect(html).toContain('仍在运行的主会话')
+    expect(html).toContain('运行中')
+    expect(html).not.toContain('已结束的协作')
+  })
+
   it('同一会话来自不同父级时分开展示各自的任务和树位置', () => {
     const duplicate = {
       ...controls,
       current: 'a',
       tree: {
-        rootId: 'r', pending: 2, activeRoots: [],
+        rootId: 'r', pending: 2, roots: [],
         members: [
           { rowId: 'a', parentRowId: null, sessionKey: 'a', parentKey: null, title: '主任务', provider: 'pi' as const, status: 'running' as const, at: 1, task: null,
             target: { kind: 'conversation' as const, conversationId: 'a' } },
@@ -110,7 +171,7 @@ describe('协作看板', () => {
       ...controls,
       current: 'a',
       tree: {
-        rootId: 'r', pending: 1, activeRoots: [],
+        rootId: 'r', pending: 1, roots: [],
         members: [
           { rowId: 'a', parentRowId: null, sessionKey: 'a', parentKey: null, title: '主任务', provider: 'pi' as const, status: 'running' as const, at: 1, task: null,
             target: { kind: 'conversation' as const, conversationId: 'a' } },
@@ -132,7 +193,7 @@ describe('协作看板', () => {
       ...controls,
       current: 'a',
       tree: {
-        rootId: 'r', pending: 1, activeRoots: [],
+        rootId: 'r', pending: 1, roots: [],
         members: [
           { rowId: 'a', parentRowId: null, sessionKey: 'a', parentKey: null, title: '主任务', provider: 'pi' as const, status: 'running' as const, at: 1, task: null,
             target: { kind: 'conversation' as const, conversationId: 'a' } },
@@ -158,7 +219,7 @@ describe('协作看板', () => {
       ...controls,
       current: 'rotom-child',
       tree: {
-        rootId: 'r', pending: 2, activeRoots: [],
+        rootId: 'r', pending: 2, roots: [],
         members: [
           { rowId: 'root', parentRowId: null, sessionKey: 'root', parentKey: null, title: '主会话', provider: 'codex' as const,
             status: 'running' as const, at: 1, task: null, target: { kind: 'conversation' as const, conversationId: 'root' } },
@@ -201,7 +262,7 @@ describe('协作看板', () => {
     const controlsWithRowId = {
       ...controls,
       tree: {
-        rootId: 'r', pending: 1, activeRoots: [],
+        rootId: 'r', pending: 1, roots: [],
         members: [
           { ...controls.tree!.members[0]!, rowId: 'root-row', sessionKey: 'root-session', parentRowId: null, parentKey: null },
           { rowId: 'child-row', parentRowId: null, parentKey: 'root-session', sessionKey: 'child-session', title: '子任务',
@@ -221,7 +282,7 @@ describe('协作看板', () => {
 
   it('feeds ConversationSummary.delegation into the Agents collaboration tree', () => {
     const tree = {
-      rootId: 'r', pending: 0, activeRoots: [],
+      rootId: 'r', pending: 0, roots: [],
       members: [
         { rowId: 'root', parentRowId: null, sessionKey: 'root', parentKey: null, title: '主会话', provider: 'codex' as const,
           status: 'running' as const, at: 1, task: null, target: { kind: 'conversation' as const, conversationId: 'root' } },

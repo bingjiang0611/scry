@@ -6,7 +6,8 @@
 - 每个子 Agent：名称、短 ID、状态和状态来源、工具调用数、开始时间、最近活动；`[prompt redacted]` 等脱敏占位不显示为名称或活动内容。
 - 证据来源：状态有真实工具/生命周期证据；没有证据显示未知，不猜。
 - 协作入口：会话协作树的 `Agents N` 按钮打开 Agents 面板；树按父/子关系展示，派发成员显示 `taskId` 与 `parentRunId`/`grantId` 证据（存在时），最近动态和其他协作根可跳转。
-- 计数与操作：顶部任务数、协作会话计数与停止按钮来自同一协作成员集；没有活动任务时不显示停止按钮。
+- 多协作根：面板同时列出「其他进行中的协作」和「已结束的协作」（最近 5 个，带汇总状态）；点击任意根切换并钉住其树。默认优先活跃根，没有活跃任务时展示最新已结束树；同会话唤醒轮次发起的委派归入同一个树，唤醒轮次运行中也让根保持活跃；仍在停止中的子任务同样保持根活跃且不计入任务数。
+- 计数与操作：顶部任务数、协作会话计数与停止按钮来自当前选中树；任务数只算未结束受管任务，停止只停止当前树；没有活动任务时不显示任务数和停止按钮。
 - 空态与失败：没有子 Agent 显示空态；协作查询失败时保留已有 roster。
 
 ## How to get to it (user POV)
@@ -15,7 +16,7 @@
 
 ## 怎么验证
 
-- 单测：`npx vitest run src/renderer/agent-panel.test.ts src/renderer/collaboration-model.test.ts src/renderer/components/SidebarProjects.collaboration.test.tsx src/renderer/session-messaging-header.test.tsx src/renderer/hooks/useAgentSession.test.ts src/daemon/mcp/agent-caller.test.ts src/daemon/mcp/groups/session.test.ts src/daemon/session-messaging.test.ts`
+- 单测：`npx vitest run src/renderer/agent-panel.test.ts src/renderer/collaboration-model.test.ts src/renderer/components/SidebarProjects.collaboration.test.tsx src/renderer/session-messaging-header.test.tsx src/renderer/hooks/useAgentSession.test.ts src/daemon/mcp/agent-caller.test.ts src/daemon/mcp/groups/session.test.ts src/daemon/session-messaging.test.ts`（覆盖活动根与已结束根列表、切换后计数/停止语义，以及唤醒轮次新委派归入同树）
 - 渲染单测：`agent-panel.test.ts` 和 `session-messaging-header.test.tsx` 用真实 `AgentsSurface` 组件做 `renderToStaticMarkup`，覆盖运行/等待/失联/未知、脱敏占位、协作树、停止按钮和协作读取失败；`collaboration-model.test.ts` 与 `SidebarProjects.collaboration.test.tsx` 覆盖协作模型和侧栏分组。它们只证明渲染与模型，不证明 daemon 证据链。
 - 真实 App：在隔离 test 实例打开有子 Agent 工具调用的会话，核对真实 trace；`npm run build && node scripts/electron-security-smoke.mjs --dev-unified-conversation-only` 只覆盖统一对话路径，不能替代 Agents 面板和 daemon 证据核验。
 - 核对副作用：子 Agent 记录来自真实 trace/归属工具调用；状态、工具计数和最近活动与记录一致，重开仍相同。

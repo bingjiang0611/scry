@@ -62,13 +62,21 @@ export interface CollaborationRoot {
   pending: number
   task: string | null
   sessionKeys: readonly string[]
+  status: CollaborationStatus
+  active: boolean
+}
+
+const COLLABORATION_ACTIVE_STATUS: ReadonlySet<string> = new Set(['pending', 'queued', 'running', 'stopping'])
+
+export function isCollaborationRootActive(root: Pick<CollaborationRoot, 'pending' | 'status'>): boolean {
+  return root.pending > 0 || COLLABORATION_ACTIVE_STATUS.has(String(root.status))
 }
 
 export interface SessionCollaboration {
   rootId: string
   members: CollaborationMember[]
   pending: number
-  activeRoots: readonly CollaborationRoot[]
+  roots: readonly CollaborationRoot[]
 }
 
 export interface SessionMessageGrantsResult {
