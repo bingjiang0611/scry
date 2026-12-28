@@ -6,6 +6,8 @@ import RemoteTransport
 private final class ProjectHistorySource: ProjectChatSource {
   let root = UUID().uuidString.lowercased()
   var error: G0Transport.RunError?
+  var olderError: ProjectChatFailure?
+  var roots: [String?] = []
   var gate: RemoteRunStore.CatalogTestGate?
   let first = G0Transport.RunHistoryTurn(runId: "trace", userText: "same", items: [.init(kind: "output", text: "first")])
   let next = G0Transport.RunHistoryTurn(runId: "next", userText: "same", items: [.init(kind: "output", text: "next")])
@@ -17,6 +19,7 @@ private final class ProjectHistorySource: ProjectChatSource {
   }
 
   func projectChat(cwd: String, rootId: String?) async throws -> G0Transport.ProjectChatSnapshot {
+    roots.append(rootId)
     if let error { throw error }
     return .init(cwd: cwd, rootId: root, providerId: "rotom", tasks: [], hasMore: false)
   }
@@ -24,6 +27,7 @@ private final class ProjectHistorySource: ProjectChatSource {
   func projectHistory(cwd: String, target: G0Transport.ProjectChatTarget,
                       before: Int?) async throws -> G0Transport.RunHistoryTurnsPage {
     guard let before else { return latest }
+    if let olderError { throw olderError }
     let page = latest
     if let gate { await gate.pause() }
     guard before == 1 else { throw ProjectChatFailure.historyChanged }
@@ -33,6 +37,55 @@ private final class ProjectHistorySource: ProjectChatSource {
 }
 
 extension RemoteRunStore {
+  private static func checkProjectReconnection(scope: ExecutionTargetScope, store: RemoteRunStore,
+      checks: inout [(String, Bool)]) async {
+    let location = ProjectChatRoute(scope: scope, cwd: "/repo", label: "repo", target: nil)
+    let other = ExecutionTargetScope(gatewayHostId: scope.gatewayHostId, targetId: scope.targetId ?? "other",
+      binding: "different", hostId: scope.hostId, label: scope.label, gatewayIdentity: scope.gatewayIdentity)
+    let source = ProjectHistorySource()
+    let reader = ProjectChatReader(location: location)
+    func reconnect(_ route: ProjectChatRoute) async {
+      await reader.refresh(using: source, open: false, includeHistory: false, reconnectingAt: route)
+    }
+    await reconnect(location)
+    await reader.refresh(using: nil, open: true, includeHistory: true)
+    await reader.refresh(using: source, open: false, includeHistory: true)
+    await reconnect(.init(scope: other, cwd: location.cwd, label: location.label, target: nil))
+    await reconnect(.init(scope: scope, cwd: "/other", label: location.label, target: nil))
+    checks.append(("project.openOnlyOnSameReconnect", source.roots.isEmpty && reader.failure == .unpaired))
+    await reconnect(location)
+    checks.append(("project.firstPairingRecoversOpen", source.roots == [nil] &&
+      reader.rootId == source.root && reader.history?.turns == [source.first] && reader.failure == nil))
+    await reader.refresh(using: nil, open: false, includeHistory: true)
+    await reconnect(location)
+    checks.append(("project.reconnectPinsExistingRoot", source.roots == [nil, source.root] && reader.failure == nil))
+    let offline = ProjectChatReader(location: location)
+    store.recordSuccess()
+    let previous = store.projectConnectionRevision
+    source.roots = []
+    source.error = .host(code: "execution_target_offline")
+    await offline.refresh(using: source, open: true, includeHistory: true)
+    source.error = nil
+    await offline.refresh(using: source, open: false, includeHistory: true)
+    let noPush = source.roots.count == 1 && offline.failure == .disconnected
+    store.recordSuccess()
+    if previous != store.projectConnectionRevision, store.projectConnectionRevision != nil, offline.waitingForConnection {
+      await offline.refresh(using: source, open: false, includeHistory: true, reconnectingAt: location)
+    }
+    checks.append(("project.newSuccessWhileAlreadyReachable", previous != nil && store.connectionObservation == .reachable &&
+      offline.failure == nil && offline.rootId == source.root))
+    checks.append(("project.firstDisconnectRecoversOpen", noPush && source.roots == [nil, nil] &&
+      offline.rootId == source.root && offline.history?.turns == [source.first]))
+    source.error = .host(code: "grant_revoked")
+    await offline.refresh(using: source, open: true, includeHistory: true)
+    let before = source.roots.count
+    source.error = nil
+    await offline.refresh(using: nil, open: false, includeHistory: true)
+    await offline.refresh(using: source, open: false, includeHistory: true, reconnectingAt: location)
+    checks.append(("project.reconnectRespectsRevocation", source.roots.count == before &&
+      offline.failure == .revoked && offline.history == nil))
+  }
+
   private static func checkProjectPages(_ checks: inout [(String, Bool)]) throws {
     let cases: [(String, [Int])] = [("complete", []), ("newest", [2]), ("middle", [1]), ("oldest", [0]), ("legacy", [0, 1, 2])]
     for (name, gaps) in cases {
@@ -55,6 +108,7 @@ extension RemoteRunStore {
     let source = ProjectHistorySource()
     let reader = ProjectChatReader(location: .init(scope: scope, cwd: "/repo", label: "repo", target: nil))
     let store = RemoteRunStore(connections: connections, historyDisk: disk, stateDirectory: directory, targetScope: scope)
+    await checkProjectReconnection(scope: scope, store: store, checks: &checks)
     await reader.refresh(using: source, open: true, includeHistory: true)
     store.activeSessionIdentity = .project(providerId: "rotom", cwd: "/repo",
       projectChat: .init(rootId: source.root, conversationId: source.root), scope: scope)
@@ -73,7 +127,22 @@ extension RemoteRunStore {
     source.latest = window
     await reader.refresh(using: source, open: false, includeHistory: true)
     checks.append(("project.completedOutsideWindowStaysOut", timeline() == [.history(1, source.next)]))
+    for issue in [ProjectChatFailure.disconnected, .historyChanged] {
+      source.olderError = issue
+      await reader.loadOlder(using: source)
+      await reader.refresh(using: source, open: false, includeHistory: true)
+      checks.append(("project.sameWindowKeepsOlderFailure.\(issue)", reader.olderFailure == issue &&
+        reader.history?.offset == 1 && reader.failure == nil))
+    }
+    let newer = G0Transport.RunHistoryTurnsPage(turns: [source.next], offset: 1, totalTurns: 2, hasOlder: true,
+      snapshot: "changed", source: "managed_conversation", completeness: "partial")
+    source.latest = newer
+    await reader.refresh(using: source, open: false, includeHistory: true)
+    checks.append(("project.newWindowClearsOlderFailure", reader.olderFailure == nil && reader.history?.snapshot == "changed"))
     await reader.loadOlder(using: source)
+    source.olderError = nil
+    await reader.loadOlder(using: source)
+    checks.append(("project.successfulRetryClearsOlderFailure", reader.olderFailure == nil))
     checks.append(("project.olderArchiveAppearsOnceInOrder", timeline() == [.history(0, source.first), .history(1, source.next)]))
     let empty = G0Transport.RunHistoryTurnsPage(turns: [], offset: 0, totalTurns: 0, hasOlder: false,
       snapshot: "rewound", source: "managed_conversation", completeness: "complete")

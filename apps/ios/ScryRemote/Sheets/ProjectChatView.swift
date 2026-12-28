@@ -13,6 +13,7 @@ struct ProjectChatView: View {
   @State private var stopTarget: String?
   @State private var followRequest = 0
   @State private var refreshTicket = 0
+  @State private var reconnectingAt: ProjectChatRoute?
   @State private var following = true
 
   init(location: ProjectChatRoute) {
@@ -83,11 +84,14 @@ struct ProjectChatView: View {
     .task { await refresh(open: true, includeHistory: true) }
     .onDisappear { reader.invalidate() }
     .onChange(of: phase) { _, phase in
-      if phase == .active { requestRefresh() }
+      if phase == .active { requestRefresh(afterReconnect: true) }
       else if phase == .background { reader.invalidate() }
     }
     .onChange(of: ready) { _, value in
-      if value { requestRefresh() } else { reader.invalidate() }
+      if value { requestRefresh(afterReconnect: true) } else { reader.invalidate() }
+    }
+    .onChange(of: run.projectConnectionRevision) { _, revision in
+      if revision != nil, reader.waitingForConnection, !reader.refreshing { requestRefresh(afterReconnect: true) }
     }
     .onChange(of: run.liveRuns) { old, new in
       if old.filter({ $0.cwd == location.cwd }) != new.filter({ $0.cwd == location.cwd }) { requestRefresh() }
@@ -104,7 +108,8 @@ struct ProjectChatView: View {
     .task(id: refreshTicket) {
       guard refreshTicket > 0 else { return }
       do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
-      await refresh(open: false, includeHistory: following)
+      guard phase == .active, ready, reconnectingAt != nil || canRefresh else { return }
+      await refresh(open: false, includeHistory: following, reconnectingAt: reconnectingAt)
     }
     .sheet(isPresented: $showProviders) {
       ProviderPickerSheet { provider in
@@ -144,17 +149,24 @@ struct ProjectChatView: View {
       .accessibilityIdentifier("project-chat-unavailable")
   }
 
-  private func requestRefresh() {
-    guard phase == .active, ready, reader.rootId != nil,
-          reader.failure == nil || reader.failure == .disconnected else { return }
+  private var canRefresh: Bool {
+    reader.rootId != nil && (reader.failure == nil || reader.failure == .disconnected)
+  }
+
+  private func requestRefresh(afterReconnect: Bool = false) {
+    guard phase == .active, ready, case let .projectChat(route) = model.route else { return }
+    let recover = afterReconnect && reader.waitingForConnection
+    guard recover || canRefresh else { return }
+    reconnectingAt = recover ? route : nil
     refreshTicket += 1
   }
 
-  private func refresh(open: Bool, includeHistory: Bool) async {
+  private func refresh(open: Bool, includeHistory: Bool, reconnectingAt route: ProjectChatRoute? = nil) async {
     guard ownsScope else { return }
     let generation = run.generation
     let previous = run.activeSessionIdentity
-    await reader.refresh(using: ready ? run.makeClient() : nil, open: open, includeHistory: includeHistory)
+    await reader.refresh(using: ready ? run.makeClient() : nil, open: open, includeHistory: includeHistory,
+                         reconnectingAt: route)
     guard !Task.isCancelled, ready, reader.failure == nil, let session, reader.history != nil else { return }
     run.recordSuccess()
     if open, run.generation == generation, previous == run.activeSessionIdentity,

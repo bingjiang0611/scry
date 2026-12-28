@@ -168,9 +168,20 @@ final class ProjectChatReader {
     loadingOlder = false
   }
 
-  func refresh(using client: (any ProjectChatSource)?, open: Bool, includeHistory: Bool) async {
-    guard open || rootId != nil else { return }
-    guard let client else { fail(.unpaired); return }
+  var waitingForConnection: Bool { failure == .unpaired || failure == .disconnected }
+
+  func refresh(using client: (any ProjectChatSource)?, open: Bool, includeHistory: Bool,
+               reconnectingAt route: ProjectChatRoute? = nil) async {
+    if let route {
+      // Only resume a failed open on its original grant and project. Catalog
+      // updates have no authority to create a root or retry a refused request.
+      guard route == location, route.cwd.utf8.elementsEqual(location.cwd.utf8),
+            waitingForConnection, !refreshing else { return }
+    } else if !open && rootId == nil { return }
+    guard let client else {
+      if failure == nil || waitingForConnection { fail(.unpaired) }
+      return
+    }
     guard !refreshing || rootId != nil else { return }
     generation += 1
     let ticket = generation
@@ -190,9 +201,9 @@ final class ProjectChatReader {
         if history?.snapshot != latest.snapshot || history?.total != latest.totalTurns {
           invalidateOlder()
           history = ProjectChatHistory(latest: latest)
+          olderFailure = nil
           revision += 1
         }
-        olderFailure = nil
       }
       failure = nil
     } catch {

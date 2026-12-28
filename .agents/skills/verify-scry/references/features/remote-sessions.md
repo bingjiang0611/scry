@@ -23,6 +23,8 @@
 
 - 项目所有线程归档后仍能从已授权目录进入主对话，旧线程只在存档面板出现。用 `ArchivedRemoteChatsPanel.test.tsx` 检查显示和排序。
 - 翻到最早一页时，仅在每一页都有完整证据的情况下消除历史不完整提示。含截断、隐藏内容、活动轮次或缺少页级证据的旧主机回包须保留提示。
+- iOS 初次离线打开项目后，在同一主机与项目恢复连接应继续读取。切换目标、撤权或绑定失效后不自动打开原项目。旧页读取失败后，刷新相同的最新页不能抹掉失败提示。
+- 仅命中主对话标题或 Provider 的搜索仍可在动态页直达这条会话，项目页不应出现没有命中项的空项目。
 
 - `npx vitest run src/main/remote/project-submit.test.ts src/main/remote/desktop-client-project-chat.test.ts src/main/remote/execution-targets.test.ts src/daemon/host-process-project-chat.test.ts src/daemon/project-chat-history.test.ts src/renderer/remote-project-history.test.ts`。覆盖两台主机同路径、回执重放、授权变化、项目移除和跨项目拒绝。
 - `swift test --package-path experiments/remote-g0/swift --filter ProjectChatWireTests`、`python3 -B apps/ios/Checks/catalog-refresh.py --require-isolation` 和 `HomeUITests` 覆盖协议、回读与入口。配对测试还应从项目主对话发送，桌面续聊，再从 iPhone 重开。两端看见两轮，Provider 只收到两次输入。授权失效时，不重发待核对的消息。

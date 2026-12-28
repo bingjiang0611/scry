@@ -47,6 +47,7 @@ struct HomeSessionCatalog: Equatable {
   let completed: [Row]
   let pinned: [Row]
   let projects: [Project]
+  private let activityRoots: [Row.ID: Root]
 
   init(rows: [Row], query: String, roots: [Root] = [], activity: (Row) -> Activity?) {
     let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -60,15 +61,16 @@ struct HomeSessionCatalog: Equatable {
     var waiting: [Row] = []
     var running: [Row] = []
     var completed: [Row] = []
+    var activityRoots: [Row.ID: Root] = [:]
     for row in rows {
       let session = row.session
       let cwd = session.projectCwd ?? session.cwd
       let source = Root(scope: row.scope, cwd: cwd, label: cwd.split(separator: "/").last.map(String.init) ?? cwd)
       let root = authorized[source.id] ?? source
-      guard matches(root) || [session.label, session.cwd, session.providerId].contains(where: {
+      let matchesProject = matches(root)
+      guard matchesProject || [session.label, session.cwd, session.providerId].contains(where: {
         $0.lowercased().contains(needle)
       }) else { continue }
-      if buckets[root.id] == nil { order.append(root); buckets[root.id] = [] }
       // The project name replaces its main thread only in Projects. A live
       // question still belongs in Activity, even if this is the only session.
       switch activity(row) {
@@ -77,6 +79,11 @@ struct HomeSessionCatalog: Equatable {
       case .completed: completed.append(row)
       case nil: break
       }
+      if session.projectMain == true {
+        activityRoots[row.id] = root
+        guard matchesProject else { continue }
+      }
+      if buckets[root.id] == nil { order.append(root); buckets[root.id] = [] }
       guard session.projectMain != true else { continue }
       visible.append(row)
       if session.pinnedAt == nil { buckets[root.id]?.append(row) }
@@ -86,6 +93,7 @@ struct HomeSessionCatalog: Equatable {
       buckets[root.id] = []
     }
     self.rows = visible
+    self.activityRoots = activityRoots
     projects = order.map { Project(root: $0, sessions: buckets[$0.id] ?? []) }
     self.waiting = waiting
     self.running = running
@@ -101,9 +109,8 @@ struct HomeSessionCatalog: Equatable {
     let session = row.session
     guard session.projectMain == true, let id = session.conversationId, id == session.sessionId else { return nil }
     let target = G0Transport.ProjectChatTarget(rootId: id, conversationId: id)
-    guard target.isValid, let project = projects.first(where: {
-      $0.scope == row.scope && $0.cwd.utf8.elementsEqual(session.cwd.utf8)
-    }) else { return nil }
+    guard target.isValid, let project = activityRoots[row.id], project.scope == row.scope,
+          project.cwd.utf8.elementsEqual(session.cwd.utf8) else { return nil }
     return Root(scope: row.scope, cwd: session.cwd, label: project.label, target: target)
   }
 }

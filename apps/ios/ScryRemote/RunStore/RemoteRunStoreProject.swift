@@ -2,6 +2,10 @@ import Foundation
 import RemoteTransport
 
 extension RemoteRunStore {
+  var projectConnectionRevision: Int? {
+    connectionObservation == .reachable ? connectionSuccessRevision : nil
+  }
+
   func ownsProjectConversation(_ identity: SessionIdentity) -> Bool {
     guard let target = identity.projectChat, identity.isProjectConversation else { return false }
     return identity == .project(providerId: identity.providerId, agentProfileId: identity.agentProfileId,

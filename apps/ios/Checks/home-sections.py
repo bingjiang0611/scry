@@ -133,6 +133,15 @@ check(liveMains.rows.isEmpty && liveMains.pinned.isEmpty && liveMains.projects.a
       "live project mains are not ordinary or pinned threads")
 let filteredMains = HomeSessionCatalog(rows: liveMains.waiting + liveMains.running, query: "host-b") { _ in .running }
 check(filteredMains.running.map(\.id) == ["processing"], "host search filters activity for identical project paths")
+let mainByLabel = row("needle-main", label: "InFlight", main: true, key: mainID, conversation: mainID)
+for term in ["inflight", "codex"] {
+  let matched = HomeSessionCatalog(rows: [mainByLabel], query: term) { _ in .waiting }
+  check(matched.projects.isEmpty, "hidden project conversation cannot create an unrelated project for " + term)
+  check(matched.waiting == [mainByLabel] && matched.activityRoot(mainByLabel)?.target?.rootId == mainID,
+        "matching project conversation remains actionable in activity for " + term)
+}
+let matchedByRoot = HomeSessionCatalog(rows: [mainByLabel], query: "source", roots: roots) { _ in .waiting }
+check(matchedByRoot.projects.map(\.label) == ["Source"], "searching by the project label still opens its main conversation")
 let idleMain = HomeSessionCatalog(rows: [row("idle-main", active: true, main: true)], query: "") { _ in nil }
 check(idleMain.waiting.isEmpty && idleMain.running.isEmpty && idleMain.defaultTab == .projects,
       "a project catalog flag alone never proves a live run")
