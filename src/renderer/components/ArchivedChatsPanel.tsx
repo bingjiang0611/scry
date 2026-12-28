@@ -9,6 +9,7 @@ import { useDelayedFlag } from '../hooks/useDelayedFlag'
 import { Icon } from './primitives/Icon'
 import { useAsyncAction } from '../hooks/useAsyncAction'
 import { BusyLabel } from './primitives/BusyLabel'
+import { Button } from './primitives/Button'
 import { CountProgress } from './primitives/CountProgress'
 import { EmptyState } from './primitives/EmptyState'
 import { SkeletonRows } from './primitives/Skeleton'
@@ -58,6 +59,7 @@ export function ArchivedChatsPanel({
   conversationsUnavailable = false,
   loading = false,
   onRefresh,
+  onOpenConversation,
   onSessionsChanged
 }: {
   /** null means the legacy archived-session index failed to read. */
@@ -66,6 +68,7 @@ export function ArchivedChatsPanel({
   conversationsUnavailable?: boolean
   loading?: boolean
   onRefresh: () => Promise<void>
+  onOpenConversation?: (conversation: ConversationSummary) => void
   onSessionsChanged: () => void
 }) {
   const [query, setQuery] = useState('')
@@ -286,6 +289,18 @@ export function ArchivedChatsPanel({
                     </div>
                   </div>
                   <div className="arch-row-acts">
+                    {onOpenConversation && (
+                      <Button
+                        size="sm"
+                        variant="quiet"
+                        aria-label={archivedCopy.viewConversationLabel(conversation.title)}
+                        data-open-archived-conversation={conversation.id}
+                        disabled={rowBusy}
+                        onClick={() => onOpenConversation(conversation)}
+                      >
+                        {archivedCopy.viewConversation}
+                      </Button>
+                    )}
                     <button
                       type="button"
                       className="arch-unarch"

@@ -6,7 +6,6 @@ import type { ConversationSummary } from '@shared/conversation-api'
 import type { AppView, AppStyle } from './app-types'
 import type { ExecutionLocation } from './components/LocationPicker'
 import type { RightSurfaceAction } from './right-surface'
-import { appendMetaPrompt } from './meta-prompts'
 import { composerDraftKey } from './composer-drafts'
 import { focusComposerUnlessFocusMoved } from './composer-focus'
 import { usePinnedSummaryVisibility } from './components/PinnedSummary'
@@ -20,6 +19,9 @@ import { adoptConversationWithReadback, conversationTarget, legacyAdoptionSource
 import { useDiffInspector, useNarrowDiffLayout } from './hooks/useDiffInspector'
 import { useWorkspaceSelection } from './hooks/useWorkspaceSelection'
 import { useRemoteSessionSelection } from './hooks/useRemoteSessionSelection'
+import { metaPromptInsertion, type MetaPromptTarget } from './hooks/remote-draft-owner'
+import { useEventCallback } from './hooks/useEventCallback'
+import { openProjectConversation, type OpenProjectChat } from './project-chat'
 import { WorkspaceContext, workspaceSelectionAttentionItems } from './components/WorkspacePicker'
 import type { DiffReviewSelection } from './hooks/useDiffReviewSelection'
 import { runStructuralTransition } from './structural-motion'
@@ -27,7 +29,7 @@ import { ipcErrorMessage } from './constants/ipc-error-copy'
 import { animatePaneChange, cancelPaneMotion } from './pane-motion'
 
 // Sidebar order the user reads the app in: a switch travels the way the reader moves.
-const VIEW_ORDER: readonly AppView[] = ['chat', 'conversation', 'analytics', 'quota', 'machines', 'meta-prompts', 'remote']
+const VIEW_ORDER: readonly AppView[] = ['chat', 'conversation', 'analytics', 'quota', 'machines', 'meta-prompts', 'fleet', 'remote']
 
 function viewDirection(from: AppView, to: AppView): 1 | -1 {
   const fromIndex = VIEW_ORDER.indexOf(from)
@@ -151,6 +153,22 @@ export function useAppView(context: AppViewContext) {
     setConversationAgent(undefined)
     setLogicalConversation(conversation)
     return true
+  }
+  const pickCurrentConversation = useEventCallback(pickConversation)
+  const openProjectChat: OpenProjectChat = async (projectCwd, target) => {
+    const selection = sessionSelectionSeqRef.current
+    const navigation = ++sessionNavigationSeqRef.current
+    const current = () => selection === sessionSelectionSeqRef.current && navigation === sessionNavigationSeqRef.current
+    try {
+      await openProjectConversation({
+        projectChat: window.scry.conversations?.projectChat,
+        read: id => window.scry.conversations.read(id),
+        current,
+        pick: pickCurrentConversation
+      }, projectCwd, target)
+    } catch (error) {
+      if (current()) throw error
+    }
   }
   const selectChatAgent = (agentId: string): void => {
     if (switchingAgentRef.current) return
@@ -277,10 +295,12 @@ export function useAppView(context: AppViewContext) {
       onOpenChange={menu.onOpenChange}
     />
   )
-  const metaPromptTarget = useRef<{ view: 'chat' | 'conversation' | 'remote'; draftKey: string }>({ view: 'chat', draftKey })
+  const metaPromptTarget = useRef<MetaPromptTarget>({ view: 'chat', draftKey })
   // Auxiliary pages do not select a different conversation or execution machine.
-  if (view === 'remote' || view === 'conversation' || view === 'chat') {
-    metaPromptTarget.current = { view, draftKey: view === 'remote' ? remoteSurfaceKey : draftKey }
+  if (view === 'remote') {
+    metaPromptTarget.current = { view, draftKey: remoteSurfaceKey, generation: remoteTarget?.generation }
+  } else if (view === 'conversation' || view === 'chat') {
+    metaPromptTarget.current = { view, draftKey: view === 'conversation' && !logicalConversation ? null : draftKey }
   }
   const openMetaPrompts = (): void => {
     if (view === 'meta-prompts' || !changeView('meta-prompts')) return
@@ -290,11 +310,9 @@ export function useAppView(context: AppViewContext) {
     changeView(metaPromptTarget.current.view)
     focusComposerUnlessFocusMoved(taRef, document.activeElement)
   }
-  const insertMetaPrompt = (body: string): void => {
-    const target = metaPromptTarget.current
-    setSessionDrafts(current => updateSessionComposerDraft(current, target.draftKey, draft => ({
-      ...draft, input: appendMetaPrompt(draft.input, body)
-    }), releaseDraft))
+  const insert = metaPromptInsertion(metaPromptTarget.current, remoteTarget, remoteSurfaceKey)
+  const insertMetaPrompt = !insert ? undefined : (body: string): void => {
+    draftStore.update(current => insert(current, body))
     setComposerError(null)
     setSlashHidden(true)
     returnToMainView()
@@ -377,6 +395,7 @@ export function useAppView(context: AppViewContext) {
     toggleOverviewPanel,
     changeView,
     pickConversation,
+    openProjectChat,
     selectChatAgent,
     closeOverlays,
     openRemoteAccessSettings,

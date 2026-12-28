@@ -1,7 +1,7 @@
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ConversationStore } from './conversation-store'
+import { ConversationStore, decodeConversation } from './conversation-store'
 import { sendTurn, sideChatFixture, type SideChatFixture } from './conversation-side-chat.fixture'
 import { sideChatSnapshotRefs } from './conversation-side-chat-snapshot'
 import type { ConversationSideChatRequest, SideChatPreview } from '../shared/conversation-api'
@@ -54,6 +54,23 @@ describe('side-chat creation target and child-owned cleanup', () => {
     await expect(current.service.createSideChat({ ...request(source, preview), initialTarget: { providerId: 'codex' } }))
       .rejects.toThrow('不能替换内容或来源')
     expect((await current.store.list(current.cwd)).length).toBe(2)
+  })
+
+  it('decodes historical side chats whose initial target predates the routing limits', async () => {
+    const { fixture: current, source, preview } = await parentWithTurn()
+    const child = await current.service.createSideChat({
+      ...request(source, preview),
+      initialTarget: { providerId: 'opencode', model: { id: 'source-model' }, effort: 'low' }
+    })
+    const persisted = await current.store.read(child.id)
+    expect(persisted).not.toBeNull()
+    const historical = structuredClone(persisted!)
+    historical.sideChat!.initialTarget = {
+      providerId: 'opencode',
+      model: { id: 'm'.repeat(240), providerId: 'u'.repeat(240) },
+      effort: 'e'.repeat(240)
+    }
+    expect(decodeConversation(historical).sideChat?.initialTarget).toEqual(historical.sideChat!.initialTarget)
   })
 
   it('keeps the sealed body when a lost acknowledgement is resolved by readback', async () => {

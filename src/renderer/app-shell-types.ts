@@ -43,6 +43,7 @@ export interface AppShellProps {
   pickConversation: (conversation: ConversationSummary) => boolean
   desktopConnections: ReturnType<typeof useDesktopConnections>
   remoteTarget: RemoteTarget | null
+  onProjectTargetChange: (target?: import('@shared/project-chat').ProjectChatTarget) => void
   remoteQueueStore: import('./remote-prompt-queue').RemotePromptQueueStore
   setRemoteDraft: (key: string, value: string) => void
   scrollRef: RefObject<HTMLDivElement>
@@ -57,8 +58,8 @@ export interface AppShellProps {
   adoptRemoteSession: (target: RemoteTarget, externalSessionId: string, provider: RemoteProviderRef, executionCwd?: string) => void
   dispatchRemoteSurface: (action: RightSurfaceAction) => void
   returnToMainView: () => void
-  insertMetaPrompt: (body: string) => void
-  metaPromptTarget: MutableRefObject<{ view: 'chat' | 'conversation' | 'remote'; draftKey: string }>
+  insertMetaPrompt?: (body: string) => void
+  metaPromptTarget: MutableRefObject<import('./hooks/remote-draft-owner').MetaPromptTarget>
   integrations: ReturnType<typeof useIntegrations>
   session: ReturnType<typeof useAgentSession>
   displayedTurns: ComponentProps<typeof SessionChatView>['turns']

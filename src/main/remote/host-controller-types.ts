@@ -3,6 +3,7 @@ import type { DeleteSessionResult, McpSnapshot } from '../../shared/provider'
 import type { LlmPerformanceHistory, LlmPerformanceSummary } from '../../shared/llm-performance'
 import type { UsageAnalytics, UsageAnalyticsRangeDays } from '../../shared/trace'
 import type { AgentForkLastTurn, AgentRestartLastTurn } from '../../shared/runtime-types'
+import type { ProjectChatTarget } from '../../shared/project-chat'
 import type { WorkspaceStartSelection } from '../../shared/workspace-selection'
 import { type PairingDependencies } from './pairing'
 import { type LedgerEvent, type LedgerStore } from './session-ledger'
@@ -33,11 +34,14 @@ export interface RemoteIntentAttachment {
 }
 
 export interface RemoteIntentRouting extends RemoteRunTarget {
+  projectChat?: ProjectChatTarget
   prompt?: string
   modelId?: string
   modelProviderId?: string
   effort?: string
   permissionMode?: AgentPermissionMode
+  /** Scheme C: explicit runtime transport (e.g. Rotom on pi_rpc); absent keeps the Provider default. */
+  runtimeProvider?: string
   // A fresh session in a managed worktree (device submits only; see parseRouting).
   workspace?: WorkspaceStartSelection
   // Inline payloads are retained for older peers; current desktop peers send
@@ -120,6 +124,7 @@ export interface HostControllerDependencies {
   runProvider(input: {
     runId: string
     routing: RemoteIntentRouting
+    verifyProjectChat?: (owner: string) => Promise<void>
     progress(detail?: string): void
     output(chunk: { kind: 'output' | 'reasoning' | 'tool' | 'tool_result'; text: string }): void
     /** The Provider start or subscription has been accepted and can own the durable start effect. */

@@ -19,6 +19,16 @@ export type OverlayBand = OverlayBox & { edge: OverlayEdge }
 
 export type OverlayInsets = { top: number; bottom: number }
 
+/** Free space left on each side after placing the card. The gap is the same on all four sides. */
+export function roomiestSide(anchor: OverlayBox, room: OverlayBox, size: { width: number; height: number }) {
+  const left = anchor.left - room.left - size.width
+  const right = room.right - anchor.right - size.width
+  const top = anchor.top - room.top - size.height
+  const bottom = room.bottom - anchor.bottom - size.height
+  if (Math.max(top, bottom) >= Math.max(left, right)) return top >= bottom ? 'top' : 'bottom'
+  return left >= right ? 'left' : 'right'
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max)
 }

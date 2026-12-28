@@ -6,6 +6,7 @@ import { cryptoProvider } from '@peculiar/x509'
 import { createDaemonHostProcess, type DaemonHostProcessOptions } from './host-process'
 import { MemoryOutputStore, call, enrollLocal, tempDir } from './host-process.fixtures'
 import { createRecentFoldersStore } from '../main/app-store'
+import { generateDesktopDeviceIdentity } from '../main/remote/desktop-transport'
 import type { DesktopLaneEndpoint } from '../main/remote/desktop-lane'
 
 cryptoProvider.set(webcrypto as unknown as Parameters<typeof cryptoProvider.set>[0])
@@ -24,10 +25,23 @@ export interface TestDaemon {
   dispose(): Promise<void>
 }
 
+export async function pairTestOwner(daemon: TestDaemon) {
+  const { service } = daemon.host
+  await service.beginDesktopPairing()
+  const status = service.desktopStatus()
+  if (!status.enabled) throw new Error('desktop listener did not enable')
+  const device = await generateDesktopDeviceIdentity()
+  const { pairingId, secret } = await service.authority.begin()
+  await service.authority.prove({ pairingId, secret, csrPEM: device.csrPEM, deviceLabel: 'Project peer' }, device.publicKeySHA256)
+  const grant = await service.authority.confirmLocal(pairingId, device.publicKeySHA256)
+  return (frame: Record<string, unknown>) =>
+    call(status.runPort, service.caCertificatePEM, grant.certificatePEM, device.keyPEM, frame)
+}
+
 const ENV = { SCRY_REMOTE_RELAY_ENABLED: '0', SCRY_REMOTE_LAN: '0', SCRY_ELECTRON_SMOKE_PROVIDER: '1', ELECTRON_ENABLE_LOGGING: '1' }
 const DEBUG_PORT = '--remote-debugging-port=0'
 
-export async function startTestDaemon(options: Pick<DaemonHostProcessOptions, 'terminal' | 'log' | 'orchestrationBeforeCommitHook' | 'orchestrationPauseBackfill'> & {
+export async function startTestDaemon(options: Pick<DaemonHostProcessOptions, 'terminal' | 'log' | 'orchestrationBeforeCommitHook' | 'orchestrationPauseBackfill' | 'fleet'> & {
   root?: string
   device?: TestDaemon['device']
 } = {}): Promise<TestDaemon> {

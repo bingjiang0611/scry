@@ -1,11 +1,15 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
+import { isDelegationNotice } from '../host-runtime/orchestration/run-metadata'
 import type { ConversationService } from '../main/conversation-service'
 import type { ManagedConversationStart } from '../main/conversation-service-deps'
 import type { RemoteIntentRouting } from '../main/remote/host-controller'
 import type { ManagedLaunch } from '../main/remote/managed-launches'
 import type { AgentInputAttachment, AgentStartRequest } from '../shared/runtime'
 import type { ProviderId } from '../shared/provider'
+import { fleetFirstRunPermission } from './fleet-session'
+import { isAgentWake, verifiedWakePrompt } from './agent-wake'
+import { restartLaunchPermission } from './local-ops/restart-note'
 
 type Launch = ManagedLaunch<ManagedConversationStart>
 type Start = (request: AgentStartRequest, managed: ManagedConversationStart) => Promise<{ runId: string }>
@@ -54,11 +58,46 @@ export function messageLaunch(
   service: () => ConversationService,
   onStarted?: (conversationId: string) => void
 ) {
-  return async (ledgerRunId: string, routing: RemoteIntentRouting): Promise<{ permissionMode: NonNullable<AgentStartRequest['permissionMode']>; launch?: Launch } | undefined> => {
+  return async (ledgerRunId: string, routing: RemoteIntentRouting, verifyProjectChat?: (owner: string) => Promise<void>): Promise<{ permissionMode: NonNullable<AgentStartRequest['permissionMode']>; launch?: Launch; wakePrompt?: string } | undefined> => {
+    const project = routing.projectChat
     const run = sink.getRun(ledgerRunId)
-    if (!run) return
+    if (!run) {
+      if (project) throw new Error('invalid_message_target')
+      return
+    }
+    const verifyTarget = async (): Promise<void> => {
+      if (!project || !verifyProjectChat || run.sessionKey !== project.conversationId ||
+          run.scope !== 'remote' || run.origin !== 'remote') throw new Error('invalid_message_target')
+      await verifyProjectChat(run.ownerActor)
+      const current = sink.getRun(ledgerRunId)
+      const session = sink.getSession(project.conversationId)
+      if (!current || current.intentSeq !== run.intentSeq || current.ownerActor !== run.ownerActor ||
+          current.sessionKey !== project.conversationId || current.lifecycle !== 'dispatched' || current.stopState === 'requested' ||
+          current.provider !== routing.providerId || current.profile !== (routing.agentProfileId ?? null) ||
+          current.cwd !== routing.cwd || current.permissionMode !== (routing.permissionMode ?? null) ||
+          current.modelId !== (routing.modelId ?? null) || current.modelProviderId !== (routing.modelProviderId ?? null) ||
+          current.effort !== (routing.effort ?? null) || session?.conversationId !== project.conversationId ||
+          session.cwd !== routing.cwd || session.archivedAt !== null || session.activeRunId !== ledgerRunId) {
+        throw new Error('invalid_message_target')
+      }
+    }
+    if (project) await verifyTarget()
     const permissionMode = run.permissionMode ?? 'default'
     const session = run.sessionKey && sink.getSession(run.sessionKey)
+    const restartPermission = restartLaunchPermission(sink, run, routing)
+    if (restartPermission) return { permissionMode: restartPermission }
+    const fleetPermission = fleetFirstRunPermission(sink, run)
+    if (fleetPermission) {
+      if (!session || session.conversationId || run.lifecycle !== 'dispatched' ||
+          run.provider !== routing.providerId || run.cwd !== routing.cwd ||
+          run.profile !== (routing.agentProfileId ?? null) || run.permissionMode !== routing.permissionMode) {
+        throw new Error('invalid_message_target')
+      }
+      return { permissionMode: fleetPermission }
+    }
+    const wake = isAgentWake(run)
+    const wakePrompt = wake ? verifiedWakePrompt(sink, run, routing) : undefined
+    if (wake && (run.lifecycle !== 'dispatched' || !wakePrompt)) throw new Error('invalid_wake_target')
     if (!session) return
     const conversationId = session.conversationId
     if (run.origin !== 'agent') {
@@ -78,7 +117,14 @@ export function messageLaunch(
       const preview = await service().preview(conversationId, target)
       const launch = await new Promise<Launch>((accept, fail) => {
         let claimed = false
-        const start: Start = (request, managed) => {
+        const start: Start = async (request, managed) => {
+          if (project) {
+            await verifyTarget()
+            if (request.permissionMode !== target.permissionMode || request.agentProfileId !== target.agentProfileId ||
+                request.model?.id !== routing.modelId || request.model?.providerId !== routing.modelProviderId ||
+                request.effort !== routing.effort ||
+                managed.conversationId !== project.conversationId) throw new Error('message_binding_changed')
+          }
           if (claimed || managed.conversationId !== conversationId || request.cwd !== run.cwd ||
               request.providerId !== run.provider || request.prompt !== prompt) throw new Error('message_binding_changed')
           claimed = true
@@ -99,32 +145,47 @@ export function messageLaunch(
       })
       return { permissionMode: target.permissionMode, launch }
     }
-    if (!run.grantId) return
+    if (!run.grantId && !wake) return
+    const prompt = wakePrompt ?? routing.prompt
     // A native-only agent run has no managed conversation to launch; its admitted permission is
     // the answer, exactly as before managed sends existed.
-    if (!conversationId) return { permissionMode }
+    if (!conversationId) return { permissionMode, ...(wakePrompt ? { wakePrompt } : {}) }
     if (permissionMode !== routing.permissionMode || run.lifecycle !== 'dispatched' || run.provider !== routing.providerId ||
-        run.cwd !== routing.cwd || run.profile !== (routing.agentProfileId ?? null) || !routing.prompt) {
+        run.cwd !== routing.cwd || run.profile !== (routing.agentProfileId ?? null) || !prompt) {
       throw new Error('invalid_message_target')
     }
-    const target = { providerId: run.provider, agentProfileId: routing.agentProfileId, permissionMode }
+    const target = {
+      providerId: run.provider as ProviderId,
+      agentProfileId: routing.agentProfileId,
+      ...(routing.modelId ? { model: { id: routing.modelId, ...(routing.modelProviderId ? { providerId: routing.modelProviderId } : {}) } } : {}),
+      ...(routing.effort ? { effort: routing.effort } : {}),
+      permissionMode,
+      ...(routing.runtimeProvider ? { runtimeProvider: routing.runtimeProvider as NonNullable<AgentStartRequest['runtimeProvider']> } : {})
+    }
     const preview = await service().preview(conversationId, target)
     const launch = await new Promise<Launch>((accept, fail) => {
       let claimed = false
       const start: Start = (request, managed) => {
         if (claimed || managed.conversationId !== conversationId || request.cwd !== run.cwd ||
-            request.providerId !== run.provider || request.prompt !== routing.prompt ||
+            request.providerId !== run.provider || request.prompt !== prompt ||
             managed.resumeSessionId !== (routing.resume ?? null)) throw new Error('message_binding_changed')
         claimed = true
         return new Promise((resolve, reject) => {
-          accept({ request, managedConversation: managed,
-            started: runId => resolve({ runId }), failed: reject })
+          accept({
+            request,
+            managedConversation: wake && isDelegationNotice(run) ? { ...managed, delegationNotice: true } : managed,
+            started: runId => {
+              resolve({ runId })
+              onStarted?.(conversationId)
+            },
+            failed: reject
+          })
         })
       }
       void starts.run(start, () => service().send({
         ...target, conversationId, expectedRevision: preview.revision,
         expectedContinuationKey: preview.target.continuationKey,
-        commandId: ledgerRunId, prompt: routing.prompt, selectedItems: []
+        commandId: ledgerRunId, prompt, selectedItems: []
       })).then(result => {
         if (!claimed) fail(new Error(result.status === 'not_sent' ? result.reason : 'message_already_started'))
       }, fail)

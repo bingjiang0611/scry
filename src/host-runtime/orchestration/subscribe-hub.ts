@@ -1,5 +1,6 @@
 import { performance } from 'node:perf_hooks'
 import type { HostAdminNotice } from '../../shared/host-admin'
+import type { FleetNotification } from '../../shared/fleet'
 import type { AgentDataUpdated } from '../../shared/runtime'
 import type { SessionAttentionSnapshot } from '../../shared/session-attention'
 import { SUBSCRIBE_RETAINED_WINDOW_NOTICES, type SubscribeHint } from '../../shared/orchestration-subscribe'
@@ -91,6 +92,12 @@ export class SubscribeHub {
 
   notifyCommit(seq: number): void {
     if (seq > this.#commitSeq) this.#commitSeq = seq
+    this.#wake()
+  }
+
+  // A persisted task update can satisfy a synchronous wait without adding
+  // a ledger event. Readers recheck their own state with the same cursor.
+  notifyTaskStatusChange(): void {
     this.#wake()
   }
 
@@ -201,6 +208,11 @@ export class SubscribeHub {
   emitHostNotice(notice: HostAdminNotice): void {
     if (this.#closed) return
     this.#pushEntry({ kind: 'hostNotice', notice })
+  }
+
+  emitFleetNotification(notification: FleetNotification): void {
+    if (this.#closed) return
+    this.#pushEntry({ kind: 'fleetNotification', notification }, `fleet:${notification.id}`)
   }
 
   emitAttention(snapshot: SessionAttentionSnapshot): void {

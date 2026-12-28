@@ -68,7 +68,7 @@ export async function prepareHistoryTargets({ evaluate, wait, targets }) {
       const group = found.closest('.sb-proj')
       const head = group ? group.querySelector('button.sb-proj-head[data-project-path]') : null
       const groupPath = head ? head.dataset.projectPath : null
-      const open = Boolean(group && group.classList.contains('open') && head?.getAttribute('aria-expanded') === 'true')
+      const open = Boolean(group && group.classList.contains('open') && group.querySelector('.sb-proj-toggle')?.getAttribute('aria-expanded') === 'true')
       // The seeded live row must sit in this target's own group: identity, not text proximity.
       const seededLiveInGroup = Boolean(group) && Array.from(group.querySelectorAll('button.sb-sess'))
         .some(node => node.textContent.includes(${JSON.stringify(seededLiveSessionId)}))

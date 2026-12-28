@@ -23,6 +23,8 @@ import { prepareRunAttachments, storeAttachmentReference } from '../attachment-s
 import { upsertTraceArchiveTurn } from '../transcript-archive'
 import { decrypt, encrypt, ssh } from './desktop-client-fixtures'
 import { fixtureSubscription } from './desktop-client-real-host.fixtures'
+import { ExecutionTargetRouter } from './execution-targets'
+import { REMOTE_PROTOCOL_VERSION } from '../../shared/desktop-remote'
 
 describe('DesktopRemoteClient over real host TLS', () => {
   it.each([false, true])('completes production wire lifecycle independently of output capture failure (%s)', async (captureFailure) => {
@@ -249,6 +251,108 @@ describe('DesktopRemoteClient over real host TLS', () => {
       await expect(client.selectDirectory(pending.connection.id, directory)).rejects.toThrow()
       expect(rememberDirectory).toHaveBeenCalledTimes(1)
       await expect(client.catalog(pending.connection.id)).rejects.toThrow('desktop_remote_device_not_authorized')
+    } finally {
+      await client.dispose()
+      await innerHost.close()
+      await pairingTransport.close()
+      await binding.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('forwards desktop info, provider discovery and queued submit through ExecutionTargetRouter to a real host', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'scry-execution-target-real-'))
+    const identity = await ensureHostIdentity(join(directory, 'identity'))
+    let submitted: { cwd?: string; providerId?: string; prompt?: string } | undefined
+    const binding = await createHostController({
+      stateDirectory: directory,
+      hostId: identity.hostId,
+      anchorSHA256: identity.anchorSHA256,
+      verifyCSR: identity.verifyCSR,
+      issue: identity.issue,
+      authorizeWorkspace: cwd => cwd,
+      startRun: async ({ routing }) => { submitted = routing },
+      gate: new ProviderOperationGate(),
+      createOutputStore: (path) => new RunOutputFileStore(path),
+      listProviders: () => [
+        { id: 'claude', label: 'Claude', available: true },
+        { id: 'claude', label: 'Claude', available: true, agentProfileId: 'profile-a' }
+      ],
+      listProviderControls: async query => ({
+        id: query.providerId, label: 'Claude', available: true,
+        ...(query.agentProfileId ? { agentProfileId: query.agentProfileId } : {}),
+        permissions: [{ id: 'default', label: 'Default' }]
+      }),
+      sessionDelete: async (_request, authorize) => {
+        authorize()
+        return { ok: true, cancelled: false, deleted: ['catalog'], retained: [], failed: [] }
+      },
+      readDesktop: createDesktopHostReader({
+        userDataDir: directory, hostId: () => identity.hostId, subscribe: 1,
+        authorizeWorkspace: cwd => cwd, getRun: () => null
+      })
+    })
+    const server = await identity.issueHostServer()
+    const pairingTransport = new PairingTransport({ authority: binding.controller.authority, serverCertPEM: server.certificatePEM, serverKeyPEM: server.privateKeyPEM })
+    const innerHost = new InnerMtlsHost({ controller: binding.controller, serverCertPEM: server.certificatePEM, serverKeyPEM: server.privateKeyPEM, caPEM: identity.caCertificatePEM })
+    const pairAddress = await pairingTransport.listen()
+    const runAddress = await innerHost.listen()
+    const tlsRequest = async (options: { path?: string; caPEM: string; certPEM: string; keyPEM: string; request: unknown; signal?: AbortSignal }): Promise<unknown> => {
+      const address = options.path === `pair:${pairAddress.port}` ? pairAddress : runAddress
+      return await desktopTlsRequest({ ...options, path: undefined, host: address.host, port: address.port })
+    }
+    const wire: unknown[] = []
+    const openLane = faultyLaneConnector(endpoint => connectDesktopLane({ ...endpoint, path: undefined, host: runAddress.host, port: runAddress.port }), (request) => {
+      wire.push(request)
+      return 'deliver'
+    })
+    const openTunnel = async (): Promise<DesktopSshTunnel> => ({ pairPath: `pair:${pairAddress.port}`, runPath: `run:${runAddress.port}`, alive: true, close: async () => {} })
+    let client = new DesktopRemoteClient({ directory: join(directory, 'client'), encrypt, decrypt }, { openTunnel, tlsRequest, openLane })
+    try {
+      const pairing = await binding.controller.authority.begin()
+      const invitation = `scry-desktop1:${Buffer.from(JSON.stringify({ version: 1, hostId: identity.hostId, anchorPEM: identity.caCertificatePEM, pairPort: pairAddress.port, runPort: runAddress.port, pairingId: pairing.pairingId, secret: pairing.secret, expiresAt: pairing.expiresAt })).toString('base64url')}`
+      const pending = await client.pair({ label: 'target host', ssh, invitation })
+      await binding.controller.authority.confirmLocal(pairing.pairingId, pending.publicKeySHA256)
+      await client.finishPairing(pending.connection.id)
+      await client.dispose()
+      client = new DesktopRemoteClient({ directory: join(directory, 'client'), encrypt, decrypt }, { openTunnel, tlsRequest, openLane })
+      await client.restoreConnections()
+      const targets = await client.executionTargets()
+      expect(targets).toHaveLength(1)
+      expect(targets[0]).toMatchObject({ hostId: identity.hostId, state: 'connected' })
+      const target = { id: targets[0]!.id, binding: targets[0]!.binding }
+      const phonePeer = 'c'.repeat(64)
+      const router = new ExecutionTargetRouter({
+        authorizePeer: value => { if (value !== phonePeer) throw new Error('device_not_authorized') },
+        client, gateway: { hostId: identity.hostId, label: 'mac3' }
+      })
+      const dispatch = (request: Record<string, unknown>) => router.dispatch(phonePeer, { op: 'target', target, request })
+
+      const info = await dispatch({ op: 'desktop', query: { kind: 'info' } })
+      expect(info).toMatchObject({
+        executionTarget: target,
+        desktop: { kind: 'info', protocol: REMOTE_PROTOCOL_VERSION, hostId: identity.hostId, execution: 'canonical', providerDiscovery: 2 }
+      })
+      const metadata = await dispatch({ op: 'providers', detail: 'metadata' })
+      expect(metadata).toMatchObject({ executionTarget: target, providerDiscovery: 2 })
+      expect(metadata.providers).toContainEqual(expect.objectContaining({ id: 'claude', available: true }))
+      const selected = await dispatch({ op: 'providers', detail: 'selected', providerId: 'claude', cwd: '/workspace', agentProfileId: 'profile-a' })
+      expect(selected).toMatchObject({ executionTarget: target, providerDiscovery: 2 })
+      expect(selected.providers).toEqual([expect.objectContaining({ id: 'claude', agentProfileId: 'profile-a' })])
+
+      const intentId = randomUUID()
+      const detail = JSON.stringify({ cwd: '/workspace', providerId: 'claude', prompt: 'ship it' })
+      const submittedIntent = await dispatch({ op: 'submit', intentId, detail, mode: 'queue' })
+      expect(submittedIntent).toMatchObject({ executionTarget: target, status: 'recorded' })
+      expect(submittedIntent.runId).toMatch(/^[0-9a-f-]{36}$/)
+      expect(wire).toContainEqual(expect.objectContaining({ op: 'submit', mode: 'queue' }))
+      await binding.controller.idle()
+      expect(submitted).toMatchObject({ cwd: '/workspace', providerId: 'claude', prompt: 'ship it' })
+
+      const panel = await dispatch({ op: 'toolPanel', kind: 'analytics', rangeDays: 7 })
+      expect(panel).toMatchObject({ executionTarget: target, toolPanel: { kind: 'analytics' } })
+      const deleted = await dispatch({ op: 'sessionDelete', request: { providerId: 'claude', cwd: '/workspace', externalSessionId: 'session-real', agentProfileId: 'profile-a', confirmed: true } })
+      expect(deleted).toMatchObject({ executionTarget: target, sessionDelete: { ok: true, deleted: ['catalog'] } })
     } finally {
       await client.dispose()
       await innerHost.close()

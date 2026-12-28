@@ -47,11 +47,17 @@ export class RemoteInteractionError extends Error {
 export class RemoteInteractionBroker {
   readonly #broker: UserQuestionBroker
   readonly #closed = new Map<string, ClosedAnswer>()
+  // A reply may be retried after its receipt ages out. While the run is live,
+  // a closed id must never name a second approval, including after cancellation.
+  readonly #retired = new Map<string, Set<string>>()
   readonly #answeredBy = new Map<string, string>()
 
   constructor(private readonly recordLifecycle: (runId: string, detail: string) => void) {
     this.#broker = new UserQuestionBroker((change) => {
-      if (change.kind !== 'closed' || change.intervention.resolution === 'answered') return
+      if (change.kind !== 'closed') return
+      const retired = this.#retired.get(change.runId) ?? new Set<string>()
+      retired.add(change.questionId)
+      this.#retired.set(change.runId, retired)
       try {
         this.recordLifecycle(change.runId, JSON.stringify({
           event: 'question_closed',
@@ -66,13 +72,18 @@ export class RemoteInteractionBroker {
   }
 
   async request(ledgerRunId: string, request: AgentQuestionRequest, signal: AbortSignal): Promise<AgentQuestionResponse> {
+    if (!signal.aborted && this.#retired.get(ledgerRunId)?.has(request.questionId)) {
+      throw new RemoteInteractionError('question_already_closed')
+    }
     const remoteRequest: AgentQuestionRequest = { ...request, runId: ledgerRunId }
-    this.recordLifecycle(ledgerRunId, JSON.stringify({
-      event: 'question_opened',
-      questionId: remoteRequest.questionId,
-      kind: remoteRequest.questionKind ?? 'clarification',
-      source: remoteRequest.source ?? 'unknown'
-    }))
+    if (!signal.aborted && !this.#broker.list(ledgerRunId).some(item => item.questionId === remoteRequest.questionId)) {
+      this.recordLifecycle(ledgerRunId, JSON.stringify({
+        event: 'question_opened',
+        questionId: remoteRequest.questionId,
+        kind: remoteRequest.questionKind ?? 'clarification',
+        source: remoteRequest.source ?? 'unknown'
+      }))
+    }
     const response = await this.#broker.request(remoteRequest, signal)
     return { ...response, runId: request.runId }
   }
@@ -81,13 +92,19 @@ export class RemoteInteractionBroker {
     return this.#broker.list(runId)
   }
 
+  hasClosedAnswer(runId: string, questionId: string): boolean {
+    return typeof questionId === 'string' && this.#closed.has(key(runId, questionId))
+  }
+
   answer(
     runId: string,
     value: RemoteQuestionAnswer,
     beforeCommit?: (validated: { questionId: string; answerId: string; answerSha256: string }) => void
   ): RemoteQuestionAnswerReceipt {
     if (!UUID.test(value?.answerId ?? '')) throw new RemoteInteractionError('invalid_answer_id')
-    if (!value?.response || typeof value.response !== 'object') throw new RemoteInteractionError('invalid_question_response')
+    if (!value?.response || typeof value.response !== 'object' || value.response.runId !== runId) {
+      throw new RemoteInteractionError('invalid_question_response')
+    }
     const questionId = (value.response as { questionId?: unknown }).questionId
     if (typeof questionId !== 'string') throw new RemoteInteractionError('invalid_question_response')
     const answerKey = key(runId, questionId)
@@ -95,8 +112,7 @@ export class RemoteInteractionBroker {
     if (!request) {
       const closed = this.#closed.get(answerKey)
       if (!closed) throw new RemoteInteractionError('question_not_pending')
-      if (value.response.runId !== runId || value.response.questionId !== questionId ||
-          (value.response.behavior !== 'answered' && value.response.behavior !== 'cancelled')) {
+      if (value.response.behavior !== 'answered' && value.response.behavior !== 'cancelled') {
         throw new RemoteInteractionError('invalid_question_response')
       }
       const normalizedDigest = digest(value.response)
@@ -139,5 +155,6 @@ export class RemoteInteractionBroker {
 
   cancelRun(runId: string): void {
     this.#broker.cancelRun(runId)
+    this.#retired.delete(runId)
   }
 }

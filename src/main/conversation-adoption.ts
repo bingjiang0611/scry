@@ -17,8 +17,8 @@ export function parseConversationLegacySource(value: unknown): ConversationLegac
   const target = parseConversationTarget({ providerId: source.providerId, agentProfileId: source.agentProfileId })
   // 迁移源比发送目标窄：只有这三个 Provider 的旧入口会被 App 捕获归档接管。
   // 必须在这里拦住 Qoder/OpenCode，否则下面的 cast 会造出超出声明类型的源。
-  if (target.providerId !== 'claude' && target.providerId !== 'codex' && target.providerId !== 'pi') {
-    throw new Error('迁移源 Provider 不受支持；仅支持 Claude/Codex/Pi')
+  if (target.providerId !== 'claude' && target.providerId !== 'codex' && target.providerId !== 'pi' && target.providerId !== 'rotom') {
+    throw new Error('迁移源 Provider 不受支持；仅支持 Claude/Codex/Pi/Rotom')
   }
   return { providerId: target.providerId,
     ...(target.agentProfileId ? { agentProfileId: target.agentProfileId } : {}),

@@ -52,6 +52,21 @@ struct WorkspaceShell: View {
   private var displayHost: String {
     run.hasConnection ? targets.newTaskScope.label : ConnectionCopy.unconnected
   }
+  // Honest reachability: green only after a real exchange proved the host.
+  private var hostStatusColor: Color {
+    guard run.hasConnection else { return Palette.dim2 }
+    if run.reachable == false { return Palette.bad }
+    if !paired { return Palette.warn }
+    if run.reachable == true { return Palette.ok }
+    return Palette.warn
+  }
+  private var hostStatusText: String {
+    guard run.hasConnection else { return ConnectionCopy.statusNotPaired }
+    if run.reachable == false { return ConnectionCopy.statusOffline }
+    if !paired { return ConnectionCopy.statusTargetUnavailable }
+    if run.reachable == true { return ConnectionCopy.statusConnected }
+    return ConnectionCopy.statusUnverified
+  }
 
   var body: some View {
     GeometryReader { proxy in
@@ -92,18 +107,18 @@ struct WorkspaceShell: View {
     VStack(spacing: 0) {
       topBar
       centerpiece
-      NewSessionComposer(focusTicket: focusComposer ? focusTicket : nil)
+      NewSessionComposer(focusTicket: focusComposer && !drawerOpen ? focusTicket : nil, drawerOpen: drawerOpen)
     }
     .environment(run)
-    // An open drawer is the only surface to read or touch: the page behind it
-    // must not stay in the VoiceOver order.
-    .accessibilityHidden(drawerOpen || dragOrigin != nil)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     // Without a hit test shape, the drag below only starts on the page's text and
     // controls: the empty middle of the page would ignore a left-edge swipe and
     // the drawer could not be opened from there (found on-device in L1b).
     .contentShape(Rectangle())
-
+    // Only the foreground surface receives input or VoiceOver focus.
+    .allowsHitTesting(!drawerOpen && dragOrigin == nil)
+    .accessibilityElement(children: .contain)
+    .accessibilityHidden(drawerOpen || dragOrigin != nil)
   }
 
   private var topBar: some View {
@@ -138,7 +153,7 @@ struct WorkspaceShell: View {
         if targets.homeLoading {
           ProgressView().controlSize(.mini).accessibilityLabel(ConnectionCopy.refreshing)
         } else {
-          Circle().fill(run.hasConnection ? Palette.ok : Palette.dim2).frame(width: 7, height: 7)
+          Circle().fill(hostStatusColor).frame(width: 7, height: 7)
             .accessibilityHidden(true)
         }
         Text(displayHost).font(Typography.headerTitle).lineLimit(1)
@@ -152,6 +167,7 @@ struct WorkspaceShell: View {
     }
     .buttonStyle(.plain)
     .accessibilityLabel(displayHost)
+    .accessibilityValue(hostStatusText)
     .accessibilityHint(ConnectionCopy.selectExecutionHost)
   }
 
@@ -185,10 +201,9 @@ struct WorkspaceShell: View {
       .contentShape(Rectangle())
       .onTapGesture { setDrawer(false) }
       .allowsHitTesting(drawerOpen || dragOrigin != nil)
-      .accessibilityElement()
-      .accessibilityAddTraits(.isButton)
-      .accessibilityLabel(ConnectionCopy.closeSidebar)
-      .accessibilityHidden(!drawerOpen)
+      // The drawer has a visible close button. The full-screen backdrop must
+      // never be a second accessibility button over the drawer's controls.
+      .accessibilityHidden(true)
       .animation(dragOrigin == nil ? Motion.drawerAnimation(open: drawerOpen, release: drawerRelease, reduceMotion: reduceMotion) : nil, value: drawerProgress)
   }
 
@@ -218,7 +233,10 @@ struct WorkspaceShell: View {
       .opacity(reduceMotion ? drawerProgress : 1)
       .animation(dragOrigin == nil ? Motion.drawerAnimation(open: drawerOpen, release: drawerRelease, reduceMotion: reduceMotion) : nil, value: drawerProgress)
       .allowsHitTesting(drawerOpen || dragOrigin != nil)
+      .accessibilityElement(children: .contain)
+      .accessibilityAddTraits(drawerOpen ? .isModal : [])
       .accessibilityHidden(!drawerOpen)
+      .accessibilityAction(.escape) { setDrawer(false) }
   }
 
   private func drawerGesture(width: CGFloat) -> some Gesture {
@@ -247,7 +265,8 @@ struct WorkspaceShell: View {
   }
 
   private var targetPicker: some View {
-    SelectionSheet(title: ConnectionCopy.selectExecutionHost, subtitle: ConnectionCopy.targetPickerSubtitle, onRefresh: {
+    SelectionSheet(title: ConnectionCopy.selectExecutionHost, subtitle: ConnectionCopy.targetPickerSubtitle,
+                   refreshLabel: ConnectionCopy.refreshHosts, onRefresh: {
       Task { await targets.refreshTargets() }
     }) {
       VStack(spacing: 0) {

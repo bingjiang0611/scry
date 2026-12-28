@@ -105,6 +105,7 @@ extension RemoteRunStore {
     legacy.catalogFixture = cache.catalogFixture
     _ = await legacy.refreshSessions()
     checks.append(("legacyTimeRemainsUnknown", legacy.catalog == .loaded([old]) && legacy.catalogVerifiedAt == nil && legacy.catalogEvidence == .unverifiedCache(nil)))
+    checks += try await Self.selfTestUncertainSendRecovery(directory: directory.appendingPathComponent("uncertain-recovery"))
     return checks
   }
 }

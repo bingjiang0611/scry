@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto'
+import { isProjectChatHistoryQuery, isProjectChatQuery, isProjectChatTarget } from '../../shared/project-chat'
 import type { DesktopMobileTargetSubmit, ExecutionTargetRef } from '../../shared/desktop-remote'
 import { parseSubscribeFrame } from './subscribe-frame'
 import { parseRemoteWorkspaceQuery } from './remote-workspace'
 import { parseRemoteFileDownloadQuery } from './remote-file-download'
 import { historyProfileSelection, historyScopeSelection } from './remote-gateway'
+import { claimModeOf } from '../../host-runtime/orchestration/dispatch-mode'
 export { executionTargetError } from './execution-target-error'
 
 const HASH = /^[a-f0-9]{64}$/
@@ -14,9 +16,10 @@ const MAX_FRAME = 1_310_720
 // 256-byte bound rejected every real turns page forwarded to an execution target.
 const MAX_HISTORY_SNAPSHOT = 512
 const OPS = new Set([
-  'projects', 'projectAction', 'directories', 'directoriesPage', 'providers', 'commands', 'sessions', 'sessionsPage', 'sessionAction',
+  'projects', 'projectAction', 'directories', 'directoriesPage', 'providers', 'commands', 'sessions', 'sessionsPage', 'sessionAction', 'sessionDelete',
+  'desktop', 'toolPanel',
   'workspace', 'fileDownload', 'history', 'historyPage', 'historyPreview', 'historyVersion', 'historyTurnsPage',
-  'subscribe', 'submit', 'submitAtLog', 'intentStatusAtLog', 'output', 'answerQuestion', 'stop'
+  'subscribe', 'submit', 'submitAtLog', 'projectChat', 'projectHistory', 'projectSubmit', 'intentStatusAtLog', 'output', 'answerQuestion', 'stop'
 ])
 
 type DesktopTargetClient = {
@@ -65,6 +68,74 @@ function validateWorkspaceQuery(value: unknown): void {
   parseRemoteWorkspaceQuery(value)
 }
 
+function validateProjectAction(value: Record<string, unknown>): void {
+  if (!text(value.cwd, 16_384) || !record(value.action)) fail('invalid_target_request')
+  const action = value.action
+  if (action.kind === 'rename') {
+    exact(action, ['kind', 'name'])
+    const name = action.name
+    if (typeof name !== 'string' || name.includes('\0') || name.trim().length === 0 || name.trim().length > 120) fail('invalid_target_request')
+  } else if (action.kind === 'pin') {
+    exact(action, ['kind', 'pinned'])
+    if (typeof action.pinned !== 'boolean') fail('invalid_target_request')
+  } else if (action.kind === 'remove') {
+    exact(action, ['kind'])
+  } else fail('invalid_target_request')
+}
+
+function validateSessionAction(value: Record<string, unknown>): void {
+  if (!record(value.context)) fail('invalid_target_request')
+  const context = value.context
+  exact(context, ['cwd', 'providerId', 'externalSessionId', 'agentProfileId'])
+  if (!text(context.cwd, 16_384) || !text(context.providerId, 256) || !text(context.externalSessionId, 256) ||
+      context.agentProfileId !== undefined && !text(context.agentProfileId, 256)) fail('invalid_target_request')
+  if (!record(value.action)) fail('invalid_target_request')
+  const action = value.action
+  if (action.kind === 'rename') {
+    exact(action, ['kind', 'title'])
+    if (typeof action.title !== 'string' || action.title.length > 256 || action.title.includes('\0')) fail('invalid_target_request')
+  } else if (action.kind === 'pin') {
+    exact(action, ['kind', 'pinned'])
+    if (typeof action.pinned !== 'boolean') fail('invalid_target_request')
+  } else if (action.kind === 'archive') {
+    exact(action, ['kind', 'archived'])
+    if (typeof action.archived !== 'boolean') fail('invalid_target_request')
+  } else fail('invalid_target_request')
+}
+
+function validateSessionDelete(value: Record<string, unknown>): void {
+  if (!record(value.request)) fail('invalid_target_request')
+  const request = value.request
+  exact(request, ['providerId', 'cwd', 'externalSessionId', 'agentProfileId', 'confirmed'])
+  if (!text(request.providerId, 256) || !text(request.cwd, 16_384) || !text(request.externalSessionId, 256) ||
+      request.agentProfileId !== undefined && !text(request.agentProfileId, 256) || request.confirmed !== true) fail('invalid_target_request')
+}
+
+function validateProviders(value: Record<string, unknown>): void {
+  const detail = value.detail
+  if (detail !== undefined && detail !== 'metadata' && detail !== 'selected') fail('invalid_target_request')
+  if (value.providerId !== undefined && !text(value.providerId, 256)) fail('invalid_target_request')
+  if (value.cwd !== undefined && !text(value.cwd, 16_384)) fail('invalid_target_request')
+  if (value.agentProfileId !== undefined && !text(value.agentProfileId, 256)) fail('invalid_target_request')
+  if (detail === 'selected' && (value.providerId === undefined || value.cwd === undefined)) fail('invalid_target_request')
+}
+
+function validateToolPanel(value: Record<string, unknown>): void {
+  const kind = value.kind
+  if (kind !== 'analytics' && kind !== 'llmPerformance' && kind !== 'mcpTrust') fail('invalid_target_request')
+  if (value.rangeDays !== undefined) {
+    if (kind !== 'analytics' || !integer(value.rangeDays) || ![7, 30, 90].includes(value.rangeDays)) fail('invalid_target_request')
+  }
+  if (value.providerId !== undefined && !text(value.providerId, 256)) fail('invalid_target_request')
+  if (kind === 'mcpTrust' && !text(value.providerId, 256)) fail('invalid_target_request')
+}
+
+function validateDesktop(value: Record<string, unknown>): void {
+  if (!record(value.query)) fail('invalid_target_request')
+  exact(value.query, ['kind'])
+  if (value.query.kind !== 'info') fail('invalid_target_request')
+}
+
 function parseRequest(value: unknown): Record<string, unknown> {
   if (!record(value) || typeof value.op !== 'string' || !OPS.has(value.op)) fail('invalid_target_request')
   const op = value.op
@@ -74,18 +145,27 @@ function parseRequest(value: unknown): Record<string, unknown> {
     return { op, ...subscribe }
   }
   const keys: Record<string, string[]> = {
-    projects: ['op'], providers: ['op'], sessions: ['op'],
+    projects: ['op'], providers: ['op', 'detail', 'providerId', 'cwd', 'agentProfileId'], sessions: ['op'],
     directories: ['op', 'path'], directoriesPage: ['op', 'path', 'cursor', 'limit', 'snapshot'],
-    commands: ['op', 'providerId', 'cwd', 'agentProfileId'], sessionsPage: ['op', 'includeArchived', 'cursor', 'limit', 'snapshot'],
+    commands: ['op', 'providerId', 'cwd', 'agentProfileId'], sessionsPage: ['op', 'includeArchived', 'known', 'cursor', 'limit', 'snapshot'],
+    desktop: ['op', 'query'], toolPanel: ['op', 'kind', 'rangeDays', 'providerId'],
     workspace: ['op', 'query'], fileDownload: ['op', 'query'], projectAction: ['op', 'cwd', 'action'], sessionAction: ['op', 'context', 'action'],
-    history: ['op', 'historyScope', 'providerId', 'cwd', 'externalSessionId', 'agentProfileId'], historyPage: ['op', 'historyScope', 'providerId', 'cwd', 'externalSessionId', 'agentProfileId', 'cursor', 'limit', 'snapshot'],
+    sessionDelete: ['op', 'request'],
+    history: ['op', 'historyScope', 'providerId', 'cwd', 'externalSessionId', 'agentProfileId'],
+    historyPage: ['op', 'historyScope', 'providerId', 'cwd', 'externalSessionId', 'agentProfileId', 'cursor', 'limit', 'snapshot', 'encoding'],
     historyPreview: ['op', 'historyScope', 'providerId', 'cwd', 'externalSessionId', 'agentProfileId'], historyVersion: ['op', 'historyScope', 'providerId', 'cwd', 'externalSessionId', 'agentProfileId'],
-    historyTurnsPage: ['op', 'historyScope', 'providerId', 'cwd', 'externalSessionId', 'agentProfileId', 'before', 'limit', 'snapshot'],
-    submit: ['op', 'intentId', 'detail', 'knownLogId'], submitAtLog: ['op', 'intentId', 'detail', 'knownLogId'],
+    historyTurnsPage: ['op', 'historyScope', 'providerId', 'cwd', 'externalSessionId', 'agentProfileId', 'before', 'limit', 'snapshot', 'includeBackground'],
+    submit: ['op', 'intentId', 'detail', 'knownLogId', 'mode'], submitAtLog: ['op', 'intentId', 'detail', 'knownLogId', 'mode'],
+    projectChat: ['op', 'cwd', 'rootId'], projectHistory: ['op', 'cwd', 'rootId', 'conversationId', 'before'],
+    projectSubmit: ['op', 'intentId', 'detail', 'knownLogId', 'mode'],
     intentStatusAtLog: ['op', 'intentId', 'knownLogId'], output: ['op', 'runId', 'cursor'],
     answerQuestion: ['op', 'runId', 'answerId', 'response'], stop: ['op', 'runId']
   }
   exact(value, keys[op]!)
+  if (op === 'projectChat' || op === 'projectHistory') {
+    const { op: _operation, ...query } = value
+    if (!(op === 'projectChat' ? isProjectChatQuery(query) : isProjectChatHistoryQuery(query))) fail('invalid_target_request')
+  }
   if (op === 'submitAtLog' && !text(value.knownLogId, 128)) fail('invalid_target_request')
   if (op === 'directories' && value.path !== undefined && !text(value.path, 4096)) fail('invalid_target_request')
   if (op === 'directoriesPage') {
@@ -93,30 +173,46 @@ function parseRequest(value: unknown): Record<string, unknown> {
         value.limit !== undefined && (!integer(value.limit) || value.limit < 1 || value.limit > 100) || value.snapshot !== undefined && !text(value.snapshot, 256)) fail('invalid_target_request')
   }
   if (op === 'commands' && (!text(value.providerId, 256) || !text(value.cwd, 16_384) || value.agentProfileId !== undefined && !text(value.agentProfileId, 256))) fail('invalid_target_request')
-  if (op === 'sessionsPage' && (value.includeArchived !== undefined && typeof value.includeArchived !== 'boolean' || value.cursor !== undefined && (!integer(value.cursor) || value.cursor < 0) || value.limit !== undefined && (!integer(value.limit) || value.limit < 1 || value.limit > 100) || value.snapshot !== undefined && !text(value.snapshot, 256))) fail('invalid_target_request')
+  if (op === 'providers') validateProviders(value)
+  if (op === 'desktop') validateDesktop(value)
+  if (op === 'toolPanel') validateToolPanel(value)
+  if (op === 'sessionsPage') {
+    if (value.includeArchived !== undefined && typeof value.includeArchived !== 'boolean' || value.cursor !== undefined && (!integer(value.cursor) || value.cursor < 0) ||
+        value.limit !== undefined && (!integer(value.limit) || value.limit < 1 || value.limit > 100) || value.snapshot !== undefined && !text(value.snapshot, 256) ||
+        value.known !== undefined && (typeof value.known !== 'string' || !/^[a-f0-9]{64}$/.test(value.known))) fail('invalid_target_request')
+    if (value.known !== undefined && ((value.cursor !== undefined && value.cursor !== 0) || value.snapshot !== undefined)) fail('invalid_target_request')
+  }
   if (['history', 'historyPage', 'historyPreview', 'historyVersion', 'historyTurnsPage'].includes(op) && (!text(value.providerId, 256) || !text(value.cwd, 16_384) || !text(value.externalSessionId, 256))) fail('invalid_target_request')
-  if (op === 'historyPage' && (value.cursor !== undefined && (!integer(value.cursor) || value.cursor < 0) || value.limit !== undefined && (!integer(value.limit) || value.limit < 1 || value.limit > 256 * 1024) || value.snapshot !== undefined && !text(value.snapshot, MAX_HISTORY_SNAPSHOT))) fail('invalid_target_request')
-  if (op === 'historyTurnsPage' && (value.before !== undefined && (!integer(value.before) || value.before < 0) || value.limit !== undefined && (!integer(value.limit) || value.limit < 1 || value.limit > 100) || value.snapshot !== undefined && !text(value.snapshot, MAX_HISTORY_SNAPSHOT))) fail('invalid_target_request')
-  if ((op === 'submit' || op === 'submitAtLog') && (!text(value.intentId, 128) || !text(value.detail, MAX_FRAME) || value.knownLogId !== undefined && !text(value.knownLogId, 128))) fail('invalid_target_request')
+  if (op === 'historyPage' && (value.cursor !== undefined && (!integer(value.cursor) || value.cursor < 0) || value.limit !== undefined && (!integer(value.limit) || value.limit < 1 || value.limit > 256 * 1024) ||
+      value.snapshot !== undefined && !text(value.snapshot, MAX_HISTORY_SNAPSHOT) || value.encoding !== undefined && value.encoding !== 'deflate')) fail('invalid_target_request')
+  if (op === 'historyTurnsPage' && (value.before !== undefined && (!integer(value.before) || value.before < 0) || value.limit !== undefined && (!integer(value.limit) || value.limit < 1 || value.limit > 100) ||
+      value.snapshot !== undefined && !text(value.snapshot, MAX_HISTORY_SNAPSHOT) || value.includeBackground !== undefined && typeof value.includeBackground !== 'boolean')) fail('invalid_target_request')
+  if ((op === 'submit' || op === 'submitAtLog' || op === 'projectSubmit') && (!text(value.intentId, 128) || !text(value.detail, MAX_FRAME) ||
+      value.knownLogId !== undefined && !text(value.knownLogId, 128) || claimModeOf(value.mode) === 'invalid')) fail('invalid_target_request')
   if (op === 'intentStatusAtLog' && (!text(value.intentId, 128) || value.knownLogId !== undefined && !text(value.knownLogId, 128))) fail('invalid_target_request')
   if (['output', 'stop'].includes(op) && !text(value.runId, 128)) fail('invalid_target_request')
   if (op === 'output' && (!integer(value.cursor) || value.cursor < 0)) fail('invalid_target_request')
   if (op === 'answerQuestion' && (!text(value.runId, 128) || !text(value.answerId, 128) || !record(value.response))) fail('invalid_target_request')
-  if (op === 'projectAction' && (!text(value.cwd, 16_384) || !record(value.action))) fail('invalid_target_request')
+  if (op === 'projectAction') validateProjectAction(value)
+  if (op === 'sessionAction') validateSessionAction(value)
+  if (op === 'sessionDelete') validateSessionDelete(value)
   if (op.startsWith('history')) {
     // A legacy forwarded request with an explicit Profile remains strict;
     // session display must opt in explicitly so an old host cannot be mistaken
     // for the mixed-provenance protocol.
-    const scope = historyScopeSelection(value).historyScope ?? 'profile'
-    if (scope === 'profile') historyProfileSelection(value, true)
-    else historyProfileSelection(value)
+    try {
+      const scope = historyScopeSelection(value).historyScope ?? 'profile'
+      if (scope === 'profile') historyProfileSelection(value, true)
+      else historyProfileSelection(value)
+    } catch { fail('invalid_target_request') }
   }
   if (op === 'workspace') validateWorkspaceQuery(value.query)
   if (op === 'fileDownload') parseRemoteFileDownloadQuery(value.query)
-  if (op === 'submit' || op === 'submitAtLog') {
+  if (op === 'submit' || op === 'submitAtLog' || op === 'projectSubmit') {
     let routing: unknown
     try { routing = JSON.parse(value.detail as string) } catch { fail('invalid_target_request') }
     if (!record(routing)) fail('invalid_target_request')
+    if (op === 'projectSubmit' ? !isProjectChatTarget(routing.projectChat) : routing.projectChat !== undefined) fail('invalid_target_request')
     // Swift JSONEncoder key order can differ after restart. Both the durable
     // hash and downstream ledger must see the same bytes for the same payload.
     return { ...structuredClone(value), detail: canonical(routing) }
@@ -156,7 +252,7 @@ export class ExecutionTargetRouter {
       request.subscriptionId = createHash('sha256').update(peer).update(target.binding).digest('hex').slice(0, 32)
     }
     let response: unknown
-    if (op === 'submit' || op === 'submitAtLog') {
+    if (op === 'submit' || op === 'submitAtLog' || op === 'projectSubmit') {
       response = await this.#client().mobileSubmit({ target, phonePeerFingerprint: peer, phoneIntentId: request.intentId as string, payloadHash: executionTargetPayloadHash(request), request, authorizePeer: () => this.#authorizePeer(peer) })
     } else if (op === 'intentStatusAtLog') {
       response = await this.#client().mobileIntentStatus({ target, phonePeerFingerprint: peer, phoneIntentId: request.intentId as string,

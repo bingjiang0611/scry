@@ -1,9 +1,6 @@
-import {
-  normalizeAgentQuestionResponse,
-  type AgentIntervention,
-  type AgentQuestionRequest,
-  type AgentQuestionResponse
-} from '../shared/runtime'
+import { isDeepStrictEqual } from 'node:util'
+import { normalizeAgentQuestionResponse } from '../shared/runtime-input'
+import type { AgentIntervention, AgentQuestionRequest, AgentQuestionResponse } from '../shared/runtime-types'
 
 export type UserQuestionChange =
   | { kind: 'open'; request: AgentQuestionRequest }
@@ -35,6 +32,7 @@ export class UserQuestionBroker {
     const key = questionKey(request.runId, request.questionId)
     const existing = this.pending.get(key)
     if (existing) {
+      if (!isDeepStrictEqual(existing.request, request)) return Promise.reject(new Error('question_payload_conflict'))
       if (signal === existing.signal) return existing.promise
       if (signal.aborted) {
         return Promise.resolve({ runId: request.runId, questionId: request.questionId, behavior: 'cancelled' })
@@ -59,7 +57,7 @@ export class UserQuestionBroker {
       resolve = done
     })
     const entry: PendingQuestion = {
-      request,
+      request: structuredClone(request),
       promise,
       resolve,
       signal,

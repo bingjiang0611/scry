@@ -56,6 +56,97 @@ describe('provider-grouped model picker', () => {
     expect(modelPickerOptions([], null, true)[0].description).toContain('正在后台读取')
   })
 
+  it('shows an unsupported persisted model and effort as needing reselection, and keeps effort clearable without selectable efforts', () => {
+    const model = { id: 'm'.repeat(240), providerId: 'u'.repeat(240) }
+    const effort = 'e'.repeat(240)
+    const html = renderToStaticMarkup(<ModelEffortPicker
+      open
+      modelValue={JSON.stringify([model.providerId, model.id])}
+      modelOptions={modelPickerOptions(catalog, null, false)}
+      effortValue={effort}
+      effortOptions={[{ value: '', label: '默认' }]}
+      onModelChange={() => {}}
+      onEffortChange={() => {}}
+    />)
+    expect(html).toContain('class="model-effort-model">请重新选择模型')
+    expect(html).not.toContain('class="model-effort-model">自动模型')
+    expect(html).toContain('class="model-effort-effort">请重新选择推理强度')
+    expect(html).toContain('<select class="model-effort-current-effort">')
+    const staleOption = html.match(new RegExp(`<option[^>]*value="${effort}"[^>]*>[^<]*</option>`))?.[0] ?? ''
+    expect(staleOption).toContain('disabled=""')
+    expect(staleOption).toContain('selected=""')
+    expect(staleOption).toContain('请重新选择推理强度')
+    expect(html).toContain('<option value="">默认</option>')
+  })
+
+  it('does not claim saved controls are unsupported while the catalog is loading or unavailable', () => {
+    const loadingHtml = renderToStaticMarkup(<ModelEffortPicker
+      open
+      modelValue='["opencode","saved-model"]'
+      modelOptions={modelPickerOptions([], null, true)}
+      effortValue="high"
+      effortOptions={[{ value: '', label: '默认' }]}
+      loading
+      onModelChange={() => {}}
+      onEffortChange={() => {}}
+    />)
+    expect(loadingHtml).toContain('class="model-effort-model">自动模型')
+    expect(loadingHtml).toContain('class="model-effort-effort">默认')
+    expect(loadingHtml).not.toContain('请重新选择')
+    expect(loadingHtml).toContain('正在后台读取可选模型')
+
+    const failedHtml = renderToStaticMarkup(<ModelEffortPicker
+      open
+      modelValue='["opencode","saved-model"]'
+      modelOptions={modelPickerOptions([], '模型目录读取失败', false)}
+      effortValue="high"
+      effortOptions={[{ value: '', label: '默认' }]}
+      onModelChange={() => {}}
+      onEffortChange={() => {}}
+    />)
+    expect(failedHtml).toContain('class="model-effort-model">自动模型')
+    expect(failedHtml).toContain('class="model-effort-effort">默认')
+    expect(failedHtml).not.toContain('请重新选择')
+    expect(failedHtml).toContain('模型目录读取失败')
+  })
+
+  it('keeps over-limit persisted controls visible and effort clearable without a catalog', () => {
+    const model = JSON.stringify(['u'.repeat(240), 'm'.repeat(240)])
+    const effort = 'e'.repeat(240)
+    const html = renderToStaticMarkup(<ModelEffortPicker
+      open
+      modelValue={model}
+      modelOptions={modelPickerOptions([], '模型目录读取失败', false)}
+      effortValue={effort}
+      effortOptions={[{ value: '', label: '默认' }]}
+      onModelChange={() => {}}
+      onEffortChange={() => {}}
+    />)
+    expect(html).toContain('class="model-effort-model">请重新选择模型')
+    expect(html).toContain('class="model-effort-effort">请重新选择推理强度')
+    expect(html).toContain('<select class="model-effort-current-effort">')
+    expect(html).toContain('<option value="">默认</option>')
+  })
+
+  it('keeps a stale effort clearable when the selected model has no efforts', () => {
+    const html = renderToStaticMarkup(<ModelEffortPicker
+      open
+      modelValue='["provider-a","fast"]'
+      modelOptions={modelPickerOptions(catalog, null, false)}
+      effortValue="legacy-effort"
+      effortOptions={[{ value: '', label: '默认' }]}
+      onModelChange={() => {}}
+      onEffortChange={() => {}}
+    />)
+    expect(html).toContain('class="model-effort-effort">请重新选择推理强度')
+    expect(html).toContain('<select class="model-effort-current-effort">')
+    const staleOption = html.match(/<option value="legacy-effort"[^>]*>[^<]*<\/option>/)?.[0] ?? ''
+    expect(staleOption).toContain('disabled=""')
+    expect(staleOption).toContain('selected=""')
+    expect(staleOption).toContain('请重新选择推理强度')
+    expect(html).toContain('<option value="">默认</option>')
+  })
+
   it('retains the provider in both the selected trigger and summary', () => {
     const html = renderToStaticMarkup(<ModelEffortPicker
       open

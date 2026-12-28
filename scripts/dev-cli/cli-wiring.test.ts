@@ -4,11 +4,12 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { join, relative } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { parseCommand } from './cli-args.mjs'
 import { commands } from './commands.mjs'
 import { captureProcessIdentity, createInstanceLayout, isIdentityAlive, loadInstance, registryDir, saveInstance } from './registry.mjs'
-import { buildCleanBaseEnv, prepareElectronRuntimeRoot } from './runtime-env.mjs'
+import { buildCleanBaseEnv } from './runtime-env.mjs'
+import { useRuntimeFixture } from './runtime-fixture'
 
 const root = realpathSync(fileURLToPath(new URL('../../', import.meta.url)))
 const launcher = join(root, 'bin/scry-dev')
@@ -91,7 +92,7 @@ const expected = {
 }
 
 describe('unified CLI wiring', () => {
-  beforeAll(async () => { await prepareElectronRuntimeRoot(root) }, 180_000)
+  useRuntimeFixture(root)
 
   it.each([
     ['wait', { status: 'failed' }, 1],

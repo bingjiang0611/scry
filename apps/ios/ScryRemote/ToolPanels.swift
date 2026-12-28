@@ -6,27 +6,91 @@ import RemoteTransport
 // scans, retries, or fills a gap with a zero.
 struct ToolPanelView: View {
   let kind: ToolKind
+  let panelHost: String
   @EnvironmentObject var model: AppModel
   @Environment(RemoteRunStore.self) var run
-  @Environment(ExecutionTargetCoordinator.self) var targets
   @State private var rangeDays = 7
   @State private var retrying = false
+  @State private var loadingTimedOut = false
+  @State private var loadGeneration = 0
+  @State private var timeoutTask: Task<Void, Never>?
+  @State private var timeoutScope: TimeoutScope?
+
+  private enum TimeoutScope {
+    case toolPanel
+    case providerDiscovery
+  }
 
   private var panel: G0Transport.ToolPanelPayload? {
     if case let .loaded(payload) = run.toolPanel { return payload }
     return nil
   }
 
+  // Paired != reachable: only a real reply can authorize showing loaded data.
+  private var hostUnverified: Bool { !run.hasConnection || run.reachable == false }
+
+  private var initialTimeoutScope: TimeoutScope? {
+    if case .loading = run.toolPanel { return .toolPanel }
+    if kind == .mcpTrust && defaultProviderId == nil {
+      if case .loading = run.providers { return .providerDiscovery }
+    }
+    return nil
+  }
+
+  private func cancelTimeout() {
+    loadGeneration += 1
+    timeoutTask?.cancel()
+    timeoutTask = nil
+    timeoutScope = nil
+    loadingTimedOut = false
+  }
+
+  private func scheduleTimeout(scope: TimeoutScope) {
+    cancelTimeout()
+    loadingTimedOut = false
+    timeoutScope = scope
+    let generation = loadGeneration
+    timeoutTask = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(12))
+      guard !Task.isCancelled, generation == loadGeneration else { return }
+      let isLoading: Bool = switch scope {
+      case .toolPanel:
+        if case .loading = run.toolPanel { true } else { false }
+      case .providerDiscovery:
+        kind == .mcpTrust && defaultProviderId == nil && {
+          if case .loading = run.providers { return true }
+          return false
+        }()
+      }
+      guard isLoading else {
+        timeoutScope = nil
+        return
+      }
+      loadingTimedOut = true
+      retrying = false
+      timeoutTask = nil
+    }
+  }
+
+  private func retryProviderDiscovery() {
+    cancelTimeout()
+    loadingTimedOut = false
+    retrying = true
+    run.loadProviders(force: true)
+    if case .loading = run.providers {
+      scheduleTimeout(scope: .providerDiscovery)
+    } else {
+      retrying = false
+    }
+  }
+
   var body: some View {
     VStack(spacing: 0) {
       RemoteHeader(title: kind.title, backAction: { model.goBack() }) {
-        if case .loading = run.toolPanel {
-          // The body's placeholder rows are this wait's one indicator; keep the slot.
-          Color.clear.frame(width: 44, height: 44)
-        } else {
-          PlainIcon(symbol: "arrow.clockwise", label: ConnectionCopy.toolRefresh) {
-            Task { await load() }
-          }
+        // Keep the refresh control real in every state, including loading and
+        // failure, so the user is never stuck on a dead transparent slot.
+        PlainIcon(symbol: "arrow.clockwise", label: ConnectionCopy.toolRefresh) {
+          Task { await load() }
         }
       }
       ScrollView {
@@ -35,12 +99,14 @@ struct ToolPanelView: View {
           if kind == .analytics { analyticsRange }
           if kind == .mcpTrust && defaultProviderId == nil {
             providerDiscoveryState
-          } else if retrying {
-            failedState
           } else {
             switch run.toolPanel {
             case .idle, .loading:
-              PlaceholderRows(label: ConnectionCopy.readingToolPanel, count: 5, rowHeight: 52, detail: true, horizontalPadding: 0)
+              if hostUnverified || loadingTimedOut {
+                failedState
+              } else {
+                PlaceholderRows(label: ConnectionCopy.readingToolPanel, count: 5, rowHeight: 52, detail: true, horizontalPadding: 0)
+              }
             case let .failed(reason):
               if reason == ConnectionCopy.panelUnsupported || reason == ConnectionCopy.toolMissingCapability {
                 EmptyState(title: reason, symbol: nil, size: .card)
@@ -68,6 +134,23 @@ struct ToolPanelView: View {
     }
     .background(Palette.main)
     .task(id: refreshKey) { await load() }
+    .onAppear {
+      // A preloaded panel can already be loading before this view appears.
+      if let scope = initialTimeoutScope { scheduleTimeout(scope: scope) }
+    }
+    .onDisappear { cancelTimeout() }
+    .onChange(of: run.providers) { _, state in
+      guard kind == .mcpTrust else { return }
+      if case .loading = state {
+        if defaultProviderId == nil && (timeoutScope == nil || timeoutScope == .providerDiscovery) {
+          scheduleTimeout(scope: .providerDiscovery)
+        }
+      } else if timeoutScope == .providerDiscovery {
+        cancelTimeout()
+        loadingTimedOut = false
+        retrying = false
+      }
+    }
   }
 
   private var failedState: some View {
@@ -77,32 +160,35 @@ struct ToolPanelView: View {
     case .mcpTrust: ConnectionCopy.mcpReadFailed
     }
     return EmptyState(title: title, detail: ConnectionCopy.toolReadFailedDetail(panelHost), symbol: "exclamationmark.triangle",
-                      action: .init(label: ConnectionCopy.readAgain, refresh: true, busy: retrying, perform: {
-      retrying = true
-      Task { await load(); retrying = false }
+                      action: .init(label: ConnectionCopy.readAgain, refresh: true, busy: retrying && !loadingTimedOut, perform: {
+      Task { retrying = true; await load(); retrying = false }
     })).frame(minHeight: 260)
+  }
+
+  private var providerReadFailure: some View {
+    EmptyState(title: ConnectionCopy.providersUnreadable, detail: ConnectionCopy.providersUnreadableDetail,
+               symbol: "exclamationmark.triangle", action: .init(label: ConnectionCopy.refreshProviders, refresh: true,
+               busy: retrying && !loadingTimedOut, perform: retryProviderDiscovery)).frame(minHeight: 260)
   }
 
   @ViewBuilder private var providerDiscoveryState: some View {
     switch run.providers {
     case .idle, .loading:
-      PlaceholderRows(label: ConnectionCopy.readingToolPanel, count: 5, rowHeight: 52, detail: true, horizontalPadding: 0)
+      if hostUnverified || loadingTimedOut { providerReadFailure }
+      else { PlaceholderRows(label: ConnectionCopy.readingToolPanel, count: 5, rowHeight: 52, detail: true, horizontalPadding: 0) }
     case .failed:
-      EmptyState(title: ConnectionCopy.providersUnreadable, detail: ConnectionCopy.providersUnreadableDetail,
-                 symbol: "exclamationmark.triangle", action: .init(label: ConnectionCopy.refreshProviders, refresh: true, perform: {
-        run.loadProviders(force: true)
-      })).frame(minHeight: 260)
+      providerReadFailure
     case .empty, .loaded:
       EmptyState(title: ConnectionCopy.toolNoProvider, detail: ConnectionCopy.noProvidersDetail, symbol: Symbol.agent,
-                 action: .init(label: ConnectionCopy.refreshProviders, refresh: true, perform: {
-        run.loadProviders(force: true)
-      })).frame(minHeight: 260)
+                 action: .init(label: ConnectionCopy.refreshProviders, refresh: true,
+                              busy: retrying && !loadingTimedOut, perform: retryProviderDiscovery)).frame(minHeight: 260)
     }
   }
 
   private var refreshKey: String { "\(kind.rawValue)-\(rangeDays)-\(kind == .mcpTrust ? defaultProviderId ?? "" : "")" }
 
   private func load() async {
+    scheduleTimeout(scope: .toolPanel)
     switch kind {
     case .analytics:
       await run.loadToolPanel(kind: .analytics, rangeDays: rangeDays)
@@ -110,11 +196,12 @@ struct ToolPanelView: View {
       await run.loadToolPanel(kind: .llmPerformance)
     case .mcpTrust:
       guard let providerId = defaultProviderId else {
-        if case .idle = run.providers { run.loadProviders() }
+        retryProviderDiscovery()
         return
       }
       await run.loadToolPanel(kind: .mcpTrust, providerId: providerId)
     }
+    if initialTimeoutScope == nil { cancelTimeout() }
   }
 
   private var defaultProviderId: String? {
@@ -133,12 +220,6 @@ struct ToolPanelView: View {
         Text(ConnectionCopy.panelStale).font(.system(size: 10)).foregroundStyle(Palette.warnText)
       }
     }
-  }
-
-  // The host chip the drawer shows is the label a reader recognises; the relay
-  // hostname is transport detail, not provenance the user can act on.
-  private var panelHost: String {
-    targets.aggregatesHosts ? targets.filterLabel : (targets.targetScopes.first?.label ?? ConnectionCopy.unconnected)
   }
 
   private var readStamp: String? {
@@ -199,7 +280,9 @@ struct ToolPanelView: View {
             .background(Palette.warn.opacity(0.12), in: Capsule())
         }
       }
-      Text(ConnectionCopy.analyticsCostNote).font(.system(size: 11)).foregroundStyle(Palette.dim2)
+      if let note = ConnectionCopy.analyticsCostNote(analytics.totals) {
+        Text(note).font(.system(size: 11)).foregroundStyle(Palette.dim2)
+      }
       Text("\(analytics.fromDay) – \(analytics.toDay) · \(analytics.totals.turns) 轮")
         .font(.system(size: 11)).foregroundStyle(Palette.dim2)
     }
@@ -208,16 +291,18 @@ struct ToolPanelView: View {
   }
 
   private func tokenGrid(_ totals: G0Transport.ToolPanelPayload.Totals) -> some View {
-    let values: [(String, Double?, Int)] = [
-      ("输入", totals.inputTokens, totals.tokenKnownRows),
-      ("输出", totals.outputTokens, totals.tokenKnownRows),
-      ("缓存读", totals.cacheReadTokens, totals.tokenKnownRows),
-      ("缓存写", totals.cacheWriteTokens, totals.tokenKnownRows),
-      ("推理", totals.reasoningTokens, totals.tokenKnownRows)
+    let values: [(String, Double?)] = [
+      ("输入", totals.inputTokens),
+      ("输出", totals.outputTokens),
+      ("缓存读", totals.cacheReadTokens),
+      ("缓存写", totals.cacheWriteTokens),
+      ("推理", totals.reasoningTokens)
     ]
     return VStack(alignment: .leading, spacing: 8) {
-      Text(ConnectionCopy.analyticsTokenCoverage).font(.system(size: 11, weight: .bold)).tracking(0.6)
+      Text(ConnectionCopy.analyticsTokenUsage).font(.system(size: 11, weight: .bold)).tracking(0.6)
         .foregroundStyle(Palette.dim)
+      Text(ConnectionCopy.analyticsTokenCoverage(totals.tokenKnownRows))
+        .font(.system(size: 12)).foregroundStyle(Palette.dim2)
       ForEach(Array(values.enumerated()), id: \.offset) { _, item in
         HStack {
           Text(item.0).font(.system(size: 13)).foregroundStyle(Palette.fg)
@@ -228,10 +313,17 @@ struct ToolPanelView: View {
             Text(ConnectionCopy.hostEvidenceMissing(item.0 + " Token"))
               .font(.system(size: 12)).foregroundStyle(Palette.dim2)
           }
-          Text("\(totals.tokenKnownRows)/\(totals.turns)")
-            .font(.system(size: 10)).foregroundStyle(Palette.dim2)
-            .lineLimit(1).minimumScaleFactor(0.8).frame(width: 64, alignment: .trailing)
         }
+      }
+    }
+  }
+
+  private func modelHeading(_ row: G0Transport.ToolPanelPayload.ModelRow) -> some View {
+    let labels = ConnectionCopy.analyticsModelLabels(row)
+    return VStack(alignment: .leading, spacing: 2) {
+      Text(labels.title).font(.system(size: 12)).foregroundStyle(Palette.fg).lineLimit(1)
+      if let detail = labels.detail {
+        Text(detail).font(.system(size: 10)).foregroundStyle(Palette.dim2).fixedSize(horizontal: false, vertical: true)
       }
     }
   }
@@ -243,8 +335,7 @@ struct ToolPanelView: View {
           .foregroundStyle(Palette.dim)
         ForEach(Array(analytics.byModel.enumerated()), id: \.offset) { _, row in
           HStack(spacing: 8) {
-            Text(modelLabel(row)).font(.system(size: 12)).foregroundStyle(Palette.fg).lineLimit(1)
-              .frame(width: 110, alignment: .leading)
+            modelHeading(row).frame(width: 124, alignment: .leading)
             GeometryReader { geo in
               if let cost = row.costUsd, cost > 0 {
                 RoundedRectangle(cornerRadius: 3)
@@ -252,7 +343,7 @@ struct ToolPanelView: View {
                   .frame(width: max(2, geo.size.width * (cost / maxCost)))
               }
             }.frame(height: 8).accessibilityHidden(true)
-            costText(row.costUsd)
+            costText(row.costUsd, approximate: row.approximate == true)
           }
         }
       }
@@ -262,11 +353,19 @@ struct ToolPanelView: View {
   @ViewBuilder private func byProvider(_ analytics: G0Transport.ToolPanelPayload.Analytics) -> some View {
     if !analytics.byProvider.isEmpty {
       VStack(alignment: .leading, spacing: 6) {
-        Text(ConnectionCopy.analyticsByProvider).font(.system(size: 11, weight: .bold)).tracking(0.6)
+        Text(ConnectionCopy.analyticsByProvider(analytics))
+          .font(.system(size: 11, weight: .bold)).tracking(0.6)
           .foregroundStyle(Palette.dim)
-        ForEach(analytics.byProvider, id: \.provider) { row in
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityAddTraits(.isHeader)
+        ForEach(analytics.byProvider, id: \.identityKey) { row in
           HStack {
-            Text(ConnectionCopy.providerLabel(row.provider)).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.fg)
+            VStack(alignment: .leading, spacing: 2) {
+              Text(ConnectionCopy.providerLabel(row.provider)).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.fg)
+              if let identity = rowIdentity(provider: row.provider, agent: row.agent, gateway: row.gateway) {
+                Text(identity).font(.system(size: 10)).foregroundStyle(Palette.dim2).lineLimit(1)
+              }
+            }
             Spacer()
             Text("\(row.turns) 轮").font(.system(size: 11)).foregroundStyle(Palette.dim2)
             costText(row.costUsd)
@@ -274,6 +373,13 @@ struct ToolPanelView: View {
         }
       }
     }
+  }
+
+  private func rowIdentity(provider: String, agent: String?, gateway: String?) -> String? {
+    var parts: [String] = []
+    if let agent = agent, agent != provider { parts.append(ConnectionCopy.providerLabel(agent)) }
+    if let gateway = gateway, gateway != provider, gateway != agent { parts.append(gateway) }
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
   }
 
   @ViewBuilder private func dailyChart(_ analytics: G0Transport.ToolPanelPayload.Analytics) -> some View {
@@ -317,14 +423,10 @@ struct ToolPanelView: View {
           .foregroundStyle(Palette.dim)
         ForEach(Array(analytics.byModel.enumerated()), id: \.offset) { _, row in
           HStack(spacing: 6) {
-            Text(modelLabel(row)).font(.system(size: 12)).foregroundStyle(Palette.fg)
-              .lineLimit(1)
-            if row.approximate == true {
-              Text(ConnectionCopy.analyticsApprox).font(.system(size: 10)).foregroundStyle(Palette.dim2)
-            }
+            modelHeading(row)
             Spacer(minLength: 4)
             Text("\(row.turns) 轮").font(.system(size: 10)).foregroundStyle(Palette.dim2)
-            costText(row.costUsd)
+            costText(row.costUsd, approximate: row.approximate == true)
           }
         }
         if analytics.byModelTruncated {
@@ -425,23 +527,23 @@ struct ToolPanelView: View {
     .accessibilityElement(children: .combine)
   }
 
-  // Mac rows are `provider ＋ model`; qoder's credits belong to the provider.
-  private func modelLabel(_ row: G0Transport.ToolPanelPayload.ModelRow) -> String {
-    row.provider == "qoder" ? ConnectionCopy.providerLabel("qoder") : (row.model ?? ConnectionCopy.unattributed)
-  }
-
   // A positive cost below a cent is not zero; the Mac prints `<$0.01` and so do we.
   private static func usd(_ value: Double) -> String {
     if value > 0 && value < 0.01 { return "<$0.01" }
     return usdFormatter.string(from: NSNumber(value: value)) ?? ""
   }
 
-  private func costText(_ costUsd: Double?) -> some View {
-    Text(costUsd.map(Self.usd) ?? ConnectionCopy.hostEvidenceMissing(ConnectionCopy.analyticsCost))
-      .font(.system(size: 11))
-      .foregroundStyle(costUsd == nil ? Palette.dim2 : Palette.dim)
-      .multilineTextAlignment(.trailing)
-      .frame(minWidth: 84, alignment: .trailing)
+  private func costText(_ costUsd: Double?, approximate: Bool = false) -> some View {
+    HStack(spacing: 3) {
+      if approximate {
+        Text(ConnectionCopy.analyticsApprox).font(.system(size: 10)).foregroundStyle(Palette.dim2)
+      }
+      Text(costUsd.map(Self.usd) ?? ConnectionCopy.hostEvidenceMissing(ConnectionCopy.analyticsCost))
+        .font(.system(size: 11))
+        .foregroundStyle(costUsd == nil ? Palette.dim2 : Palette.dim)
+        .multilineTextAlignment(.trailing)
+    }
+    .frame(minWidth: 84, alignment: .trailing)
   }
 
   private static let usdFormatter: NumberFormatter = {

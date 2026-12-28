@@ -10,6 +10,7 @@ import {
   retryEffect,
   runEffectWorkerPass,
   succeedEffect,
+  voidExpiredEffect,
   OUTBOX_LEASE_MS
 } from './effect-outbox'
 
@@ -150,17 +151,41 @@ it('fails an undecodable effect without blocking the queue', () => {
   })
 })
 
-it('skips expired effects and reports them as voided', () => {
+it('skips expired effects until their cancellation is confirmed, then voids them', () => {
   withSink((sink) => {
-    sink.handle.db
-      .prepare(
-        `INSERT INTO orch_outbox (effect_id, kind, policy, causation_seq, payload, state, expires_at, session_key)
-         VALUES ('expired', 'provider.run.start', 'process_bound', 1, '{"runId":"expired"}', 'pending', 50, NULL)`
-      )
-      .run()
-    expect(claimNextEffect({ db: sink.handle.db, owner: 'w', now: 100 }).effect).toBeUndefined()
-    const row = sink.handle.db.prepare('SELECT state, last_error FROM orch_outbox WHERE effect_id = ?').get('expired')
-    expect(row).toEqual({ state: 'voided', last_error: 'pending_expired' })
+    const db = sink.handle.db
+    db.prepare(
+      `INSERT INTO orch_outbox (effect_id, kind, policy, causation_seq, payload, state, expires_at, session_key)
+       VALUES ('expired', 'provider.run.start', 'process_bound', 1, '{"runId":"expired"}', 'pending', 50, NULL)`
+    ).run()
+    const claimed = claimNextEffect({ db, owner: 'w', now: 100 })
+    expect(claimed.effect).toBeUndefined()
+    expect(claimed.expired).toHaveLength(1)
+    expect(db.prepare('SELECT state, last_error FROM orch_outbox WHERE effect_id = ?').get('expired'))
+      .toEqual({ state: 'pending', last_error: null })
+    expect(voidExpiredEffect({ db, effectId: 'expired', now: 100 })).toBe(true)
+    expect(db.prepare('SELECT state, last_error FROM orch_outbox WHERE effect_id = ?').get('expired'))
+      .toEqual({ state: 'voided', last_error: 'pending_expired' })
+    expect(claimNextEffect({ db, owner: 'w', now: 100 }).expired).toEqual([])
+  })
+})
+
+it('F58: keeps an expired row pending until its run cancellation is confirmed', () => {
+  withSink((sink) => {
+    const db = sink.handle.db
+    db.prepare(
+      `INSERT INTO orch_outbox (effect_id, kind, policy, run_id, causation_seq, payload, state, expires_at, session_key)
+       VALUES ('expired', 'provider.run.start', 'process_bound', 'run-expired', 1, '{"runId":"run-expired"}', 'pending', 50, 'sess-a')`
+    ).run()
+    db.prepare(
+      `INSERT INTO orch_outbox (effect_id, kind, policy, run_id, causation_seq, payload, state, expires_at, session_key)
+       VALUES ('fresh', 'provider.run.start', 'process_bound', 'run-fresh', 2, '{"runId":"run-fresh"}', 'pending', NULL, 'sess-a')`
+    ).run()
+    const claimed = claimNextEffect({ db, owner: 'w', now: 100 })
+    expect(claimed.expired).toEqual([{ effectId: 'expired', runId: 'run-expired' }])
+    expect(claimed.effect?.effectId).toBe('fresh')
+    const row = db.prepare('SELECT state, last_error, completed_at FROM orch_outbox WHERE effect_id = ?').get('expired')
+    expect(row).toEqual({ state: 'pending', last_error: null, completed_at: null })
   })
 })
 
@@ -214,6 +239,63 @@ it('R6: reclaims a claimed effect whose lease expired and leaves a live lease al
     expect(reclaimed).toMatchObject({ effectId: 'e1', leaseOwner: 'worker-b', attempts: 2 })
     expect(db.prepare("SELECT last_error FROM orch_outbox WHERE effect_id = 'e1'").get())
       .toEqual({ last_error: 'lease_expired' })
+  })
+})
+
+// F58: a claim must reclaim expired leases before it lists expired rows, or a crashed claim that is
+// also past its TTL is released to pending after the expiry scan and then skipped by the claim itself.
+it('F58: reports a reclaimed lease that is already expired in the same claim without blocking queues', () => {
+  withSink((sink) => {
+    const db = sink.handle.db
+    db.prepare(
+      `INSERT INTO orch_outbox (effect_id, kind, policy, run_id, causation_seq, payload, state, expires_at,
+         session_key, attempts, lease_owner, claimed_at)
+       VALUES ('reclaimed-expired', 'provider.run.start', 'process_bound', 'run-reclaimed', 1,
+         '{"runId":"run-reclaimed"}', 'running', 50, 'sess-a', 1, 'dead-worker', 1000)`
+    ).run()
+    enqueue(sink, 'fresh-same-session', { sessionKey: 'sess-a', causationSeq: 2 })
+    enqueue(sink, 'fresh-other-session', { sessionKey: 'sess-b', causationSeq: 3 })
+
+    const claimed = claimNextEffect({ db, owner: 'worker-b', now: 1_000 + OUTBOX_LEASE_MS + 1 })
+    expect(claimed.expired).toEqual([{ effectId: 'reclaimed-expired', runId: 'run-reclaimed' }])
+    // The expired row neither blocks the next row of its session nor another session's queue.
+    expect(claimed.effect?.effectId).toBe('fresh-same-session')
+    expect(
+      db.prepare("SELECT state, last_error FROM orch_outbox WHERE effect_id = 'reclaimed-expired'").get()
+    ).toEqual({ state: 'pending', last_error: 'lease_expired' })
+    expect(claimNextEffect({ db, owner: 'worker-b', now: 1_000 + OUTBOX_LEASE_MS + 2 }).effect?.effectId)
+      .toBe('fresh-other-session')
+    expect(voidExpiredEffect({ db, effectId: 'reclaimed-expired', now: 1_000 + OUTBOX_LEASE_MS + 3 })).toBe(true)
+    expect(
+      db.prepare("SELECT state, last_error FROM orch_outbox WHERE effect_id = 'reclaimed-expired'").get()
+    ).toEqual({ state: 'voided', last_error: 'pending_expired' })
+  })
+})
+
+it('F58: a worker pass cancels a lone reclaimed-expired row without waiting for another task', () => {
+  withSink((sink) => {
+    const db = sink.handle.db
+    db.prepare(
+      `INSERT INTO orch_outbox (effect_id, kind, policy, run_id, causation_seq, payload, state, expires_at,
+         session_key, attempts, lease_owner, claimed_at)
+       VALUES ('lone-reclaimed-expired', 'provider.run.start', 'process_bound', 'run-lone', 1,
+         '{"runId":"run-lone"}', 'running', 50, 'sess-a', 1, 'dead-worker', 1000)`
+    ).run()
+    const executed: string[] = []
+    const report = runEffectWorkerPass({
+      db,
+      owner: 'worker-b',
+      now: () => 1_000 + OUTBOX_LEASE_MS + 1,
+      execute: (effect) => {
+        executed.push(effect.effectId)
+        return 'done'
+      }
+    })
+    expect(executed).toEqual([])
+    expect(report.claimed).toBe(0)
+    expect(
+      db.prepare("SELECT state, last_error FROM orch_outbox WHERE effect_id = 'lone-reclaimed-expired'").get()
+    ).toEqual({ state: 'voided', last_error: 'pending_expired' })
   })
 })
 

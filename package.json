@@ -96,6 +96,7 @@
     "@peculiar/x509": "2.0.0",
     "@qoder-ai/qoder-agent-sdk": "1.0.62",
     "better-sqlite3": "^12.11.1",
+    "croner": "11.2.0",
     "node-pty": "^1.1.0",
     "qrcode": "^1.5.4",
     "reflect-metadata": "0.2.2",

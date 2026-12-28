@@ -23,6 +23,9 @@ import { createRemoteHistoryHandlers } from '../main/bootstrap/remote-history'
 import { resolveRemoteRelay } from '../main/bootstrap/remote-relay'
 import { createRunPipeline } from '../host-runtime/create-run-pipeline'
 import { createHostRuntime } from '../host-runtime/host-runtime'
+import { FleetTransport } from './fleet-transport'
+import { FLEET_INBOUND_OP } from '../main/remote/fleet-inbound-seam'
+import type { AuthenticatedRemoteRoute } from '../main/remote/authenticated-remote-route'
 import { remoteLanConfig } from '../main/remote/remote-lan-config'
 import type { RemoteHostService } from '../main/remote/remote-host-service'
 import { RunOutputWorkerStore } from '../main/remote/run-output-worker'
@@ -35,6 +38,7 @@ import { bridgedWorkbenchShellInputs, createDaemonHintChannel, createDaemonRemot
 import { authoritySubscribeDeps, createAuthorityDetailReader } from './orchestration-authority-subscribe'
 import { createDaemonCatalogScans } from './orchestration-catalog-scan'
 import { createOrchestrationCatalogAccess } from './orchestration-catalog-access'
+import { resumeDelegationDraftCleanup } from './session-delegation'
 import { attachHostProcessOrchestration, disposeProviderRegistryBounded } from './host-process-dispose'
 import { createDaemonInjection } from './mcp/injection-service'
 import { sessionAuthorityFrom } from './mcp/session-messaging-wiring'
@@ -49,6 +53,15 @@ import { buildIdentity } from '../shared/build-identity'
 import { HostMetricsSampler, createHostMetricsSources } from './host-metrics'
 import { rememberPiCatalogPrices } from '../main/db-model-prices'
 import { createSessionMessagingAdmin } from './session-messaging-admin'
+import { createDaemonToolPanels } from './tool-panels'
+import { createFleetRemoteRoute } from './fleet-remote'
+import { createProjectChat } from './project-chat'
+import { projectCoordinatorNote } from './project-chat-tasks'
+import { createFleetPush } from './fleet-push'
+import type { FleetHostContext, FleetHostRuntime, FleetHostRuntimeFactory } from './fleet-host'
+import { createFleetHostAdapter, type FleetHostAdapter, type FleetHostTransport } from './fleet-host-adapter'
+import type { FleetPortFactory } from '../shared/fleet-host'
+import { createDelegateTargetResolver } from './delegate-target'
 
 export type { DaemonHostProcess, DaemonHostProcessOptions } from './host-process-types'
 
@@ -64,6 +77,9 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   let startupManagedRecovery: Promise<void> = Promise.resolve()
   let pipeline!: ReturnType<typeof createRunPipeline>
   let remoteHostService: RemoteHostService | null = null
+  let fleetTransport: FleetTransport | undefined
+  let fleetRuntime: FleetHostRuntime | undefined
+  let fleetAdapter: FleetHostAdapter | undefined
   const networkEnv = remoteNetworkEnv(process.env)
   const enabled = remoteHostEnabled(networkEnv.SCRY_REMOTE_HOST, options.isPackaged)
   const remoteHost = () => enabled ? remoteHostService : null
@@ -90,10 +106,48 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   })
   const pi = createPiProfileRuntime({ userDataDir: options.userDataDir })
   let userDataAuthority: EventSink | undefined
+  // Delegate authorization stays exact: known project roots, the cwd of every cataloged session
+  // (a remote run in a project descendant is already its own catalog row), and prepared worktrees.
+  // resolveRemoteProjectDirectory would widen local sessions to arbitrary project descendants.
+  const authorizeDelegateWorkspace = (cwd: string): string => workspace.resolveKnownProjectDirectory(cwd)
+  const resolveDelegateTarget = createDelegateTargetResolver({
+    sink: () => {
+      if (!userDataAuthority) throw new Error('orchestration_unavailable')
+      return userDataAuthority
+    },
+    registry: () => providers.providerRegistry,
+    profiles: { resolve: pi.resolveDelegateProfile },
+    controls: (context) => session.withProviderOperation(
+      context.providerId,
+      () => providers.providerRegistry.runControls(context),
+      context.agentProfileId
+    ),
+    authorizeWorkspace: authorizeDelegateWorkspace
+  })
   const injection = await createDaemonInjection(
-    sessionAuthorityFrom({ pump: () => remoteHostService?.controller.pump(), orchestration: () => orchestrationAuthority, runs: () => pipeline.runs, requestRunStop: (runId) => requestRunStop(runId) }),
+    sessionAuthorityFrom({
+      pump: () => remoteHostService?.controller.pump(),
+      orchestration: () => orchestrationAuthority,
+      runs: () => pipeline.runs,
+      requestRunStop: (runId) => requestRunStop(runId),
+      conversationStore: () => catalog.conversationStore(),
+      resolveDelegateTarget
+    }),
     options.userDataDir,
-    log
+    log,
+    {
+      fleetPortForCaller: (caller) => fleetAdapter?.runtime.mcpPort({ caller }),
+      notifyFromRun: async (runId, summary) => {
+        if (!fleetAdapter) return null
+        const caller = injection.resolveFleetCaller?.(runId)
+        if (!caller) return null
+        return await fleetAdapter.runtime.notifyFromRun(caller, {
+          body: summary.body,
+          ...(summary.title !== undefined ? { title: summary.title } : {}),
+          ...(summary.severity !== undefined ? { severity: summary.severity } : {})
+        })
+      }
+    }
   )
   const providers = createDaemonProviderRuntime({
     homeDir: workspace.homeDir,
@@ -104,6 +158,8 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     isPackaged: options.isPackaged,
     listPiProfiles: pi.listPiProfiles,
     resolvePiProfile: pi.resolvePiProfile,
+    listRotomProfiles: pi.listRotomProfiles,
+    resolveRotomProfile: pi.resolveRotomProfile,
     authority: () => userDataAuthority,
     injection
   })
@@ -128,6 +184,8 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       return forkOperations.forkManagedConversation(input)
     },
     startAppRun: routeMessageStart((request, managedConversation) => conversationSend.startAppRun(request, { managedConversation })),
+    projectCoordinator: (rootId, cwd, ledgerRunId) =>
+      userDataAuthority ? projectCoordinatorNote(userDataAuthority, rootId, cwd, ledgerRunId) : undefined,
     homeDir: workspace.homeDir,
     resolveKnownProjectDirectory: workspace.resolveKnownProjectDirectory,
     projection: catalogProjection,
@@ -243,7 +301,17 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   await startupManagedRecovery
 
   const sessionLinks: DaemonSessionLinks = {
-    deleteNativeProjection: catalogProjection.deleteNative, deleteConversationProjection: catalogProjection.deleteConversation
+    deleteNativeProjection: catalogProjection.deleteNative, deleteConversationProjection: catalogProjection.deleteConversation,
+    resumeDelegationDraftCleanup: async () => {
+      const sink = orchestrationAuthority?.sink
+      if (!sink) return 0
+      try {
+        return (await resumeDelegationDraftCleanup(sink, { conversationStore: catalog.conversationStore })).cleaned
+      } catch (error) {
+        log(`daemon.delegation-draft-cleanup-failed ${error instanceof Error ? error.message : String(error)}`)
+        return 0
+      }
+    }
   }
   const targetBridge = createAppExecutionTargetBridge({
     isPrimaryAppPeer: (fingerprint) => remoteHostService?.authority.isPrimaryAppLocalGrant(fingerprint) ?? false,
@@ -291,6 +359,40 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     activeRuns: () => ({ active: pipeline.runs.activeStates().length, queued: null })
   }))
   const listHostAdminNotices = isHostCliExperimentalEnabled(process.env) ? () => hostAdmin.recentNotices() : undefined
+  // The authority is attached below; every use reads it lazily. One push service
+  // serves the remote routes, revocation cleanup and the injected fleet runtime.
+  const authorizesDevice = (peer: string): boolean =>
+    remoteHostService?.authority.authorizesCertificate(peer, 'network') === true
+  const projectChat = createProjectChat({
+    catalog, workspace, sink: authority.sink,
+    userDataDir: options.userDataDir,
+    authorize: peer => authorizesDevice(peer) && remoteHostService?.authority.grantScope(peer) === 'remote'
+  })
+  authority.hooks.assertProjectChatTarget = projectChat.assertTarget
+  const fleetPush = createFleetPush({
+    stateDirectory: remoteStateDirectory,
+    authorizesDevice,
+    log
+  })
+  const fleetPorts: FleetPortFactory = (caller) => fleetRuntime?.ports(caller)
+  const fleetRoute = createFleetRemoteRoute({
+    authorize: (peer) => {
+      const pairing = remoteHostService?.authority
+      if (!pairing || !pairing.authorizesCertificate(peer, 'network')) return undefined
+      return pairing.grantScope(peer) === 'remote' ? 'remote' : undefined
+    },
+    fleet: fleetPorts
+  })
+  // Machine-to-machine fleetPeer op; distinct from the iPhone `fleet` op and `fleetPush`.
+  const fleetPeerRoute: AuthenticatedRemoteRoute = {
+    op: FLEET_INBOUND_OP,
+    available: () => fleetTransport?.remoteRoute !== undefined,
+    handle: async (peer, request) => {
+      const route = fleetTransport?.remoteRoute
+      return route ? await route.handle(peer, request) : { error: 'fleet_unavailable' }
+    }
+  }
+  const remoteRoutes: AuthenticatedRemoteRoute[] = [fleetRoute, fleetPush.remoteRoute, fleetPeerRoute, ...projectChat.routes]
   const service = await createHostRuntime({
     runtime,
     stateDirectory: remoteStateDirectory,
@@ -301,7 +403,17 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     shellEnvironment: warmShellEnv,
     ...bridgedWorkbenchShellInputs(targetBridge.shellOps),
     historyHandlers: createRemoteHistoryHandlers(runtime, options.userDataDir),
-    toolPanels: undefined,
+    toolPanels: createDaemonToolPanels({
+      userDataDir: options.userDataDir,
+      providerRegistry: providers.providerRegistry,
+      withProviderOperation: session.withProviderOperation,
+      profileIds: async (provider) =>
+        (await (provider === 'pi' ? pi.listPiProfiles() : pi.listRotomProfiles())).map((profile) => profile.id),
+      activeRuns: () => pipeline.runs.activeStates(),
+      homeDir: workspace.homeDir,
+      currentCwd: () => currentCwd,
+      remoteProjectRoots: workspace.remoteProjectRoots
+    }),
     managedLaunches: conversationSend.launches,
     messageLaunch: messageLaunch(authority.sink, catalog.conversationService,
       id => publishData({ kind: 'conversation_changed', conversationId: id })),
@@ -310,8 +422,14 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     ...(listHostAdminNotices ? { listHostAdminNotices } : {}),
     readHostMetrics: () => hostMetrics.read('remote'),
     rewindThread: rewind.rewindThread,
+    remoteRoutes,
+    onPeerRevoked: async (peer) => {
+      fleetPush.revokePeer(peer)
+      await fleetRuntime?.onPeerRevoked?.(peer)
+    },
     localEndpoint: daemonLocalEndpoint({
       catalog, workspace, providers, pi, session, history, historyChannels, conversationSend, publishHint, terminal,
+      projectChat: projectChat.open,
       runs: () => pipeline.runs,
       requestRunStop,
       forkSessionWithAuthority: (request) => forkOperations!.forkSessionWithAuthority(request),
@@ -327,6 +445,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       isPackaged: options.isPackaged,
       sourceControl, checkpoints, providerDiscovery,
       orchestrationReader: () => userDataAuthority,
+      runAdmission: () => orchestrationAuthority,
       steerQueuedRun: createQueuedSteer({
         sink: () => userDataAuthority,
         // A steer has to find the live run through the intent id and the trace id.
@@ -341,7 +460,8 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       links: sessionLinks,
       orchestrationStatus: () => authority.status(),
       hostMetrics: () => hostMetrics.read('local'),
-      sessionMessaging: createSessionMessagingAdmin({ sink: () => orchestrationAuthority?.sink, releaseSession: injection.releaseSession, log }),
+      fleet: fleetPorts,
+      sessionMessaging: createSessionMessagingAdmin({ authority: () => orchestrationAuthority, releaseSession: injection.releaseSession, log }),
       subscribe: authority.createSubscribeHandler({
         ...authoritySubscribeDeps(() => remoteHostService!, workspace.remoteProjectRoots),
         remoteHostNotices: listHostAdminNotices,
@@ -361,9 +481,89 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     ))
   })
   remoteHostService = service
+  // Open the machine-to-machine transport after the authority exists; it stays
+  // local (no sockets) until the host network listener is enabled and started.
+  try {
+    fleetTransport = await FleetTransport.open({
+      stateDirectory: join(options.daemonStateDirectory, 'fleet'),
+      localId: options.fleetMachineId ?? service.hostId,
+      label: options.gatewayLabel ?? 'Scry daemon',
+      host: { authority: service.authority, hostId: service.hostId, anchorSHA256: service.anchorSHA256 },
+      log
+    })
+  } catch (error) {
+    fleetTransport = undefined
+    log(`fleet.unavailable reason=${String((error as Error).message ?? error).slice(0, 120)}`)
+  }
+  // The runtime owns scheduling, sessions and ports; the adapter binds it to the
+  // host's existing registry, authority and push seams. Injected factories stay
+  // available for tests and alternative hosts.
+  function createDefaultFleetRuntime(context: FleetHostContext): FleetHostRuntime {
+    const transport = fleetTransport
+    if (!transport) throw new Error('fleet_transport_unavailable')
+    const adapter = createFleetHostAdapter({
+      daemonStateDirectory: options.daemonStateDirectory,
+      transport: enabled ? transport : gateFleetTransport(transport),
+      ...(options.fleetMachineId ? { localId: options.fleetMachineId } : {}),
+      localName: options.gatewayLabel ?? 'Scry daemon',
+      orchestration: authority,
+      runs: pipeline.runs,
+      requestRunStop: (runId) => requestRunStop(runId),
+      pump: () => remoteHostService?.controller.pump(),
+      hostMetrics,
+      providerRegistry: providers.providerRegistry,
+      withProviderOperation: session.withProviderOperation,
+      workspace: {
+        knownProjectDirectories: () => workspace.knownProjectDirectories(),
+        resolveKnownProjectDirectory: (cwd) => workspace.resolveKnownProjectDirectory(cwd),
+        resolveRemoteProjectDirectory: (cwd) => workspace.resolveRemoteProjectDirectory(cwd)
+      },
+      deviceAuthority: () => service.authority,
+      publishHint: (hint) => publishHint(hint),
+      fleetPush: context.fleetPush,
+      onError: (error, contextLabel) => log(`fleet.runtime_error context=${contextLabel} error=${String((error as Error)?.message ?? error).slice(0, 120)}`)
+    })
+    fleetAdapter = adapter
+    return {
+      ports: (caller) => {
+        if (caller.surface === 'desktop' && caller.scope === 'local') return adapter.runtime.desktopPort
+        if (caller.surface === 'iphone' && caller.scope === 'remote' && caller.peer) {
+          return adapter.runtime.iphonePort({ deviceId: caller.peer })
+        }
+        return undefined
+      },
+      start: () => adapter.start(),
+      dispose: () => adapter.dispose()
+    }
+  }
+  const fleetFactory: FleetHostRuntimeFactory | undefined = options.fleet ??
+    (fleetTransport ? createDefaultFleetRuntime : undefined)
+  if (fleetFactory) {
+    try {
+      fleetRuntime = fleetFactory({
+        outlet: { publish: (notification) => publishHint({ kind: 'fleetNotification', notification }) },
+        stateDirectory: join(options.daemonStateDirectory, 'fleet'),
+        log,
+        authorizesDevice,
+        fleetPush
+      })
+      remoteRoutes.push(...(fleetRuntime?.remoteRoutes ?? []))
+    } catch (error) {
+      await service.dispose().catch(() => undefined)
+      remoteHostService = null
+      throw error
+    }
+  }
   // The local socket shares the controller. Only start() binds network
   // listeners, including SSH ports saved by a previously enabled host.
   if (enabled) await service.start()
+  // Begin bounded peer dials before recovery inspects availability. Local-only hosts never dial.
+  if (enabled && fleetTransport) {
+    try { await fleetTransport.start() } catch (error) { log(`fleet.transport_start_failed reason=${String((error as Error)?.message ?? error).slice(0, 120)}`) }
+  }
+  if (fleetRuntime?.start) {
+    try { await fleetRuntime.start() } catch (error) { log(`fleet.start_failed reason=${String((error as Error)?.message ?? error).slice(0, 120)}`) }
+  }
   const identity = buildIdentity(options.appVersion)
   authority.startImport()
   void authority.importComplete.then(() => {
@@ -379,6 +579,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     activeRuns: () => pipeline.runs.unsettledStates().length,
     hostAdmin,
     remoteHost,
+    fleet: () => fleetTransport,
     orchestrationStatus: () => authority.status(),
     log
   })
@@ -392,6 +593,8 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     hostAdmin,
     providerOperationGate: session.providerOperationGate,
     orchestrationAuthority: authority,
+    fleetPush,
+    ...(fleetTransport ? { fleet: fleetTransport } : {}),
     dispose: async () => {
       if (disposed) return
       disposed = true
@@ -404,11 +607,25 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       await enrollSocket.close()
       await channel.close()
       await localHost.close()
+      try { await fleetRuntime?.dispose?.() } catch (error) { log(`fleet.dispose_failed error=${String((error as Error)?.message ?? error).slice(0, 120)}`) }
+      try { fleetTransport?.close() } catch (error) { log(`fleet.transport_close_failed error=${String((error as Error)?.message ?? error).slice(0, 120)}`) }
       await service.dispose()
       await injection.shutdown()
       await authority.close()
       await providers.providerSessions.closeAll()
       await disposeProviderRegistryBounded(providers.providerRegistry, options.providerDisposeTimeoutMs ?? 5_000, log)
     }
+  }
+}
+
+/** Keeps single-machine scheduling local when the remote host is disabled. */
+function gateFleetTransport(transport: FleetTransport): FleetHostTransport {
+  return {
+    localId: transport.localId,
+    peers: () => [],
+    call: () => Promise.reject(Object.assign(new Error('remote_host_disabled'), { code: 'remote_host_disabled' })),
+    handle: (handler) => transport.handle(handler),
+    close: () => undefined,
+    status: () => ({ peers: transport.status().peers })
   }
 }

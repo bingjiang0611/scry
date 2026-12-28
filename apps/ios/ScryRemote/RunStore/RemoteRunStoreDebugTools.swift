@@ -103,11 +103,14 @@ extension RemoteRunStore {
       shouldIncludeCompletedTurn("old", currentRunId: "old", archived: false)
   }
 
-  nonisolated static func selfTestFollowUpIdentity() -> Bool {
+  static func selfTestFollowUpIdentity() -> Bool {
+    let store = RemoteRunStore(stateDirectory: nil)
     let opened = SessionIdentity.opened(providerId: "codex", cwd: "/repo", externalSessionId: "original")
-    let kept = followUpIdentity(current: opened, providerId: "codex", cwd: "/repo", originalResume: "latest")
-    let replaced = followUpIdentity(current: opened, providerId: "qoder", cwd: "/repo", originalResume: "qoder")
-    return kept == opened && replaced.externalSessionId == "qoder" && replaced != opened
+    let other = SessionIdentity.opened(providerId: "qoder", cwd: "/repo", externalSessionId: "qoder")
+    store.activeSessionIdentity = opened
+    store.liveExternalSessionId = "latest"
+    return store.composerIdentity(for: opened) == opened.bound(to: "latest") &&
+      store.activeSessionIdentity == opened && store.composerIdentity(for: other) == other
   }
 }
 #endif

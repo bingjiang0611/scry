@@ -39,6 +39,8 @@ function fixture() {
   git('config', 'user.name', 'Scry test')
   git('config', 'user.email', 'scry@example.invalid')
   git('config', 'core.hooksPath', '/dev/null')
+  // A detached maintenance process can recreate objects/info/packs while the fixture is being removed.
+  git('config', 'maintenance.autoDetach', 'false')
   write('README.md', 'base\n')
   write('docs/guide.md', 'base\n')
   write('src/main.ts', 'base\n')

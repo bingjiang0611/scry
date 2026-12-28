@@ -72,7 +72,7 @@ export interface ChatViewProps {
   /** C4: the restart offer for this session and the press that continues it once. */
   restartContinue?: import('../../hooks/useHostQueue').RestartContinueState
   sessionEvidenceGap?: { status: 'unavailable' | 'empty' | 'error'; detail: string; title?: string; retry?: () => void; retrying?: boolean } | null
-  emptyState?: { title: string; detail: string; status?: 'new-side-chat' | 'pending-first-send' } | null
+  emptyState?: { title: string; detail: string; status?: 'new-side-chat' | 'pending-first-send' | 'project-main' } | null
   busy: boolean
   queueWhileBusy?: boolean
   draftAttachments: DraftAttachment[]

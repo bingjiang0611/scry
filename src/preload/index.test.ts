@@ -32,6 +32,7 @@ import { invokeChannels } from './preload-channels.fixture'
 
 
 const desktopChannels = {
+  projectChat: 'desktopRemote:projectChat', projectHistory: 'desktopRemote:projectHistory',
   list: 'desktopRemote:list', pair: 'desktopRemote:pair', finishPairing: 'desktopRemote:finishPairing',
   updateSsh: 'desktopRemote:updateSsh', connect: 'desktopRemote:connect', disconnect: 'desktopRemote:disconnect', forget: 'desktopRemote:forget',
   catalog: 'desktopRemote:catalog', setViewedSession: 'desktopRemote:setViewedSession', providerControls: 'desktopRemote:providerControls', commands: 'desktopRemote:commands', workspaceChoices: 'desktopRemote:workspaceChoices', validateWorkspaceBranch: 'desktopRemote:validateWorkspaceBranch', projectAction: 'desktopRemote:projectAction', sessionAction: 'desktopRemote:sessionAction', directories: 'desktopRemote:directories', selectDirectory: 'desktopRemote:selectDirectory', history: 'desktopRemote:history', trace: 'desktopRemote:trace', traceDelta: 'desktopRemote:traceDelta',
@@ -83,6 +84,7 @@ describe('preload IPC boundary', () => {
       'desktopRemote',
       'sourceControl',
       'dingtalk',
+      'fleet',
       'workspaceSelection',
       'conversations',
       'runTraces',
@@ -99,6 +101,14 @@ describe('preload IPC boundary', () => {
       expect(electron.invoke, method).toHaveBeenCalledTimes(1)
       expect(electron.invoke.mock.calls[0]?.[0], method).toBe(channel)
     }
+  })
+
+  it('exposes only the fleet request port on a fixed channel', async () => {
+    expect(Object.keys(api.fleet)).toEqual(['request'])
+    electron.invoke.mockClear()
+    const request = { op: 'machine.list' } as const
+    await api.fleet.request(request)
+    expect(electron.invoke).toHaveBeenCalledExactlyOnceWith('fleet:request', request)
   })
 
   it('exposes only fixed source-control business operations and forwards one typed request', async () => {
@@ -203,6 +213,11 @@ describe('preload IPC boundary', () => {
       expect(electron.invoke.mock.calls[0]?.[0], method).toBe(channel)
     }
     const context = { providerId: 'codex', cwd: '/remote', externalSessionId: 'native-session' }
+    const project = { cwd: '/remote', rootId: 'managed-root', conversationId: 'child', before: 20 }
+    await api.desktopRemote.projectChat('host', { cwd: project.cwd })
+    expect(electron.invoke).toHaveBeenLastCalledWith('desktopRemote:projectChat', 'host', { cwd: '/remote' })
+    await api.desktopRemote.projectHistory('host', project)
+    expect(electron.invoke).toHaveBeenLastCalledWith('desktopRemote:projectHistory', 'host', project)
     await api.desktopRemote.trace('host', context, 'canonical-run')
     expect(electron.invoke).toHaveBeenLastCalledWith('desktopRemote:trace', 'host', context, 'canonical-run', undefined)
     await api.desktopRemote.history('host', context, 2, 'snapshot', 'd6:3')

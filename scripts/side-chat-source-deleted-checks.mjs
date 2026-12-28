@@ -1,5 +1,5 @@
 import { json, sideChatDriver } from './side-chat-driving.mjs'
-import { clickConversationAction } from './conversation-row-actions.mjs'
+import { archiveAndOpenConversation } from './conversation-row-actions.mjs'
 
 /** Enough completed turns for a real frozen prefix, well inside the readerless budget. */
 const PARENT_TURNS = 3
@@ -73,8 +73,7 @@ export async function exerciseSideChatSourceDeleted({ cdp, evaluate, check, ipcC
     }
     throw new Error(`Timed out: ${label}`)
   }
-  await clickConversationAction({ cdp, evaluate, wait: waitForAction, click }, parentId, 'archive')
-  await wait(`document.querySelector('#main-pane [aria-label="删除统一对话"]') != null`, 15000)
+  await archiveAndOpenConversation({ cdp, evaluate, wait: waitForAction, click }, parentId)
   await click('#main-pane [aria-label="删除统一对话"]')
   await wait(`document.querySelector('.unified-delete') != null`, 15000)
   await wait(`document.querySelector('.unified-delete li') != null`, 15000)

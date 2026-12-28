@@ -103,6 +103,41 @@ describe('transcript archive mirror', () => {
     })])
   })
 
+  it('discovers a persisted Rotom turn archive without relabeling it as Pi', async () => {
+    const userDataDir = join(tempRoot(), 'userData')
+    const cwd = '/repo'
+    const sessionId = 'rotom-native-session'
+    expect(upsertTraceArchiveTurn({
+      cwd, sessionId, providerId: 'rotom', runtimeProvider: 'pi_rpc', userDataDir,
+      turn: { runId: 'run-rotom', userText: 'Rotom task', items: [], done: true }
+    })).toBe(true)
+    await expect(discoverTraceArchiveSessionsAsync(userDataDir)).resolves.toEqual([
+      expect.objectContaining({ cwd, sessionId, providerId: 'rotom', runtimeProvider: 'pi_rpc', runId: 'run-rotom' })
+    ])
+  })
+
+  it('keeps runtime-only Pi RPC events in an explicitly identified Rotom archive', async () => {
+    const args = { cwd: '/repo', sessionId: 'same-id', providerId: 'rotom' as const, userDataDir: tempRoot() }
+    const item = {
+      id: 'e1', runId: 'turn', ts: '2026-01-01T00:00:00Z', kind: 'model' as const, stage: 'text',
+      runtimeProvider: 'pi_rpc' as const, text: 'answer'
+    }
+    const turn = { runId: 'turn', userText: 'question', items: [item], done: true }
+    expect(upsertTraceArchiveTurn({ ...args, runtimeProvider: 'pi_rpc', turn })).toBe(true)
+    const stored = readTraceArchive(args)!
+    expect(stored).toMatchObject({ providerId: 'rotom', turns: [{ items: [item] }] })
+    await expect(readTraceArchiveAsync(args)).resolves.toMatchObject({ providerId: 'rotom', turns: [{ items: [item] }] })
+    const path = traceArchiveTurnPath(args.userDataDir, args.cwd, args.sessionId, args.providerId, turn)
+    for (const invalid of [
+      { ...stored, providerId: undefined },
+      { ...stored, turns: [{ ...stored.turns[0], items: [{ ...item, providerId: 'pi' }] }] }
+    ]) {
+      writeFileSync(path, JSON.stringify(invalid))
+      expect(readTraceArchive(args)).toBeNull()
+      await expect(readTraceArchiveAsync(args)).resolves.toBeNull()
+    }
+  })
+
   it('聚合读取预算耗尽时停下来，并把结果标为不完整而不写回缓存', async () => {
     const userDataDir = tempRoot()
     const args = { cwd: '/repo', providerId: 'qoder' as const, runtimeProvider: 'qoder_cli' as const, userDataDir }

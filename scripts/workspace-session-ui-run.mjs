@@ -22,13 +22,22 @@ export async function sendWorkspacePrompt({ inputs, type, click, cdp, evaluate, 
   // Workspace preparation and conversation creation both need a live renderer before dispatch.
   const input = await wait(() => inputs().length > count && inputs()[count], 'one Provider invocation')
   if (pauseUntilRecorded) {
-    // The pause command is acknowledged before the next statement actually pauses.
-    let paused = false
-    const unsubscribe = cdp.on(event => { if (event.method === 'Debugger.paused') paused = true })
+    // Debugger.pause needs another JS statement, which an idle renderer may never run.
+    // Schedule our own breakpoint so Runtime.evaluate can return before the pause.
+    let paused
+    const unsubscribe = cdp.on(({ method, params }) => {
+      if (method === 'Debugger.paused') paused = params.callFrames[0]
+      if (method === 'Debugger.resumed') paused = undefined
+    })
     try {
-      await cdp.send('Debugger.pause')
-      await wait(() => paused, 'renderer paused after Provider dispatch')
+      const scheduled = await cdp.send('Runtime.evaluate', {
+        expression: 'setTimeout(function pauseWorkspaceRenderer() { debugger }, 0)'
+      })
+      assert.equal(scheduled.exceptionDetails, undefined)
+      const frame = await wait(() => paused, 'renderer paused after Provider dispatch')
+      assert.equal(frame.functionName, 'pauseWorkspaceRenderer')
       await record(input.cwd, input.runId)
+      assert.equal(paused, frame, 'renderer resumed while checking the App run row')
     } finally {
       unsubscribe()
       if (paused) await cdp.send('Debugger.resume')

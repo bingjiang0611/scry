@@ -1,6 +1,16 @@
 {
   "schema": 1,
   "ops": {
+    "fleetDesktop": {
+      "path": "compose",
+      "request": "FleetRequest（parseFleetRequest 严格白名单校验）",
+      "response": "FleetResult（注入 FleetPort 的返回值）",
+      "authorize": "仅本机 desktop renderer；daemon 重验请求与配对 scope，并交给已授权 FleetPort 决定",
+      "why": "Fleet 管理状态和机器调用由 daemon 持有；远程 iPhone 使用独立认证路由 op fleet，不经过此本地通道",
+      "scopes": [
+        "local"
+      ]
+    },
     "backgroundWork": {
       "path": "controls",
       "request": "{ op:'backgroundWork', method:'activeBackgroundWork', args: [] }",
@@ -284,9 +294,9 @@
     "restartNote": {
       "path": "controls",
       "request": "{ op:'restartNote', method:'restartNote', args:[{ sessionId, providerId?, agentProfileId?, cwd? }] } | { op:'restartNote', method:'continueAfterRestart', args:[...same] }",
-      "response": "restartNote：该会话是否还有重启取消的后台任务待续做（未解析的会话报 resolved:false）；continueAfterRestart：提交一次 agent 轮次的结果或拒绝原因",
-      "authorize": "本机 grant；只读问询不写状态，继续只消耗宿主自己的重启提示，一次",
-      "why": "C4 重启提示的证据在宿主事件库，提交与派发也只能由宿主做",
+      "response": "restartNote 返回 resolved、pending 和可选 canContinue。仅 canContinue 为真时提供继续操作。continueAfterRestart 返回受理结果或拒绝原因",
+      "authorize": "本机 grant。只读问询不写状态。点击继续时重验来源运行、会话、目录和权限，在受理事务中消费提示一次",
+      "why": "宿主用运行记录和归档核对后台任务的状态，结果未知时不自动重发",
       "scopes": [
         "local"
       ]

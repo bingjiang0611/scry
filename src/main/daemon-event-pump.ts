@@ -1,5 +1,6 @@
 import type { SessionAttentionSnapshot } from '../shared/session-attention'
 import type { HostAdminNotice } from '../shared/host-admin'
+import type { FleetNotification } from '../shared/fleet'
 import type { SubscribeEventItem, SubscribeHint, SubscribeSnapshot } from '../shared/orchestration-subscribe'
 import { runSubscribeLoop, type SubscribePumpDeps } from './daemon-event-pump-subscribe'
 
@@ -24,6 +25,8 @@ export interface DaemonEventPumpDeps {
   // An MCP OAuth page the daemon asks this App to open (its own re-auth only).
   onOAuth?: (url: string) => void
   onHostAdmin?: (notice: HostAdminNotice) => void
+  // The daemon's fleet scheduler produced a notification for this desktop.
+  onFleetNotification?: (notification: FleetNotification) => void
   // W1: one of the run pipeline's window notices. Awaited, so notices keep their order;
   // without a handler it goes to the window as it came.
   onWindow?: (channel: string, payload: Record<string, unknown>) => Promise<void> | void

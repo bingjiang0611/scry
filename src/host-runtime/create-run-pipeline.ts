@@ -75,17 +75,20 @@ export function createRunPipeline(inputs: RunPipelineInputs) {
   } = traceRuntime
   const llmNetworkConfiguration = new LlmNetworkConfigurationCache()
 
-  try {
-    providerRegistry.get('pi').nativeTurns?.setHost(createNativeContinuationHost({
-      runs,
-      publishTrace,
-      conversationStore: inputs.conversationStore,
-      nextRunSequence: inputs.nextRunSequence,
-      mirrorSessionTranscript: inputs.mirrorSessionTranscript,
-      renderer
-    }))
-  } catch {
-    // A host without Pi keeps no Pi session monitor.
+  const nativeTurnHost = createNativeContinuationHost({
+    runs,
+    publishTrace,
+    conversationStore: inputs.conversationStore,
+    nextRunSequence: inputs.nextRunSequence,
+    mirrorSessionTranscript: inputs.mirrorSessionTranscript,
+    renderer
+  })
+  for (const providerId of ['pi', 'rotom'] as const) {
+    try {
+      providerRegistry.get(providerId).nativeTurns?.setHost(nativeTurnHost)
+    } catch {
+      // A host without this RPC Provider keeps no native session monitor for it.
+    }
   }
 
 

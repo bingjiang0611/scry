@@ -170,7 +170,7 @@ export async function readHistoryTurnsPage(context: RemoteGatewayHistoryContext,
 
 function sanitizeBackground(value: NonNullable<RemoteHistoryTurnsPage['background']>): NonNullable<RemoteHistoryTurnsPage['background']> {
   const b = value as unknown as Record<string, unknown>
-  if (!b || typeof b !== 'object' || Array.isArray(b) || b.source !== 'pi' ||
+  if (!b || typeof b !== 'object' || Array.isArray(b) || (b.source !== 'pi' && b.source !== 'rotom') ||
       !['working', 'waiting', 'inactive'].includes(b.state as string) ||
       !Number.isSafeInteger(b.count) || (b.count as number) < 0 || (b.count as number) > 32 ||
       !Array.isArray(b.tasks) || b.tasks.length > 8 || typeof b.truncated !== 'boolean' ||
@@ -186,7 +186,7 @@ function sanitizeBackground(value: NonNullable<RemoteHistoryTurnsPage['backgroun
     return { name: row.name, kind: row.kind as 'subagent' | 'command' | 'workflow' | 'step' }
   })
   return {
-    source: 'pi',
+    source: b.source as 'pi' | 'rotom',
     state: b.state as 'working' | 'waiting' | 'inactive',
     count: b.count as number,
     tasks,

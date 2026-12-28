@@ -13,6 +13,9 @@
 
 ## 怎么验证
 
+- 当取消的通知只出现在执行记录中，倒回时按用户选择的对话轮次标记历史，按同一次运行对应的执行序号回退交接进度。用 `rewind-native.test.ts` 验证两者有偏差时仍能保留上一轮。
+- 用 `handoff-cursor-folded.test.ts` 核对交接边界。未投递、投递未知、已丢弃或其他 Provider、配置和原生会话的轮次都不能证明当前绑定收到了消息。
+
 - 单测：`npx vitest run src/renderer/rewind-action.test.ts src/renderer/rollback-action.test.ts src/renderer/hooks/useRollbackRun.test.ts src/renderer/rollback-row.test.tsx src/daemon/rewind-native.test.ts src/host-runtime/orchestration/orchestration-g6-rewind.test.ts src/main/providers/codex-rewind.test.ts`
 - 真实 App/Provider：`npm run build && node scripts/rewind-provider-smoke.mjs`。它会跑真实 Provider 并消耗额度，只在允许时运行；不得用 fixture 代替真实交接游标验证。
 - 倒回对话后核对：后续排队消息确实被作废、交接游标退回、重新发送仍落到同一会话；已生成的 transcript 和工作树仍保留。

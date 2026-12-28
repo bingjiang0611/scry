@@ -80,7 +80,7 @@ describe('managed OpenCode fork', () => {
     const { createForkOperations } = await import('./run-fork')
     const fork = vi.fn(async () => ({ externalSessionId: 'forked' }))
     const operations = createForkOperations({
-      providerRegistry: { get: () => ({ forkSession: { fork } }) } as never,
+      providerRegistry: { forFork: () => ({ forkSession: { fork } }) } as never,
       providerOperationGate: new ProviderOperationGate(),
       contextAdmission: new ContextAdmission(),
       providerContextKey: (providerId, dir) => `${providerId}:${dir}`,
@@ -130,7 +130,7 @@ describe('early-startup warmShellEnv ordering for run-fork and mcp-channels (W13
     })
     const forkHandlers = createForkOperations({
       providerRegistry: {
-        get: () => ({ runtimeProvider: 'codex_cli', forkSession: { fork: forkMock } }),
+        forFork: () => ({ runtimeProvider: 'codex_cli', forkSession: { fork: forkMock } }),
         inspectHookTrust: async () => ({ hooks: [], errors: [] })
       } as never,
       providerOperationGate: new ProviderOperationGate(),

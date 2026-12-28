@@ -1,5 +1,5 @@
 import { createHash, X509Certificate as NodeCertificate } from 'node:crypto'
-import { isAgentPermissionMode } from '../../shared/runtime'
+import { isAgentPermissionMode } from '../../shared/runtime-types'
 import type { DesktopRemoteContext, DesktopRemoteSubmit } from '../../shared/desktop-remote'
 import type { WorkspaceStartSelection } from '../../shared/workspace-selection'
 import { parseWorkspaceStartSelection } from '../../shared/workspace-selection-input'
@@ -12,13 +12,17 @@ export function isUnknownFailure(error: unknown): boolean {
 }
 export function isPreDispatchRejection(error: unknown): boolean {
   if (!(error instanceof Error)) return false
-  return /^(?:desktop_remote_(?:device_not_authorized|invalid_request|invalid_intent_id|intent_payload_conflict|unknown_op|ledger_capacity_exceeded|attachments_unsupported|workspace_selection_unavailable)|attachment_transfer_failed|attachments_too_large|attachment_invalid|attachment_path_forbidden|desktop_not_connected|desktop_client_disposed|device_not_authorized|execution_target_binding_changed|unknown_connection)$/i.test(error.message)
+  if (error.message === 'invalid_project_chat_target' || error.message === 'desktop_remote_orchestration_log_changed') return true
+  if (/^desktop_remote_(?:command_payload_conflict|session_run_active|capacity_exceeded|provider_authenticating)$/.test(error.message)) return true
+  return /^(?:desktop_remote_(?:device_not_authorized|invalid_request|invalid_intent_id|intent_payload_conflict|unknown_op|ledger_capacity_exceeded|attachments_unsupported|workspace_selection_unavailable|project_chat_unavailable|invalid_project_chat_target)|attachment_transfer_failed|attachments_too_large|attachment_invalid|attachment_path_forbidden|desktop_not_connected|desktop_client_disposed|device_not_authorized|execution_target_binding_changed|unknown_connection)$/i.test(error.message)
 }
 export function isExplicitUnknownIntent(error: unknown): boolean { return error instanceof Error && /desktop_remote_unknown_intent$/i.test(error.message) }
 export function assertSubmit(input: DesktopRemoteSubmit): void {
   if (!record(input) || typeof input.prompt !== 'string' || input.prompt.length > 128_000 || input.prompt.includes('\0')) fail('invalid_submit')
   if (input.prompt.length === 0 && (!Array.isArray(input.attachments) || input.attachments.length === 0)) fail('invalid_submit')
-  context(input.context)
+  const scope = context(input.context)
+  if ('projectChat' in input || (scope.projectChat && input.workspace !== undefined)) fail('invalid_project_chat_target')
+  if (input.mode !== undefined && input.mode !== 'queue') fail('invalid_submit')
   for (const key of ['modelId', 'modelProviderId', 'effort'] as const) if (input[key] !== undefined && !text(input[key], 256)) fail('invalid_submit')
   if (input.permissionMode !== undefined && !isAgentPermissionMode(input.permissionMode)) fail('invalid_submit')
   if (input.workspace !== undefined) parseWorkspaceStartSelection(input.workspace)
@@ -37,12 +41,14 @@ export function workspaceFromDetail(detail: string): WorkspaceStartSelection | u
   if (!record(value) || value.workspace === undefined) return undefined
   try { return parseWorkspaceStartSelection(value.workspace) } catch { fail('invalid_submit') }
 }
-export function contextFromDetail(detail: string): DesktopRemoteContext {
+export function contextFromDetail(detail: string, projectSubmit = false): DesktopRemoteContext {
   if (detail.length > 1_310_720) fail('invalid_submit')
   let value: unknown
   try { value = JSON.parse(detail) } catch { fail('invalid_submit') }
   if (!record(value) || !text(value.cwd, 16_384) || !text(value.providerId, 256)) fail('invalid_submit')
-  return { cwd: value.cwd, providerId: value.providerId,
+  if (projectSubmit !== (value.projectChat !== undefined)) fail('invalid_project_chat_target')
+  if (projectSubmit && ['resume', 'workspace', 'queueBehindRunId', 'fork', 'restart', 'local'].some(key => key in value)) fail('invalid_project_chat_target')
+  return context({ cwd: value.cwd, providerId: value.providerId, projectChat: value.projectChat,
     ...(text(value.agentProfileId, 256) ? { agentProfileId: value.agentProfileId } : {}),
-    ...(text(value.resume, 256) ? { externalSessionId: value.resume } : {}) }
+    ...(text(value.resume, 256) ? { externalSessionId: value.resume } : {}) })
 }

@@ -46,7 +46,8 @@ function backoffFor(attempts: number): number {
 /**
  * B1: `UPDATE … RETURNING` claims one effect. Same-session effects are strictly FIFO: a row is
  * only claimable when no earlier row of the same session is pending or running. Expired rows are
- * voided in the same transaction so the pending TTL cannot strand a session queue.
+ * reported for cancellation but stay pending until the authority confirms the cancellation, so a
+ * crash cannot lose it; they do not block the session queue while that confirmation is pending.
  */
 /** Voids effects past their pending TTL and reports them so the caller can cancel their runs. */
 export function voidExpiredEffects(
@@ -55,12 +56,42 @@ export function voidExpiredEffects(
 ): Array<{ effectId: string; runId: string | null }> {
   return db
     .prepare(
-      `UPDATE orch_outbox SET state = 'voided', last_error = COALESCE(last_error, 'pending_expired'),
+      `UPDATE orch_outbox SET state = 'voided', last_error = 'pending_expired',
          completed_at = ?, lease_owner = NULL, claimed_at = NULL
        WHERE state = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?
        RETURNING effect_id AS effectId, run_id AS runId`
     )
     .all(now, now) as Array<{ effectId: string; runId: string | null }>
+}
+
+/** Reports pending effects past their TTL without voiding them before their runs are cancelled. */
+export function listExpiredEffects(
+  db: Database.Database,
+  now: number
+): Array<{ effectId: string; runId: string | null }> {
+  return db
+    .prepare(
+      `SELECT effect_id AS effectId, run_id AS runId
+       FROM orch_outbox
+       WHERE state = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?
+       ORDER BY causation_seq ASC, effect_id ASC`
+    )
+    .all(now) as Array<{ effectId: string; runId: string | null }>
+}
+
+/** Voids one expired pending effect after its run cancellation has been recorded. */
+export function voidExpiredEffect(input: {
+  db: Database.Database
+  effectId: string
+  now: number
+}): boolean {
+  return input.db
+    .prepare(
+      `UPDATE orch_outbox SET state = 'voided', last_error = 'pending_expired',
+         completed_at = ?, lease_owner = NULL, claimed_at = NULL
+       WHERE effect_id = ? AND state = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?`
+    )
+    .run(input.now, input.effectId, input.now).changes > 0
 }
 
 /**
@@ -101,9 +132,12 @@ export function claimNextEffect(input: {
 }): ClaimResult {
   const { db, owner, now } = input
   return db.transaction((): ClaimResult => {
-    // Expiry is reported, not swallowed: the voided effect still owns a run nobody started.
-    const expired = voidExpiredEffects(db, now)
+    // Reclaim before listing: a crashed claim that is also past its TTL becomes pending here, so the
+    // same scan reports it instead of leaving it pending-expired with no further task to retry it.
     reclaimExpiredLeases(db, now)
+    // Expiry is reported, not swallowed: the pending effect still owns a run nobody started, and
+    // keeping it pending makes the cancellation retryable after a crash.
+    const expired = listExpiredEffects(db, now)
 
     const row = db
       .prepare(
@@ -112,6 +146,7 @@ export function claimNextEffect(input: {
                   COALESCE(o.session_key, (SELECT r.session_key FROM orch_p_run r WHERE r.run_id = o.run_id)) AS sess
            FROM orch_outbox o
            WHERE o.state = 'pending'
+             AND (o.expires_at IS NULL OR o.expires_at > :now)
              AND (o.available_at IS NULL OR o.available_at <= :now)
              -- R7: only a run start needs same-session FIFO. A stop or an answer acts on a run that is
              -- already live. Equality intentionally excludes starts with no session identity.
@@ -119,6 +154,7 @@ export function claimNextEffect(input: {
                SELECT 1 FROM orch_outbox earlier
                WHERE earlier.effect_id != o.effect_id
                  AND earlier.state IN ('pending', 'running')
+                 AND NOT (earlier.state = 'pending' AND earlier.expires_at IS NOT NULL AND earlier.expires_at <= :now)
                  AND (earlier.causation_seq < o.causation_seq
                    OR (earlier.causation_seq = o.causation_seq AND earlier.effect_id < o.effect_id))
                  AND COALESCE(earlier.session_key,
@@ -294,7 +330,10 @@ export function runEffectWorkerPass(options: EffectWorkerPassOptions): EffectWor
   const report: EffectWorkerPassReport = { claimed: 0, completed: 0, retried: 0, failed: 0, leaseLost: 0 }
   const limit = Math.max(1, options.maxEffects ?? 32)
   for (let i = 0; i < limit; i += 1) {
-    const { effect } = claimNextEffect({ db: options.db, owner: options.owner, now: options.now() })
+    const { expired, effect } = claimNextEffect({ db: options.db, owner: options.owner, now: options.now() })
+    for (const row of expired) {
+      voidExpiredEffect({ db: options.db, effectId: row.effectId, now: options.now() })
+    }
     if (!effect) break
     report.claimed += 1
     let decoded: ClaimedEffect

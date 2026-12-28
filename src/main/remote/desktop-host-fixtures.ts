@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webcrypto } from 'node:crypto'
 import { Pkcs10CertificateRequestGenerator, cryptoProvider } from '@peculiar/x509'
-import { RemoteHostService } from './remote-host-service'
+import { RemoteHostService, type RemoteHostServiceDependencies } from './remote-host-service'
+import type { AuthenticatedRemoteRoute } from './authenticated-remote-route'
 import { RunOutputFileStore } from './run-output-file'
 import { DesktopLanes, type DesktopLaneEndpoint, type DesktopLaneName } from './desktop-lane'
 import { framedRequest } from './remote-protocol'
@@ -25,9 +26,17 @@ export interface PairedHost {
 
 // Real host, real mTLS, real lanes: these suites claim things a mocked transport
 // cannot show -- request counts, revision negotiation, revocation.
-export async function withPairedHost<T>(run: (host: PairedHost) => Promise<T>): Promise<T> {
+export async function withPairedHost<T>(
+  run: (host: PairedHost) => Promise<T>,
+  options: {
+    remoteRoutes?: readonly AuthenticatedRemoteRoute[]
+    onPeerRevoked?: RemoteHostServiceDependencies['onPeerRevoked']
+  } = {}
+): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), 'scry-paired-host-'))
   const service = await RemoteHostService.create({
+    ...(options.remoteRoutes ? { remoteRoutes: options.remoteRoutes } : {}),
+    ...(options.onPeerRevoked ? { onPeerRevoked: options.onPeerRevoked } : {}),
     stateDirectory: dir, authorizeWorkspace: (cwd: string) => cwd, startRun: async () => {},
     // The minimum desktop surface a device needs: info, projects, providers and
     // the session page. Anything else is honestly unavailable on this host.

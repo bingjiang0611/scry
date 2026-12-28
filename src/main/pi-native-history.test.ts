@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, open, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { parsePiNativeHistory, readPiNativeHistory, readPiNativeHistorySnapshot, reconcilePiNativeHistory } from './pi-native-history'
+import { parsePiNativeHistory, readPiNativeHistory, readPiNativeHistorySnapshot, reconcilePiNativeHistory, verifyPiNativeSessionIdentity } from './pi-native-history'
 import { restoreTraceArchiveTurn, sessionHistoryPage } from './session-history'
 import type { TraceEvent } from '../shared/trace'
 
@@ -302,5 +302,82 @@ describe('offline Pi native history recovery', () => {
     await writeFile(outside, encode(user))
     await symlink(outside, path)
     await expect(readPiNativeHistory(args)).rejects.toThrow('越界')
+  })
+
+  it('keeps Rotom native evidence and cache identity separate from Pi for the same file', async () => {
+    const { args } = await nativeFile(encode(user, assistant, result))
+    const [pi, rotom] = await Promise.all([
+      readPiNativeHistory({ ...args, providerId: 'pi' }),
+      readPiNativeHistory({ ...args, providerId: 'rotom' })
+    ])
+    expect(pi?.[0].items.every((item) => item.providerId === 'pi' && item.runtimeProvider === 'pi_rpc')).toBe(true)
+    expect(rotom?.[0].items.every((item) => item.providerId === 'rotom' && item.runtimeProvider === 'pi_rpc')).toBe(true)
+    expect(pi?.[0].errorHint).toContain('来自 Pi 原生会话记录')
+    expect(rotom?.[0].errorHint).toContain('来自 Rotom 原生会话记录')
+    const rotated = await readPiNativeHistorySnapshot({ ...args, providerId: 'rotom' })
+    expect(rotated?.turns[0].errorHint).toContain('来自 Rotom 原生会话记录')
+    expect(rotated?.turns[0].items.every((item) => item.providerId === 'rotom')).toBe(true)
+    expect((await rotated!.hydrate([rotated!.turns[0].runId!]))[0].items.every((item) => item.providerId === 'rotom')).toBe(true)
+    // A second provider read must not reuse the first provider's cached projection.
+    const piAgain = await readPiNativeHistory({ ...args, providerId: 'pi' })
+    expect(piAgain?.[0].errorHint).toContain('来自 Pi 原生会话记录')
+    expect(piAgain?.[0].items.every((item) => item.providerId === 'pi')).toBe(true)
+  })
+
+  it('separates rotom_ transcripts from Pi ownership without dropping legacy Rotom files', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'scry-pi-native-'))
+    roots.push(root)
+    const sessionRoot = join(root, 'sessions')
+    const dir = join(sessionRoot, '--repo--')
+    await mkdir(dir, { recursive: true })
+    const args = { ...identity, sessionRoot }
+    const rotomPath = join(dir, `rotom_${identity.sessionId}.jsonl`)
+    const rotomContent = encode({ ...user, message: { role: 'user', content: [{ type: 'text', text: 'rotom file' }] } })
+    await writeFile(rotomPath, rotomContent)
+    expect(await readPiNativeHistory({ ...args, providerId: 'pi' })).toBeNull()
+    expect(await readPiNativeHistory(args)).toBeNull()
+    expect((await readPiNativeHistory({ ...args, providerId: 'rotom' }))?.[0].userText).toBe('rotom file')
+
+    const piPath = join(dir, `2026-10-13_${identity.sessionId}.jsonl`)
+    const piContent = encode({ ...user, message: { role: 'user', content: [{ type: 'text', text: 'pi file' }] } })
+    await writeFile(piPath, piContent)
+    expect((await readPiNativeHistory({ ...args, providerId: 'pi' }))?.[0].userText).toBe('pi file')
+    expect((await readPiNativeHistory({ ...args, providerId: 'rotom' }))?.[0].userText).toBe('rotom file')
+
+    await rm(rotomPath)
+    expect((await readPiNativeHistory({ ...args, providerId: 'rotom' }))?.[0].userText).toBe('pi file')
+
+    await writeFile(rotomPath, rotomContent)
+    await writeFile(join(dir, `rotom_extra_${identity.sessionId}.jsonl`), rotomContent)
+    await expect(readPiNativeHistory({ ...args, providerId: 'rotom' })).rejects.toThrow('不唯一')
+    expect((await readPiNativeHistory({ ...args, providerId: 'pi' }))?.[0].userText).toBe('pi file')
+  })
+
+  it('resolves rotom_ transcripts only for a proven legacy Rotom profile without changing Pi identity', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'scry-pi-native-'))
+    roots.push(root)
+    const sessionRoot = join(root, 'sessions')
+    const dir = join(sessionRoot, '--repo--')
+    await mkdir(dir, { recursive: true })
+    const args = { ...identity, sessionRoot }
+    const rotomPath = join(dir, `rotom_${identity.sessionId}.jsonl`)
+    const piPath = join(dir, `2026-10-13_${identity.sessionId}.jsonl`)
+    const rotomContent = encode({ ...user, message: { role: 'user', content: [{ type: 'text', text: 'legacy rotom file' }] } })
+    const piContent = encode({ ...user, message: { role: 'user', content: [{ type: 'text', text: 'plain pi file' }] } })
+    await writeFile(rotomPath, rotomContent)
+    expect(await readPiNativeHistory({ ...args, providerId: 'pi' })).toBeNull()
+    expect(await verifyPiNativeSessionIdentity({ ...args, providerId: 'pi' })).toBe(false)
+    const legacy = await readPiNativeHistory({ ...args, providerId: 'pi', legacyRotom: true })
+    expect(legacy?.[0].userText).toBe('legacy rotom file')
+    expect(legacy?.[0].items.every((item) => item.providerId === 'pi' && item.runtimeProvider === 'pi_rpc')).toBe(true)
+    expect(await verifyPiNativeSessionIdentity({ ...args, providerId: 'pi', legacyRotom: true })).toBe(true)
+    await writeFile(piPath, piContent)
+    expect((await readPiNativeHistory({ ...args, providerId: 'pi' }))?.[0].userText).toBe('plain pi file')
+    expect((await readPiNativeHistory({ ...args, providerId: 'pi', legacyRotom: true }))?.[0].userText).toBe('legacy rotom file')
+    await rm(rotomPath)
+    expect((await readPiNativeHistory({ ...args, providerId: 'pi', legacyRotom: true }))?.[0].userText).toBe('plain pi file')
+    await writeFile(rotomPath, rotomContent)
+    await writeFile(join(dir, `rotom_extra_${identity.sessionId}.jsonl`), rotomContent)
+    await expect(readPiNativeHistory({ ...args, providerId: 'pi', legacyRotom: true })).rejects.toThrow('不唯一')
   })
 })

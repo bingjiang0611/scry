@@ -76,6 +76,8 @@ function grantRow(overrides: Partial<SessionMessageGrantRow> = {}): SessionMessa
     targetSessionKey: TARGET,
     createdAt: 1,
     revokedAt: null,
+    revocationSource: null,
+    blockRequests: 0,
     ...overrides
   }
 }
@@ -256,12 +258,72 @@ describe('W32-A P1: the agent actor is open only with a complete, live, granted 
     expect(decide(equal, makeView()).kind).toBe('accepted')
   })
 
-  it('allows only the lowest tier when the target is another Provider', () => {
+  it('checks the permission ceiling across Providers by effective mode instead of rank or transport', () => {
     const sessions = [sessionRow({ sessionKey: CALLER }), sessionRow({ provider: 'codex' })]
-    const higher = agentSend({ payload: { permissionMode: 'auto_accept_edits' } })
-    expect(rejectedReason(decide(higher, makeView({ sessions })))).toBe('cross_provider_permission_unsupported')
-    const lowest = agentSend({ payload: { permissionMode: 'default' } })
-    expect(decide(lowest, makeView({ sessions })).kind).toBe('accepted')
+    const unsupported = agentSend({ payload: { permissionMode: 'auto_accept_edits' } })
+    expect(rejectedReason(decide(unsupported, makeView({ sessions })))).toBe('permission_wider_than_caller')
+    const reviewer = agentSend({ payload: { permissionMode: 'auto_review' } })
+    expect(rejectedReason(decide(reviewer, makeView({ sessions })))).toBe('permission_wider_than_caller')
+    const contained = agentSend({ payload: { permissionMode: 'default' } })
+    expect(decide(contained, makeView({ sessions })).kind).toBe('accepted')
+    const wider = agentSend({ payload: { permissionMode: 'full_access' } })
+    expect(rejectedReason(decide(wider, makeView({ sessions })))).toBe('permission_wider_than_caller')
+  })
+
+  it('derives a missing target mode from the target Provider executable modes instead of defaulting to default', () => {
+    const piCaller = makeView({
+      runs: [runRow({ provider: 'pi', permissionMode: 'full_access' })],
+      sessions: [sessionRow({ sessionKey: CALLER, provider: 'pi' }), sessionRow({ provider: 'pi' })]
+    })
+    expect(decide(agentSend({
+      identity: identity({ permissionMode: 'full_access' }),
+      payload: { provider: 'pi', permissionMode: undefined }
+    }), piCaller).kind).toBe('accepted')
+
+    const rotomTarget = makeView({
+      runs: [runRow({ provider: 'codex', permissionMode: 'full_access' })],
+      sessions: [sessionRow({ sessionKey: CALLER, provider: 'codex' }), sessionRow({ provider: 'rotom' })]
+    })
+    expect(decide(agentSend({
+      identity: identity({ permissionMode: 'full_access' }),
+      payload: { provider: 'rotom', permissionMode: undefined }
+    }), rotomTarget).kind).toBe('accepted')
+
+    const narrowCaller = makeView({
+      runs: [runRow({ permissionMode: 'default' })],
+      sessions: [sessionRow({ sessionKey: CALLER }), sessionRow({ provider: 'pi' })]
+    })
+    expect(rejectedReason(decide(agentSend({ payload: { provider: 'pi', permissionMode: undefined } }), narrowCaller)))
+      .toBe('permission_wider_than_caller')
+
+    const explicitNarrow = makeView({
+      runs: [runRow({ provider: 'pi', permissionMode: 'full_access' })],
+      sessions: [sessionRow({ sessionKey: CALLER, provider: 'pi' }), sessionRow({ provider: 'pi' })]
+    })
+    expect(rejectedReason(decide(agentSend({
+      identity: identity({ permissionMode: 'full_access' }),
+      payload: { provider: 'pi', permissionMode: 'default' }
+    }), explicitNarrow))).toBe('permission_wider_than_caller')
+  })
+
+  it('compares effective permission across Providers instead of mapping modes by rank', () => {
+    const callerDefault = makeView({
+      runs: [runRow({ permissionMode: 'default' })],
+      sessions: [sessionRow({ sessionKey: CALLER }), sessionRow({ provider: 'codex' })]
+    })
+    expect(rejectedReason(decide(agentSend(), callerDefault))).toBe('permission_wider_than_caller')
+
+    const compatible = makeView({
+      runs: [runRow({ permissionMode: 'default' })],
+      sessions: [sessionRow({ sessionKey: CALLER }), sessionRow({ provider: 'opencode' })]
+    })
+    expect(decide(agentSend(), compatible).kind).toBe('accepted')
+
+    const contained = makeView({
+      runs: [runRow({ permissionMode: 'auto_accept_edits' })],
+      sessions: [sessionRow({ sessionKey: CALLER }), sessionRow({ provider: 'codex' })]
+    })
+    expect(decide(agentSend(), contained).kind).toBe('accepted')
   })
 
   it('refuses another workspace and accepts the same project key', () => {

@@ -69,7 +69,7 @@ export function handlePiEvent(ctx: PiEventHandlerContext, event: JsonRecord): vo
       if (!ctx.steerCapabilityEmitted && !ctx.agentSettled && !ctx.state.stopped) {
         ctx.steerCapabilityEmitted = true
         ctx.request.emit(piEvent(ctx.request.runId, {
-          kind: 'harness', stage: 'runtime:steer_capability', providerId: 'pi', runtimeProvider: 'pi_rpc',
+          kind: 'harness', stage: 'runtime:steer_capability', providerId: ctx.state.providerId ?? 'pi', runtimeProvider: 'pi_rpc',
           steerCapability: { status: 'available', attachments: true }
         }))
       }
@@ -125,7 +125,7 @@ export function handlePiEvent(ctx: PiEventHandlerContext, event: JsonRecord): vo
       const message = record(event.message)
       if (message.role === 'custom' && message.display === true) {
         ctx.request.emit(piEvent(ctx.request.runId, {
-          kind: 'harness', stage: 'runtime:extension_message', providerId: 'pi', runtimeProvider: 'pi_rpc',
+          kind: 'harness', stage: 'runtime:extension_message', providerId: ctx.state.providerId ?? 'pi', runtimeProvider: 'pi_rpc',
           text: typeof message.content === 'string' ? message.content :
             (Array.isArray(message.content) ? message.content.map(record) : [])
               .filter((block) => block.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('\n'),
@@ -189,7 +189,7 @@ export function handlePiEvent(ctx: PiEventHandlerContext, event: JsonRecord): vo
       const toolName = rawName === 'subagent' ? 'Agent' : rawName
       const input = record(event.args)
       if (rawName === 'ask_user_question') {
-        const questionnaire = PiQuestionnaire.fromTool(ctx.request.runId, toolUseId, input)
+        const questionnaire = PiQuestionnaire.fromTool(ctx.request.runId, toolUseId, input, ctx.state.providerId ?? 'pi')
         if (questionnaire) ctx.questionnaires.set(toolUseId, questionnaire)
       }
       const invocation = toolInvocation(toolName, input)
@@ -284,7 +284,7 @@ export function handlePiEvent(ctx: PiEventHandlerContext, event: JsonRecord): vo
       ctx.historyReaderReady = true
       return
     }
-    const question = questionFromExtension(ctx.request.runId, event)
+    const question = questionFromExtension(ctx.request.runId, event, ctx.state.providerId ?? 'pi')
     if (question && ctx.request.requestUserInput && ctx.questionnaires.size > 0) {
       const matches = [...ctx.questionnaires.values()].filter((candidate) => candidate.matches(event))
       if (matches.length === 1) {
@@ -314,7 +314,7 @@ export function handlePiEvent(ctx: PiEventHandlerContext, event: JsonRecord): vo
       else ctx.request.emit(piEvent(ctx.request.runId, {
         kind: 'harness',
         stage: 'runtime:extension_ui',
-        providerId: 'pi', runtimeProvider: 'pi_rpc',
+        providerId: ctx.state.providerId ?? 'pi', runtimeProvider: 'pi_rpc',
         isError: event.method === 'notify' && event.notifyType === 'error',
         text: bounded(event.method === 'notify' ? event.message : event, 4_000),
         runtimeMetadata: { method: event.method, notifyType: event.notifyType }

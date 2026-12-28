@@ -8,6 +8,7 @@ import type { ProviderId } from '../shared/provider'
 import type { TraceEvent } from '../shared/trace'
 import type { StreamedTurn } from './conversation-side-chat-stream'
 import type { ConversationStore } from './conversation-store'
+import type { LegacyRotomResolution } from './legacy-rotom-binding'
 
 /** Catalog-verified composite identity of a read-only native side-chat source. */
 export interface SideChatNativeSource {
@@ -67,6 +68,7 @@ export interface ConversationTerminal {
 
 export interface ManagedConversationStart {
   conversationId: string
+  delegationNotice?: true
   /** Authoritative turn ordinal allocated by ConversationStore (carried to ledger routing & shadow). */
   ordinal?: number
   /** Attention owner when it is not this conversation (a side chat's source row). */
@@ -74,6 +76,8 @@ export interface ManagedConversationStart {
   runId: string
   target: ConversationTarget
   resumeSessionId: string | null
+  /** Verified legacy Pi profile this turn migrates to Rotom; absent for ordinary runs. */
+  legacyRotomFrom?: string
   /**
    * C4: this turn continues a conversation whose native session could not be resumed. The run
    * records the fallback with what the new session was given, so the App can say so.
@@ -86,7 +90,9 @@ export interface ManagedConversationStart {
   historySnapshotId?: string
   historyBudget?: import('./providers/types').ProviderRunRequest['historyBudget']
   /** Main calls this after materializing native attachments, before dispatch. */
-  prepareInput: (attachments: PreparedAttachment[]) => { prompt: string; inputTextHash: string }
+  prepareInput: (attachments: PreparedAttachment[], restartNote?: string) => { prompt: string; inputTextHash: string }
+  /** Only the host can prove this ledger run has the session tools, after attachment preparation. */
+  projectInput?: (ledgerRunId: string) => { text: string; inputTextHash: string } | undefined
   /** Hash of the supported text/image/native settings scope frozen before launch. */
   requestHash: string
   inputTextHash: string
@@ -99,6 +105,7 @@ export interface ManagedConversationStart {
 export interface ConversationServiceDeps {
   store: ConversationStore
   readProjection?: ReadConversationProjection
+  projectCoordinator?: (rootId: string, cwd: string, ledgerRunId: string) => string | undefined
   resolveContinuationKey: (context: { providerId: ProviderId; cwd: string; agentProfileId?: string }) => Promise<string>
   supportsHistoricalInput: (providerId: ProviderId) => boolean
   /**
@@ -112,6 +119,15 @@ export interface ConversationServiceDeps {
     cwd: string
     nativeSessionId?: string
   }) => Promise<number | null>
+  /**
+   * Resolves a managed Pi/Rotom legacy binding for a Rotom request. Without it only normal
+   * target resolution applies; legacy Pi/Rotom targets are never sent as plain Pi.
+   */
+  legacyRotomBinding?: (input: {
+    conversation: Conversation
+    providerId: ProviderId
+    agentProfileId?: string
+  }) => Promise<LegacyRotomResolution>
   supportsHistoryReader?: (providerId: ProviderId) => boolean
   startAppRun: (request: AgentStartRequest, options: { managedConversation: ManagedConversationStart }) => Promise<{ runId: string }>
   forkNative?: (request: { source: Conversation; binding: ConversationBinding; turn: Conversation['turns'][number]; permissionMode: AgentStartRequest['permissionMode']; beforeFork: () => Promise<void> }) => Promise<string>
@@ -139,4 +155,5 @@ export type ReadConversationProjection = (conversation: Conversation) => {
   archivedAt: number | null
   activeRunId: string | null
   turnOrdinals: (runIds: readonly string[]) => ReadonlyMap<string, number>
+  delegationNoticeIds?: (turns: ReadonlyArray<Conversation['turns'][number]>) => ReadonlySet<string>
 } | null | undefined

@@ -27,6 +27,16 @@ export function summarizeAbab(output) {
         for (const [index, batch] of batches.entries()) {
           if (batch.side !== side || batch.batchId !== sideBatchId(side, index + 1)) throw new Error('ABAB batch diagnostic identity differs')
           validateStageTotals(batch)
+          if (!baselineUnavailable && scenario === 'orchestration.pre-first-token') {
+            const timings = batch.orchestrationCommits
+            const commits = batch.counters?.commits
+            if (!Number.isSafeInteger(commits) || commits < 1 || commits !== artifact.results[scenario].counters.commits ||
+              !Array.isArray(timings) || timings.length !== policy.scenarios[scenario].iterations * commits ||
+              timings.some(t => !Number.isFinite(t?.durationMs) || !Number.isFinite(t?.sinkDurationMs) ||
+                t.sinkDurationMs < 0 || t.sinkDurationMs > t.durationMs)) {
+              throw new Error(`Invalid orchestration commit timings: ${side} ${batch.batchId}`)
+            }
+          }
           if (!baselineUnavailable && (policy.scenarios[scenario].lane === 'disk' || scenario === 'source-control.diff') && !batch.stageTotals['file-operation']?.count) throw new Error(`Missing file stage evidence: ${scenario}`)
           if (!baselineUnavailable && scenario === 'source-control.diff' && !batch.stageTotals['git-command']?.count) throw new Error('Missing Git stage evidence')
         }

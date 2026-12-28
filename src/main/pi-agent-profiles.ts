@@ -19,19 +19,31 @@ import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
-import { isPiAgentProfileId, providerIdForAgentId } from '../shared/runtime'
+import { isPiAgentProfileId, isRotomAgentProfileId, providerIdForAgentId } from '../shared/runtime'
 import type { DetectedAgent } from './claude-locate'
+
+export type PiAgentProductId = 'pi' | 'rotom'
 
 export interface PiAgentProfile {
   id: string
   label: string
   executable: string
+  /** Product identity when a profile id alone cannot distinguish legacy and Rotom entries. */
+  providerId?: PiAgentProductId
+}
+
+/** A displayed profile may be backed by a registration under its legacy Pi identity. */
+export type CatalogPiProfile = PiAgentProfile & { registrationId?: string }
+
+export function profileProviderId(profile: Pick<PiAgentProfile, 'id' | 'providerId'>): PiAgentProductId {
+  return profile.providerId ?? (profile.id.startsWith('rotom:') ? 'rotom' : 'pi')
 }
 
 const validProfile = (value: unknown): value is PiAgentProfile => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const profile = value as Partial<PiAgentProfile>
-  return isPiAgentProfileId(profile.id) &&
+  return (isPiAgentProfileId(profile.id) || isRotomAgentProfileId(profile.id)) &&
+    (profile.providerId === undefined || profile.providerId === 'pi' || profile.providerId === 'rotom') &&
     typeof profile.label === 'string' && profile.label.length > 0 && profile.label.length <= 120 &&
     typeof profile.executable === 'string' && profile.executable.startsWith('/') && profile.executable.length <= 4_096
 }
@@ -55,7 +67,8 @@ export async function resolvePiLauncherExecutable(executable: string): Promise<s
 // historical sessions still resolve their saved profile independently of discovery.
 export async function canonicalizePiAgentPaths(agents: DetectedAgent[]): Promise<DetectedAgent[]> {
   return Promise.all(agents.map(async (agent) => {
-    if (providerIdForAgentId(agent.id) !== 'pi') return agent
+    const providerId = providerIdForAgentId(agent.id)
+    if (providerId !== 'pi' && providerId !== 'rotom') return agent
     try {
       return { ...agent, path: await resolvePiLauncherExecutable(agent.path) }
     } catch {
@@ -66,7 +79,7 @@ export async function canonicalizePiAgentPaths(agents: DetectedAgent[]): Promise
 }
 
 // Session history persists profile IDs, so profiles sharing a launcher remain distinct.
-export function undetectedPiProfiles(profiles: PiAgentProfile[], detected: Array<{ id: string }>): PiAgentProfile[] {
+export function undetectedPiProfiles<T extends PiAgentProfile>(profiles: T[], detected: Array<{ id: string }>): T[] {
   const detectedIds = new Set(detected.map((agent) => agent.id))
   return profiles.filter((profile) => !detectedIds.has(profile.id))
 }
@@ -90,17 +103,21 @@ export function registeredPiProfileId(
   return matches.length === 1 ? matches[0].id : undefined
 }
 
-export function piProfileForExecutable(executable: string): PiAgentProfile {
+export function piProfileForExecutable(executable: string, providerId: PiAgentProductId = 'pi'): PiAgentProfile {
   const canonical = realpathSync(executable)
   if (basename(canonical) === 'mise') throw new Error('请先解析 mise 的 Pi Agent 启动器')
   const stat = lstatSync(canonical)
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Pi Agent launcher 必须是普通文件')
   accessSync(canonical, constants.X_OK)
   const name = basename(canonical)
+  const prefix = providerId === 'rotom' ? 'rotom' : 'pi'
   return {
-    id: `pi:${createHash('sha256').update(canonical).digest('hex').slice(0, 16)}`,
-    label: name === 'pi' ? 'Pi' : `Pi · ${name}`,
-    executable: canonical
+    id: `${prefix}:${createHash('sha256').update(canonical).digest('hex').slice(0, 16)}`,
+    label: providerId === 'rotom'
+      ? (name === 'rotom' || name === 'rotom-launcher' ? 'Rotom' : `Rotom · ${name}`)
+      : (name === 'pi' ? 'Pi' : `Pi · ${name}`),
+    executable: canonical,
+    ...(providerId === 'rotom' ? { providerId: 'rotom' as const } : {})
   }
 }
 
@@ -134,7 +151,13 @@ export function createPiAgentProfileStore(userDataDir: string) {
     save([profile, ...load().filter((item) => item.id !== profile.id)])
     return profile
   }
-  const remove = (id: string): void => save(load().filter((profile) => profile.id !== id))
+  const remove = (id: string): PiAgentProfile => {
+    const profiles = load()
+    const matches = profiles.filter((profile) => profile.id === id)
+    if (matches.length !== 1) throw new Error('未找到唯一的已登记 Profile，请重新扫描后再移除')
+    save(profiles.filter((profile) => profile.id !== id))
+    return matches[0]
+  }
   const resolve = (id: string): PiAgentProfile | undefined => load().find((profile) => profile.id === id)
   return { load, add, remove, resolve }
 }

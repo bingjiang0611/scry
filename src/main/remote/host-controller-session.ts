@@ -1,5 +1,6 @@
 import type { DesktopRemoteContext, DesktopRemoteDeleteSessionRequest, DesktopRemoteForkSessionRequest, DesktopRemoteProjectAction, DesktopRemoteSessionAction } from '../../shared/desktop-remote'
 import type { DeleteSessionResult } from '../../shared/provider'
+import { normalizeAgentForkSessionRequest } from '../../shared/runtime'
 import type { WorkspaceAuthorizer } from './remote-run-policy'
 import type { HostControllerDependencies } from './host-controller-types'
 
@@ -99,6 +100,7 @@ export async function runSessionFork(deps: SessionActionDeps, peer: string, inpu
         (value.agentProfileId !== undefined && !text(value.agentProfileId)) ||
         (value.model !== undefined && (!value.model || typeof value.model !== 'object' || Array.isArray(value.model)))) throw new Error('invalid_session_fork')
     const canonicalCwd = deps.workspace.authorize(value.cwd)
+    const scope = deps.gateway.grantScope(peer)
     const request = {
       providerId: value.providerId,
       cwd: canonicalCwd,
@@ -111,9 +113,13 @@ export async function runSessionFork(deps: SessionActionDeps, peer: string, inpu
     } as DesktopRemoteForkSessionRequest
     const authorize = (): void => {
       deps.authorizeDevice(peer)
+      if (deps.gateway.grantScope(peer) !== scope) throw new Error('device_not_authorized')
       if (deps.workspace.authorize(canonicalCwd) !== canonicalCwd) throw new Error('workspace_context_mismatch')
     }
-    const result = await deps.sessionFork(request, authorize)
+    const checked = request.providerId === 'pi' || request.providerId === 'rotom'
+      ? normalizeAgentForkSessionRequest({ ...request, permissionMode: value.permissionMode })
+      : request
+    const result = await deps.sessionFork(checked, authorize)
     authorize()
     if (!result || typeof result.externalSessionId !== 'string' || result.externalSessionId.length === 0) throw new Error('invalid_session_fork_response')
     return result

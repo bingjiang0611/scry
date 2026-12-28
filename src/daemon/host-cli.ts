@@ -10,6 +10,9 @@ import { callHostAdmin } from './host-admin-client'
 import type { HostAdminReply } from './host-admin-socket'
 import { defaultHostUserDataDir } from './host-cli-paths'
 import {
+  runFleetApprove, runFleetForget, runFleetId, runFleetJoin, runFleetPair, runFleetStatus
+} from './host-cli-fleet'
+import {
   formatDeviceList,
   formatPendingList,
   formatRemainingSeconds,
@@ -63,6 +66,15 @@ const USAGE = [
   '  cancel <pairingId-or-prefix> [--yes]',
   '  revoke <deviceId-or-prefix> [--yes]',
   '  desktop-off [--yes]',
+  '  fleet-id [--json]                   查看本机 fleet machineId 与公钥指纹',
+  '  fleet-status [--json]               查看机器绑定、待批准机器配对与出站状态',
+  '  fleet-pair <peerMachineId> [--label <label>] [--wait]',
+  '                                      建立待批准的机器配对邀请（需交互终端与开关）',
+  '  fleet-join <邀请> [--label <label>] [--wait]',
+  '                                      提交 daemon 配对证明并完成配对（需交互终端与开关）',
+  '  fleet-approve [<pairingId-or-prefix>]',
+  '                                      比对指纹并批准已建立的机器配对（需交互终端）',
+  '  fleet-forget <hostMachineId> [--yes]',
   '  restart',
   '  login-start <enable|disable|status>'
 ].join('\n')
@@ -231,7 +243,7 @@ export async function runHostCli(argv: readonly string[], io: HostCliIo): Promis
   const stateDirectory = join(userDataDir, 'daemon')
   const experimental = isHostCliExperimentalEnabled(env)
 
-  if (command === 'invite' || command === 'approve') {
+  if (command === 'invite' || command === 'approve' || command === 'fleet-pair' || command === 'fleet-join' || command === 'fleet-approve') {
     if (!experimental) {
       ctx.stderr('host_cli_experimental_disabled: 命令行批准功能未启用，需设置 SCRY_EXPERIMENTAL_HOST_CLI=1。\n')
       return EXIT_APPROVAL_DISABLED
@@ -239,6 +251,25 @@ export async function runHostCli(argv: readonly string[], io: HostCliIo): Promis
     const guard = requireTtyAndNotChild(ctx)
     if (guard !== null) return guard
   }
+
+  const fleetDeps = {
+    call: (method: string, args?: Record<string, unknown>) => callHostAdmin({
+      daemonStateDirectory: stateDirectory,
+      clientIdentity,
+      method,
+      ...(args ? { args } : {})
+    }),
+    fail: handleAdminFailure,
+    now,
+    sleep
+  }
+
+  if (command === 'fleet-id') return await runFleetId(rest, ctx, fleetDeps)
+  if (command === 'fleet-status') return await runFleetStatus(rest, ctx, fleetDeps)
+  if (command === 'fleet-pair') return await runFleetPair(rest, ctx, fleetDeps)
+  if (command === 'fleet-join') return await runFleetJoin(rest, ctx, fleetDeps)
+  if (command === 'fleet-approve') return await runFleetApprove(rest, ctx, fleetDeps)
+  if (command === 'fleet-forget') return await runFleetForget(rest, ctx, fleetDeps)
 
   if (command === 'status') {
     const json = rest.includes('--json')

@@ -44,10 +44,14 @@ final class HomeUITests: XCTestCase {
     XCTAssertTrue(app.textFields["home-search"].waitForExistence(timeout: 5))
     // The drawer is the only surface the user can touch; the page behind it is
     // accessibility-hidden, so this must not be reachable while it is up.
-    XCTAssertFalse(input.isHittable)
-    app.buttons["drawer-new-session"].tap()
+    capture("launch-drawer-open")
+    XCTAssertTrue(input.waitForNonExistence(timeout: 5), app.debugDescription)
+    let newSession = app.buttons["drawer-new-session"]
+    XCTAssertTrue(newSession.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+    newSession.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-    XCTAssertFalse(app.textFields["home-search"].exists)
+    XCTAssertTrue(app.textFields["home-search"].waitForNonExistence(timeout: 5), app.debugDescription)
+    XCTAssertFalse(newSession.exists && newSession.isHittable)
     XCTAssertTrue(input.isHittable)
     XCTAssertEqual(input.value as? String, "keep this draft")
     capture("launch-new-session-focused")
@@ -59,15 +63,17 @@ final class HomeUITests: XCTestCase {
     let actions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "更多选项")).firstMatch
     XCTAssertTrue(actions.waitForExistence(timeout: 10))
     actions.tap()
-    let connect = app.buttons["连接 Mac"]
+    let connect = app.buttons["drawer-connect-mac"]
     XCTAssertTrue(connect.waitForExistence(timeout: 5))
+    XCTAssertEqual(connect.label, "连接 Mac")
     XCTAssertTrue(connect.isHittable)
     connect.tap()
     XCTAssertTrue(app.buttons["扫描配对码"].waitForExistence(timeout: 5))
   }
 
   func testTabsSearchBothSurfacesWithoutSwitchingAndRememberChoice() {
-    launchHome(extra: ["-uiMockMacRun"])
+    launchHome(extra: ["-uiMockMacRun", "-uiRefreshFeedback"])
+    XCTAssertFalse(app.staticTexts["列表未完整更新"].exists)
     tab("activity")
     XCTAssertTrue(row("重构远程会话列表").exists)
     let search = app.textFields["home-search"]
@@ -82,8 +88,15 @@ final class HomeUITests: XCTestCase {
     app.buttons["home-search-clear"].tap()
     XCTAssertTrue(row("重构远程会话列表").exists)
     app.buttons["设置"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["连接"].waitForExistence(timeout: 5))
     app.buttons["返回"].firstMatch.tap()
+    // This fixture starts each workspace with the drawer open. Close it
+    // before using the page's toggle to verify the restored selection.
+    XCTAssertTrue(app.buttons["sidebar-close"].waitForExistence(timeout: 5))
+    closeDrawer()
+    XCTAssertTrue(app.buttons["sidebar-toggle"].wait(for: \.isHittable, toEqual: true, timeout: 5))
     openDrawer()
+    XCTAssertTrue(app.buttons["home-tab-projects"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["home-tab-projects"].isSelected)
   }
 
@@ -121,13 +134,33 @@ final class HomeUITests: XCTestCase {
     XCTAssertTrue(app.buttons["项目文件与 Diff"].waitForExistence(timeout: 5))
   }
 
+  func testProjectNameUsesSeparateMainRouteAndNeverSubstitutesANewSession() {
+    launchHome()
+    tab("projects")
+    let disclosure = app.buttons["home-project-scry"]
+    let main = app.buttons["home-project-main-scry"]
+    let plus = app.buttons["在 scry 中新建任务"]
+    XCTAssertTrue(main.waitForExistence(timeout: 5))
+    XCTAssertTrue(disclosure.isHittable && main.isHittable && plus.isHittable)
+    XCTAssertLessThanOrEqual(disclosure.frame.maxX, main.frame.minX + 1)
+    XCTAssertLessThanOrEqual(main.frame.maxX, plus.frame.minX + 1)
+    main.tap()
+    // Preview mode has no transport. It must not invent an assigned conversation.
+    XCTAssertTrue(app.buttons["project-chat-refresh"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["未连接到 Mac，请先配对。"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.descendants(matching: .any)["message-input"].exists)
+    app.buttons["返回"].tap()
+    XCTAssertTrue(main.waitForExistence(timeout: 5))
+    XCTAssertEqual(disclosure.value as? String, "已收起")
+  }
+
   // The 已完成 section exists only because the Mac persisted the end of the last
   // turn (`lastRunOutcome`). A session whose recorded ending was interrupted must
   // not land there, and a live run still outranks any earlier ending.
   func testActivityCompletedSectionUsesHostOutcome() {
     launchHome()
     tab("activity")
-    XCTAssertTrue(app.staticTexts["已完成"].exists)
+    XCTAssertTrue(app.staticTexts["已完成"].waitForExistence(timeout: 5))
     XCTAssertTrue(row("完成 iOS 工作目录选择器").exists)
     XCTAssertTrue(row("修复手机续聊").exists)
     XCTAssertFalse(row("优化首页滚动性能").exists)
@@ -172,13 +205,25 @@ final class HomeUITests: XCTestCase {
   }
 
   func testHomeManualRefreshShowsShortSuccessFeedback() {
-    launchHome(extra: ["-uiRefreshFeedback"])
+    launchHome(extra: ["-uiRefreshFeedback", "-uiPauseManualRefresh"])
     XCTAssertFalse(app.buttons["刷新会话"].exists)
-    app.scrollViews.firstMatch.swipeDown()
-    XCTAssertTrue(app.staticTexts["刷新成功"].waitForExistence(timeout: 5))
+    let confirmation = app.staticTexts["home-refresh-success"]
+    XCTAssertFalse(confirmation.exists)
+    let list = app.scrollViews["sidebar-session-list"]
+    let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.08))
+    let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.9))
+    start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.35)
+    capture("home-refresh-before-commit")
+    let commit = app.buttons["complete-test-refresh"]
+    XCTAssertTrue(commit.waitForExistence(timeout: 5))
+    XCTAssertFalse(confirmation.exists)
+    commit.tap()
+    XCTAssertTrue(confirmation.exists || confirmation.waitForExistence(timeout: 5))
+    XCTAssertEqual(confirmation.label, "刷新成功")
+    XCTAssertTrue(confirmation.frame.intersects(app.frame))
     XCTAssertFalse(app.staticTexts["已连接 · 主机可达"].exists)
     capture("home-manual-refresh-success")
-    let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.staticTexts["刷新成功"])
+    let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: confirmation)
     XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
   }
 
@@ -406,10 +451,10 @@ final class SheetUITests: XCTestCase {
     let modelPicker = app.buttons["model-picker"]
     XCTAssertTrue(modelPicker.waitForExistence(timeout: 5))
     modelPicker.tap()
-    let model = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "GPT-5.6")).firstMatch
+    let model = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "示例模型 A")).firstMatch
     XCTAssertTrue(model.waitForExistence(timeout: 5))
     model.tap()
-    XCTAssertTrue(modelPicker.label.contains("GPT-5.6"))
+    XCTAssertTrue(modelPicker.label.contains("示例模型 A"))
     let effortPicker = app.buttons["effort-picker"]
     XCTAssertTrue(effortPicker.exists)
     effortPicker.tap()
@@ -442,6 +487,37 @@ final class SheetUITests: XCTestCase {
     XCTAssertEqual(app.staticTexts["fixture-effort"].label, "最大")
   }
 
+  func testRotomKeepsItsModelsAndRequiresAnExplicitPermission() {
+    launch("home", extra: ["-uiRefreshFeedback"])
+    let input = app.descendants(matching: .any)["message-input"].firstMatch
+    input.tap()
+    input.typeText("Rotom draft")
+    app.buttons["收起键盘"].tap()
+    option("Agent：").tap()
+    let rotom = option("Rotom")
+    XCTAssertTrue(rotom.waitForExistence(timeout: 5))
+    XCTAssertTrue(rotom.label.contains("rotom:default"))
+    rotom.tap()
+    let access = app.buttons["permission-recovery-button"]
+    XCTAssertTrue(access.waitForExistence(timeout: 5))
+    XCTAssertEqual(app.buttons.matching(identifier: "permission-recovery-button").count, 1)
+    XCTAssertTrue(access.label.contains("本机完全访问"))
+    XCTAssertFalse(app.buttons["send-button"].isEnabled)
+    XCTAssertFalse(app.buttons["使用默认设置"].exists)
+    access.tap()
+    XCTAssertTrue(app.buttons["permission-control"].label.contains("本机完全访问"))
+    XCTAssertTrue(app.buttons["send-button"].isEnabled)
+    openModel()
+    let picker = app.buttons["model-picker"]
+    picker.tap()
+    XCTAssertTrue(option("示例模型 C").waitForExistence(timeout: 5))
+    XCTAssertFalse(option("示例模型 A").exists)
+    option("示例模型 C").tap()
+    XCTAssertTrue(picker.label.contains("示例模型 C"))
+    app.otherElements["PopoverDismissRegion"].coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.2)).tap()
+    XCTAssertEqual(input.value as? String, "Rotom draft")
+  }
+
   func testProviderWithoutEffortsDoesNotInventASegment() {
     launch("home", extra: ["-uiRefreshFeedback"])
     option("Agent：").tap()
@@ -450,7 +526,7 @@ final class SheetUITests: XCTestCase {
     let picker = app.buttons["model-picker"]
     XCTAssertTrue(picker.waitForExistence(timeout: 5))
     picker.tap()
-    XCTAssertTrue(option("Ultimate").waitForExistence(timeout: 5))
+    XCTAssertTrue(option("示例模型 D").waitForExistence(timeout: 5))
     XCTAssertFalse(app.staticTexts["推理强度"].exists)
     XCTAssertFalse(app.buttons["effort-picker"].exists)
   }

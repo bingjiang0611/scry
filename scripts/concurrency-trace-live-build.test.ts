@@ -71,7 +71,9 @@ describe('live concurrency trace build instrumentation', () => {
     expect(foundation).toContain('useFixtureCommitEffect(() => {')
     expect(foundation).toContain('window.__scryTraceLive?.publishRun?.(activeRun)')
     expect(foundation).toContain('return () => { window.__scryTraceLive?.releaseRun?.(activeRun) }')
-    expect(foundation.indexOf('publishRun')).toBeGreaterThan(foundation.indexOf('const [activeRun, setActiveRun] = useState<ActiveRun | null>(null)'))
+    const visibleRun = foundation.indexOf('const activeRun = live?.run ?? null')
+    expect(visibleRun).toBeGreaterThanOrEqual(0)
+    expect(foundation.indexOf('publishRun')).toBeGreaterThan(visibleRun)
     expect(foundation).not.toContain('__scryTraceLivePublishedRun')
 
     expect(plugin.transform('const x = 1\n', join(root, 'src/renderer/other.ts'))).toBeUndefined()

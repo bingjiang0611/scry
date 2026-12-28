@@ -1,5 +1,4 @@
 import SwiftUI
-import PhotosUI
 import UniformTypeIdentifiers
 
 extension MessageComposer {
@@ -40,12 +39,7 @@ extension MessageComposer {
   // Errors are only set, never cleared, by an individual item, so a later
   // successful item in the same batch cannot hide an earlier rejection.
   @MainActor private func append(_ item: DraftAttachment) {
-    guard attachments.count < maxCount else { attachmentError = ConnectionCopy.attachmentCountLimit; return }
-    guard !item.name.isEmpty && item.name.count <= 160 else { attachmentError = ConnectionCopy.attachmentNameLimit; return }
-    guard item.data.count <= maxEachBytes else { attachmentError = ConnectionCopy.attachmentSizeLimit(item.name); return }
-    guard usedBytes + item.data.count <= maxTotalBytes else {
-      attachmentError = ConnectionCopy.attachmentTotalLimit; return
-    }
+    if let issue = item.additionIssue(to: attachments) { attachmentError = issue; return }
     attachments.append(item)
   }
 
@@ -55,27 +49,9 @@ extension MessageComposer {
     DraftAttachment.imageBudget(usedBytes: usedBytes, remainingImages: remainingImages)
   }
 
-  @MainActor func importPhotos(_ items: [PhotosPickerItem]) async {
-    attachmentError = nil
-    let selected = Array(items.prefix(maxCount - attachments.count))
-    if selected.count < items.count { attachmentError = ConnectionCopy.ignoredExtraImages }
-    var loaded: [Data] = []
-    for item in selected {
-      do {
-        guard let data = try await item.loadTransferable(type: Data.self) else { attachmentError = ConnectionCopy.unreadableImage; continue }
-        loaded.append(data)
-      } catch { attachmentError = ConnectionCopy.imageReadFailed(error.localizedDescription) }
-    }
-    for (index, data) in loaded.enumerated() {
-      guard let jpeg = DraftAttachment.compactJPEG(data, maxBytes: imageBudget(remainingImages: loaded.count - index)) else {
-        attachmentError = ConnectionCopy.imageBudgetFailed; continue
-      }
-      append(.init(kind: .image, name: "photo-\(attachments.count + 1).jpg", mimeType: "image/jpeg", data: jpeg))
-    }
-  }
-
   @MainActor func importFiles(_ urls: [URL]) {
     attachmentError = nil
+    draft.photoReadIssue = nil
     let selected = Array(urls.prefix(maxCount - attachments.count))
     if selected.count < urls.count { attachmentError = ConnectionCopy.ignoredExtraFiles }
     // Only used to split the size budget; the scoped read below stays authoritative.

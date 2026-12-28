@@ -1,0 +1,20 @@
+export const REMOTE_PROJECT_CHAT_COPY = {
+  onHost: (host: string) => `在 ${host} 上执行`,
+  back: '返回项目主对话',
+  opening: '正在打开远端项目主对话…',
+  disconnected: '远端主机未连接。请先连接，再打开项目主对话。',
+  failed: '未能读取远端项目主对话。请检查主机连接后重试。',
+  stale: '远端项目或权限已变化，未发送消息。请重新打开项目并核对权限。',
+  blocked: '远端项目状态未确认。请重新打开项目后再发送。',
+  busy: '另一端已开始执行，消息仍在草稿中。请等当前任务结束，或将消息加入队列。',
+  capacity: '主机的运行数已达上限，消息仍在草稿中。请稍后重试。',
+  signingIn: 'Agent 正在登录，消息仍在草稿中。请在登录完成后重试。',
+  changedMessage: '主机已收到内容不同的请求。请先核对对话记录，再决定是否发送。',
+  history: '未能读取远端项目对话记录，请重试。',
+  partial: '主机仅返回了部分对话内容。',
+  noActiveRun: '当前没有可停止的远端运行。',
+  stopping: '已请求停止，等待远端确认。',
+  questionUnavailable: '远端未连接或问题所属运行已不可用。',
+  answered: '已发送回答。',
+  connect: '连接主机'
+} as const

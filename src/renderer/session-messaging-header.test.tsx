@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { CollaborationEntry, CollaborationTree } from './components/CollaborationTree'
 import { AgentsSurface } from './components/AgentsSurface'
 import type { CollaborationControls } from './hooks/useSessionCollaboration'
+import { withConversationDelegations } from './collaboration-model'
 
 const controls: CollaborationControls = {
   current: 'b', showAgents: vi.fn(), open: vi.fn(), selectRoot: vi.fn(), selecting: false, stop: vi.fn(), stopping: false, disabled: false,
@@ -150,5 +151,99 @@ describe('协作看板', () => {
     expect(html).toContain('3 个协作会话')
     expect(html).toContain('2 排队中')
     expect(html).toContain('1 已完成')
+  })
+
+  it('shows Rotom delegation with real task lineage and never prints redaction placeholders', () => {
+    const rotom = {
+      ...controls,
+      current: 'rotom-child',
+      tree: {
+        rootId: 'r', pending: 2, activeRoots: [],
+        members: [
+          { rowId: 'root', parentRowId: null, sessionKey: 'root', parentKey: null, title: '主会话', provider: 'codex' as const,
+            status: 'running' as const, at: 1, task: null, target: { kind: 'conversation' as const, conversationId: 'root' } },
+          { rowId: 'root\0rotom', parentRowId: 'root', sessionKey: 'rotom-child', parentKey: 'root',
+            title: '[prompt redacted]', provider: 'rotom' as never, status: 'waiting' as never, at: 2, task: '**Prompt redacted**',
+            taskId: 'task-9f8e7d6c5b4a', parentRunId: 'run-parent-123456', grantId: 'grant-1',
+            target: { kind: 'native' as const, cwd: '/repo', sessionId: 'rotom-session', profile: 'rotom:default' } },
+          { rowId: 'root\0rotom\0lost', parentRowId: 'root\0rotom', sessionKey: 'lost-child', parentKey: 'rotom-child',
+            title: '[REDACTED]', provider: 'pi' as const, status: 'lost' as never, at: 3, task: null,
+            target: { kind: 'conversation' as const, conversationId: 'lost-child' } }
+        ]
+      }
+    }
+    const html = renderToStaticMarkup(<CollaborationTree controls={rotom} />)
+    expect(/redacted/i.test(html)).toBe(false)
+    expect(html).not.toContain('«REDACTED»')
+    expect(html).toContain('Rotom')
+    expect(html).toContain('任务 · 6c5b4a')
+    expect(html).toContain('等待中')
+    expect(html).toContain('已失联')
+    expect(html).toContain('2 个任务')
+    expect(html).toContain('停止协作')
+    expect(html).toContain('2 个协作会话')
+    expect(html).toContain('data-task-id="task-9f8e7d6c5b4a"')
+    expect(html).toContain('data-parent-run-id="run-parent-123456"')
+    expect(html).toContain('data-grant-id="grant-1"')
+    expect(html).toMatch(/主会话[\s\S]*<ul><li>[\s\S]*aria-current="page"[\s\S]*任务 · 6c5b4a[\s\S]*<ul><li>[\s\S]*已失联/)
+    // The topbar entry uses the same distinct collaborator count as the tree.
+    expect(renderToStaticMarkup(<CollaborationEntry controls={rotom} />)).toContain('Agents 2')
+  })
+
+  it('shows no stop control or active-task count when the same tree has no live owned runs', () => {
+    const idle = { ...controls, tree: { ...controls.tree!, pending: 0 } }
+    const html = renderToStaticMarkup(<CollaborationTree controls={idle} />)
+    expect(html).not.toContain('停止协作')
+    expect(html).not.toContain('个任务')
+  })
+
+  it('renders a child under its parent when the parent is referenced by sessionKey', () => {
+    const controlsWithRowId = {
+      ...controls,
+      tree: {
+        rootId: 'r', pending: 1, activeRoots: [],
+        members: [
+          { ...controls.tree!.members[0]!, rowId: 'root-row', sessionKey: 'root-session', parentRowId: null, parentKey: null },
+          { rowId: 'child-row', parentRowId: null, parentKey: 'root-session', sessionKey: 'child-session', title: '子任务',
+            provider: 'rotom' as never, status: 'waiting' as never, at: 2, task: null,
+            target: { kind: 'conversation' as const, conversationId: 'child' } }
+        ]
+      }
+    }
+    const html = renderToStaticMarkup(<CollaborationTree controls={controlsWithRowId} />)
+    expect(html).toContain('子任务')
+    const outer = html.indexOf('<ul><li>')
+    const nested = html.indexOf('<ul><li>', outer + 1)
+    expect(nested).toBeGreaterThan(outer)
+    expect(html.indexOf('子任务')).toBeGreaterThan(nested)
+    expect(html).toContain('等待中')
+  })
+
+  it('feeds ConversationSummary.delegation into the Agents collaboration tree', () => {
+    const tree = {
+      rootId: 'r', pending: 0, activeRoots: [],
+      members: [
+        { rowId: 'root', parentRowId: null, sessionKey: 'root', parentKey: null, title: '主会话', provider: 'codex' as const,
+          status: 'running' as const, at: 1, task: null, target: { kind: 'conversation' as const, conversationId: 'root' } },
+        { rowId: 'root\0child', parentRowId: 'root', sessionKey: 'root\0child', parentKey: 'root',
+          title: '[prompt redacted]', provider: 'rotom' as const, status: 'completed' as const, at: 2, task: null,
+          target: { kind: 'conversation' as const, conversationId: 'delegated-child' } }
+      ]
+    }
+    const conversation = {
+      id: 'delegated-child', cwd: '/repo', title: '[prompt redacted]', revision: 1, turnCount: 1,
+      lastRunOutcome: 'completed' as const,
+      delegation: { taskId: 'task-9f8e7d6c5b4a', parentSessionKey: 'root', parentRunId: 'run-parent-123456',
+        commandId: 'cmd-12345678', intentHash: 'hash', providerId: 'rotom' as const, agentProfileId: 'rotom:default',
+        permissionMode: 'full_access' as const }
+    }
+    const enriched = withConversationDelegations(tree as never, [conversation])!
+    const html = renderToStaticMarkup(<AgentsSurface turns={[]} busy={false}
+      collaboration={{ ...controls, tree: enriched }} />)
+    expect(html).toContain('任务 · 6c5b4a')
+    expect(html).toContain('data-task-id="task-9f8e7d6c5b4a"')
+    expect(html).toContain('data-parent-run-id="run-parent-123456"')
+    expect(html).toContain('Rotom')
+    expect(/redacted/i.test(html)).toBe(false)
   })
 })

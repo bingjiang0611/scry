@@ -13,6 +13,7 @@ struct SidebarDrawer: View {
   @EnvironmentObject var model: AppModel
   @Environment(RemoteRunStore.self) var run
   @Environment(ExecutionTargetCoordinator.self) var targets
+  @Environment(FleetStore.self) private var fleet
   @StateObject private var actions = SessionActionCenter()
   @State private var expandedProjects: Set<String> = []
   @GestureState private var touchingSessions = false
@@ -20,6 +21,9 @@ struct SidebarDrawer: View {
   @State private var refreshDetails: CatalogRefreshDetailsSnapshot?
   @State private var manualRefreshing = false
   @State private var refreshToastID = 0
+  #if DEBUG
+  @State private var refreshCommit: CheckedContinuation<Void, Never>?
+  #endif
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var failure: RemoteRunStore.CatalogRefreshFailure? {
@@ -31,10 +35,19 @@ struct SidebarDrawer: View {
     mainColumn
     .background(Palette.sidebar)
     .overlay(alignment: .top) {
+      #if DEBUG
+      if let refreshCommit {
+        Button("完成测试目录写入") {
+          self.refreshCommit = nil
+          refreshCommit.resume()
+        }.accessibilityIdentifier("complete-test-refresh")
+      }
+      #endif
       if refreshToastVisible && failure == nil {
         Text(ConnectionCopy.refreshSuccess).font(Typography.meta.weight(.semibold))
           .foregroundStyle(Palette.main).padding(.horizontal, 16).frame(minHeight: 36)
           .background(Palette.fg, in: Capsule()).padding(.top, 64).transition(Motion.fade)
+          .accessibilityIdentifier("home-refresh-success")
       }
     }
     .overlay(alignment: .bottom) {
@@ -52,8 +65,23 @@ struct SidebarDrawer: View {
     }
     // The shell owns `targets.setHomeVisible(_:)`: the list counts as visible
     // only while the drawer is open, and the shell outlives one collapse.
-    .onChange(of: isPresented, initial: true) { _, open in newSessionFocused = open }
-    .onDisappear { refreshToastVisible = false }
+    .onChange(of: isPresented, initial: true) { _, open in
+      newSessionFocused = open
+      guard open, run.hasConnection else { return }
+      // Badge counts are a host read; failures stay silent here and surface on
+      // the notification screen itself.
+      Task {
+        fleet.activate(scopeID: targets.selectedScope.id, client: targets.selectedStore.makeClient())
+        await fleet.refreshUnreadCount()
+      }
+    }
+    .onDisappear {
+      refreshToastVisible = false
+      #if DEBUG
+      refreshCommit?.resume()
+      refreshCommit = nil
+      #endif
+    }
     .sheet(item: $refreshDetails) { details in
       CatalogRefreshDetails(failure: details.failure, lastFullRefresh: details.lastFullRefresh,
                             address: details.address, paired: details.paired, issues: details.issues)
@@ -103,6 +131,7 @@ struct SidebarDrawer: View {
     VStack(spacing: 0) {
       header
       newSessionRow
+      fleetRows
       searchField
       ScrollView {
         VStack(spacing: 0) {
@@ -118,15 +147,21 @@ struct SidebarDrawer: View {
           if !run.hasConnection { notPairedEmpty }
           HomeSessions(expandedProjects: $expandedProjects, touching: touchingSessions,
                        canShowEmpty: run.hasConnection && failure == nil && !refreshing && catalogVerified,
-                       onOpen: open, onNewTask: onNewSession,
+                       drawerOpen: isPresented, onOpen: open, onOpenProject: openProject, onNewTask: onNewSession,
                        onRowAction: handle,
-                       onOpenTool: { onCollapse(); model.route = .toolPanel($0) })
+                       onOpenTool: { kind in
+                         let scope = targets.toolPanelScope
+                         onCollapse()
+                         model.route = .toolPanel(kind, scope)
+                       })
           if run.hasConnection && targets.homeSessions.isEmpty && refreshing {
             PlaceholderRows(label: ConnectionCopy.readingSessions, count: 6, rowHeight: 48).padding(.top, 8)
           }
         }
       }
       .scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+      .scrollBounceBehavior(.always, axes: .vertical)
+      .accessibilityIdentifier("sidebar-session-list")
       .refreshable { await showManualRefresh() }
       // Observe the scroll surface itself; a child DragGesture steals its pan.
       .simultaneousGesture(DragGesture(minimumDistance: 0).updating($touchingSessions) { _, value, _ in value = true })
@@ -154,6 +189,45 @@ struct SidebarDrawer: View {
     .padding(.horizontal, 12).padding(.top, 4)
   }
 
+  private var fleetRows: some View {
+    HStack(spacing: 8) {
+      fleetEntry(symbol: "calendar.badge.clock", title: FleetCopy.schedulesTitle, badge: nil,
+                 identifier: "drawer-fleet-schedules") { model.route = .fleet }
+      fleetEntry(symbol: Symbol.bell, title: FleetCopy.notificationsTitle,
+                 badge: fleet.confirmedUnread, identifier: "drawer-fleet-notifications") {
+        model.route = .notifications
+      }
+    }
+    .padding(.horizontal, 12).padding(.top, 8)
+  }
+
+  private func fleetEntry(symbol: String, title: String, badge: Int?, identifier: String,
+                          open: @escaping () -> Void) -> some View {
+    Button {
+      onCollapse()
+      open()
+    } label: {
+      HStack(spacing: 7) {
+        Image(systemName: symbol).font(.system(size: 15))
+        Text(title).font(Typography.meta.weight(.semibold)).lineLimit(1)
+        Spacer(minLength: 0)
+        if let badge, badge > 0 {
+          Text(FleetCopy.unreadCount(badge))
+            .font(.system(size: 10, weight: .bold)).foregroundStyle(Palette.onAccent)
+            .padding(.horizontal, 5).frame(minHeight: 16)
+            .background(Palette.bad, in: Capsule())
+        }
+      }
+      .foregroundStyle(Palette.fg).padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 40)
+      .background(Palette.main, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.border))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(badge.map { $0 > 0 ? "\(title)，\(FleetCopy.unreadSummary($0))" : title } ?? title)
+    .accessibilityIdentifier(identifier)
+  }
+
   private var footer: some View {
     HStack(spacing: 4) {
       Text(ConnectionCopy.panelProvenance(targets.filterLabel,
@@ -172,6 +246,8 @@ struct SidebarDrawer: View {
       TextField(ConnectionCopy.searchSessions, text: $model.query).font(Typography.rowTitle)
         .textInputAutocapitalization(.never).autocorrectionDisabled()
         .accessibilityIdentifier("home-search")
+        .accessibilityHidden(!isPresented)
+        .id(isPresented)
       if !model.query.isEmpty {
         Button { model.query = "" } label: {
           Image(systemName: "xmark.circle.fill").font(Typography.reply).foregroundStyle(Palette.dim2)
@@ -187,21 +263,32 @@ struct SidebarDrawer: View {
 
   private var header: some View {
     HStack(spacing: 0) {
-      Picker(selection: filterSelection) {
-        Text(ConnectionCopy.allHosts).tag("all")
+      Menu {
+        Button {
+          targets.selectFilter(.all)
+        } label: {
+          if allHostsSelected { Label(ConnectionCopy.allHosts, systemImage: "checkmark") }
+          else { Text(ConnectionCopy.allHosts) }
+        }
         ForEach(targets.targetScopes) { target in
-          Text(target.label).tag(target.id)
+          Button {
+            targets.selectFilter(.target(target))
+          } label: {
+            if isSelected(target) { Label(target.label, systemImage: "checkmark") }
+            else { Text(target.label) }
+          }
         }
       } label: {
         hostChip
       }
-      .pickerStyle(.menu)
       .accessibilityLabel(ConnectionCopy.filterHosts)
       .accessibilityValue(targets.filterLabel)
+      .accessibilityHint(hostStatusText)
 
       Spacer(minLength: 4)
       MoreMenu {
         Button { model.route = .pair } label: { Label(ConnectionCopy.connectMac, systemImage: Symbol.link) }
+          .accessibilityIdentifier("drawer-connect-mac")
         Button { model.route = .settings } label: { Label(ConnectionCopy.settings, systemImage: Symbol.gear) }
       }
       Button { onCollapse() } label: {
@@ -215,18 +302,38 @@ struct SidebarDrawer: View {
     .padding(.horizontal, 16).frame(minHeight: 48)
   }
 
-  private var filterSelection: Binding<String> {
-    Binding(get: {
-      switch targets.homeFilter {
-      case .all: return "all"
-      case let .target(scope): return scope.id
-      }
-    }, set: { value in
-      if value == "all" { targets.selectFilter(.all) }
-      else if let scope = targets.targetScopes.first(where: { $0.id == value }) {
-        targets.selectFilter(.target(scope))
-      }
-    })
+  private var allHostsSelected: Bool {
+    if case .all = targets.homeFilter { return true }
+    return false
+  }
+
+  private func isSelected(_ target: ExecutionTargetScope) -> Bool {
+    if case let .target(selected) = targets.homeFilter { return selected.id == target.id }
+    return false
+  }
+
+  // Honest reachability: a paired grant alone is not a green connection.
+  private var statusStore: RemoteRunStore {
+    switch targets.homeFilter {
+    case .all: return run
+    case let .target(scope): return targets.store(for: scope)
+    }
+  }
+  private var hostStatusColor: Color {
+    let store = statusStore
+    guard store.hasConnection else { return Palette.dim2 }
+    if store.reachable == false { return Palette.bad }
+    if !store.executionTargetAvailable { return Palette.warn }
+    if store.reachable == true { return Palette.ok }
+    return Palette.warn
+  }
+  private var hostStatusText: String {
+    let store = statusStore
+    guard store.hasConnection else { return ConnectionCopy.statusNotPaired }
+    if store.reachable == false { return ConnectionCopy.statusOffline }
+    if !store.executionTargetAvailable { return ConnectionCopy.statusTargetUnavailable }
+    if store.reachable == true { return ConnectionCopy.statusConnected }
+    return ConnectionCopy.statusUnverified
   }
 
   private var hostChip: some View {
@@ -234,14 +341,16 @@ struct SidebarDrawer: View {
       if refreshing {
         ProgressView().controlSize(.mini).accessibilityLabel(ConnectionCopy.refreshing)
       } else {
-        Circle().fill(run.hasConnection ? Palette.ok : Palette.dim2).frame(width: 7, height: 7).accessibilityHidden(true)
+        Circle().fill(hostStatusColor).frame(width: 7, height: 7).accessibilityHidden(true)
       }
       Text(targets.filterLabel).font(Typography.headerTitle).lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
       Image(systemName: Symbol.chevrons).font(Typography.meta).foregroundStyle(Palette.dim)
     }
     .foregroundStyle(Palette.fg)
     .padding(.horizontal, 14).frame(minHeight: 36)
     .background(Palette.panel2, in: Capsule())
+    .fixedSize(horizontal: true, vertical: false)
     .frame(minHeight: 44).contentShape(Rectangle())
   }
 
@@ -256,6 +365,12 @@ struct SidebarDrawer: View {
   }
   private var failurePresented: Binding<Bool> {
     Binding(get: { actions.failure != nil }, set: { if !$0 { actions.failure = nil } })
+  }
+
+  private func openProject(_ root: HomeSessionCatalog.Root) {
+    guard targets.targetScopes.contains(root.scope) else { return }
+    onCollapse()
+    model.openProjectChat(scope: root.scope, cwd: root.cwd, label: root.label, target: root.target)
   }
 
   private func open(_ row: ExecutionTargetCoordinator.HomeSession) {
@@ -275,6 +390,18 @@ struct SidebarDrawer: View {
     guard !manualRefreshing else { return }
     manualRefreshing = true; refreshToastVisible = false
     defer { manualRefreshing = false }
+    #if DEBUG
+    // Let the UI test release the simulated host write after the pull gesture
+    // settles. The normal cache commit and coordinator decide success.
+    let pauseCommit = ProcessInfo.processInfo.arguments.contains("-uiPauseManualRefresh") && run.prepareRefreshDetailsFixture()
+    if pauseCommit {
+      let pendingCommit = $refreshCommit
+      run.catalogFixture?.beforePersist = { @MainActor in
+        await withCheckedContinuation { pendingCommit.wrappedValue = $0 }
+      }
+    }
+    defer { if pauseCommit { run.catalogFixture = nil } }
+    #endif
     // SwiftUI can cancel its refreshable task as the refreshed view is rebuilt.
     // The coordinator's committed result, not that UI task, proves refresh success.
     guard await targets.refreshHome() else { return }
@@ -298,7 +425,7 @@ struct SidebarDrawer: View {
     ForEach(targets.pendingScopes) { scope in
       let store = targets.store(for: scope)
       if store.hasUnresolvedRun {
-        Button { targets.select(scope); model.route = .chat } label: {
+        Button { model.returnToRun(scope: scope) } label: {
           HStack {
             Image(systemName: store.observationInterrupted ? "wifi.exclamationmark" : "bubble.left.and.bubble.right")
             VStack(alignment: .leading, spacing: 3) {
@@ -323,24 +450,34 @@ struct SidebarDrawer: View {
         VStack(alignment: .leading, spacing: 0) {
           sectionTitle(ConnectionCopy.pendingMessages(scope.label))
           ForEach(store.backgroundSends) { pending in
-            HStack(alignment: .top, spacing: 10) {
-              VStack(alignment: .leading, spacing: 4) {
-                Text(pending.routing.prompt).font(Typography.rowTitle).lineLimit(2)
-                Text(pending.uncertainty != nil ? ConnectionCopy.targetResultUnknown :
-                     pending.failure.map(ConnectionCopy.rejectedMessage) ??
-                     ConnectionCopy.rowContext(host: nil, project: projectName(pending.routing.cwd), provider: pending.routing.providerId))
-                  .font(Typography.meta).foregroundStyle(pending.failure == nil ? Palette.dim : Palette.bad).lineLimit(2)
+            VStack(alignment: .leading, spacing: 6) {
+              HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(pending.routing.prompt).font(Typography.rowTitle).lineLimit(2)
+                  Text(pending.uncertainty != nil ? ConnectionCopy.targetResultUnknown :
+                       pending.failure.map(ConnectionCopy.rejectedMessage) ??
+                       ConnectionCopy.rowContext(host: nil, project: projectName(pending.routing.cwd), provider: pending.routing.providerId))
+                    .font(Typography.meta).foregroundStyle(pending.failure == nil ? Palette.dim : Palette.bad).lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                if pending.uncertainty == nil, pending.failure == nil {
+                  ProgressView().controlSize(.small).accessibilityLabel(ConnectionCopy.sending)
+                } else if pending.uncertainty == nil {
+                  Button { store.discardRejectedSend(pending.intentId) } label: {
+                    Image(systemName: "xmark").font(Typography.meta.weight(.semibold)).frame(width: 44, height: 44)
+                  }.buttonStyle(.plain).foregroundStyle(Palette.dim).accessibilityLabel(ConnectionCopy.remove)
+                }
               }
-              Spacer(minLength: 8)
               if pending.uncertainty != nil {
-                Button(ConnectionCopy.reconcileResult) { store.reconcileUncertain(intentId: pending.intentId) }
-                  .font(.caption).frame(minHeight: 44)
-              } else if pending.failure == nil {
-                ProgressView().controlSize(.small).accessibilityLabel(ConnectionCopy.sending)
-              } else {
-                Button { store.discardRejectedSend(pending.intentId) } label: {
-                  Image(systemName: "xmark").font(Typography.meta.weight(.semibold)).frame(width: 44, height: 44)
-                }.buttonStyle(.plain).foregroundStyle(Palette.dim).accessibilityLabel(ConnectionCopy.remove)
+                UnknownSendRecoveryBar(store: store, intentId: pending.intentId, showReconcile: true)
+              }
+              if let target = pending.identity.projectChat {
+                Button(ProjectChatCopy.openConversation) {
+                  onCollapse()
+                  model.openProjectChat(scope: scope, cwd: pending.routing.cwd,
+                                        label: projectName(pending.routing.cwd), target: target)
+                }
+                .font(Typography.meta.weight(.semibold)).frame(minHeight: 44)
               }
             }.padding(.vertical, 12)
           }

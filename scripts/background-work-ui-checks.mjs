@@ -9,7 +9,7 @@ export async function exercise() {
     }
   }
   const click = (selector) => document.querySelector(selector).click()
-  const status = () => document.querySelector('.run-status b')?.textContent
+  const status = () => document.querySelector('.turn-live-status-label')?.textContent
   await wait(() => document.querySelector('#new-run'))
   click('#new-run')
   await wait(() => status() === '等待后台任务')
@@ -57,9 +57,9 @@ export async function exercise() {
   const wholeBefore = Number(document.querySelector('#fixture').dataset.wholeStops)
   click('.run-status-stop')
   await wait(() => Number(document.querySelector('#fixture').dataset.wholeStops) === wholeBefore + 1)
-  check(document.querySelector('.run-status-stop').textContent.includes('停止本轮'), 'Whole-run stop scope is ambiguous')
+  check(document.querySelector('.run-status-stop').textContent.includes('停止本轮') || document.querySelector('.run-status-stop').getAttribute('aria-label') === '停止本轮', 'Whole-run stop scope is ambiguous')
   click('#done')
-  await wait(() => !document.querySelector('.run-status'))
+  await wait(() => !document.querySelector('.turn-live-status'))
   check(!document.querySelector('.background-work-panel'), 'Archived turn still exposes live task controls')
   click('#new-run')
   await wait(() => document.querySelector('[aria-label="停止任务 a"]'))
@@ -84,13 +84,18 @@ export async function exercise() {
   click('#resume')
   await wait(() => status() === '运行中')
   click('#done')
-  await wait(() => !document.querySelector('.run-status'))
+  await wait(() => !document.querySelector('.turn-live-status'))
   const piDone = document.querySelector('.background-work-panel')
   check(piDone, 'Pi child task card disappeared when only the main turn finished')
   check(piDone.querySelector('.background-work-name').textContent === 'worker', 'Pi child identity changed after turn completion')
   check(piDone.querySelector('.background-work-state').textContent === '等待结果', 'Pi child task no longer reports its observed waiting state')
   check(!piDone.querySelector('button'), 'Pi task exposed a stop control after the main turn completed')
-  return { compactDisclosure: true, viewport: [innerWidth, innerHeight], waitingWithoutSkeleton: true, stopAcknowledgmentNotTerminal: true, targetedStop: true, quietNotFailure: true, resumeAndArchive: true, unknownVersion: true, piWaitAndResume: true }
+  click('#rotom-run')
+  await wait(() => status() === '等待子 Agent')
+  check(document.querySelector('.background-work-provider').textContent === 'Rotom', 'Rotom Provider attribution missing')
+  check(document.querySelector('.background-work-state').textContent === '运行中', 'Running Rotom subtask is not reported as running')
+  check(!document.querySelector('.background-work-panel').innerText.includes('等待结果'), 'Running subtask was shown as waiting for a result')
+  return { compactDisclosure: true, viewport: [innerWidth, innerHeight], waitingWithoutSkeleton: true, stopAcknowledgmentNotTerminal: true, targetedStop: true, quietNotFailure: true, resumeAndArchive: true, unknownVersion: true, piWaitAndResume: true, rotomRunning: true }
 }
 
 export async function exerciseCompactCard(win) {
@@ -178,19 +183,27 @@ export async function exerciseCompactCard(win) {
     await win.webContents.executeJavaScript(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`)
     win.setSize(640, 700)
     await settle()
-    const layout = await evaluate(() => {
+    const layout = await evaluate(async () => {
       const card = document.querySelector('.background-work-task')
       const header = card.querySelector('.background-work-head')
+      // Under reduced motion the card inherits an animated color from its
+      // turn. Two frames can still show the previous theme or a blend.
+      const transitions = document.getAnimations().filter(animation =>
+        animation instanceof CSSTransition && animation.effect?.target?.contains(card) &&
+        ['color', 'background-color'].includes(animation.transitionProperty))
+      await Promise.all(transitions.map(animation => animation.finished))
       return {
-        background: getComputedStyle(card).backgroundColor,
+        surface: getComputedStyle(document.body).backgroundColor,
+        foreground: getComputedStyle(card).color,
         overflow: card.scrollWidth > card.clientWidth || header.scrollWidth > header.clientWidth,
         focus: document.activeElement === card.querySelector('summary')
       }
     })
     check(!layout.overflow && layout.focus, `${theme} narrow card overflows or lost keyboard focus`)
-    colors.push(layout.background)
+    colors.push(layout)
   }
-  check(colors[0] !== colors[1], 'Light and dark themes did not use distinct project surfaces')
+  check(colors[0].surface !== colors[1].surface && colors[0].foreground !== colors[1].foreground,
+    `Light and dark themes did not use distinct project surfaces: ${JSON.stringify(colors)}`)
   win.setSize(960, 800)
   await settle()
   return { nativeDisclosure: true, keyboardCollapse: true, nativeTargetedStop: true, rejectionAllowsUserRetry: true, transportUnknownLocked: true, piUnavailableControlHidden: true, onlyIdAndReceipt: true, longNameEllipsis: true, narrowThemes: ['light', 'dark'] }
@@ -229,11 +242,11 @@ export async function exerciseClock() {
   await wait(() => elapsed() === '00:02')
   document.querySelector('#unknown-start').click()
   await wait(() => !elapsed() && clock.timers === 0)
-  check(document.querySelector('.run-status'), 'missing timestamp hid the running status')
+  check(document.querySelector('.turn-live-status'), 'missing timestamp hid the running status')
   document.querySelector('#new-run').click()
   await wait(() => elapsed() === '00:00' && clock.timers === 1)
   document.querySelector('#done').click()
-  await wait(() => !document.querySelector('.run-status') && clock.timers === 0)
+  await wait(() => !document.querySelector('.turn-live-status') && clock.timers === 0)
   clock.visibility('hidden')
   clock.visibility('visible')
   check(clock.timers === 0, 'unmounted clock leaked a visibility listener')
@@ -330,7 +343,7 @@ export async function exerciseRecovery(scenario) {
       await wait(() => state().phase === 'working' && state().acks === '1')
       click('#resolve-first')
       await tick()
-      check(state().phase === 'working' && state().acks === '1', 'Older recovery overwrote or acknowledged newer state')
+      check(state().phase === 'working' && state().acks === '1', `Older recovery overwrote or acknowledged newer state: ${JSON.stringify({ ...state() })}`)
     } else {
       click('#switch-focus')
       await wait(() => state().run === 'other')

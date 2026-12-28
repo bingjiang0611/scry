@@ -7,6 +7,7 @@ import { performance, PerformanceObserver, type PerformanceEntry } from 'node:pe
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { recordDiagnosticStage, parseProtocolLine, protocolLine, stageKind } from './performance-abab-protocol.mjs'
 import { performanceAbabHarnessFiles } from './performance-abab-harness.mjs'
+import type { OrchestrationCommitTiming } from './performance-orchestration-scenario'
 
 // The mocks wrap the real APIs only while a measured batch is active. Fixture setup and cleanup
 // are therefore excluded, while both source revisions see the identical instrumentation.
@@ -22,7 +23,16 @@ type Stage = {
   provenance: 'vitest-mock-real-call'
 }
 type StageTotals = Record<string, { count: number; totalMs: number; maxMs: number }>
-type BatchContext = { side: string; scenario: string; batchId: string; startedAtMs: number; stages: Stage[]; stageTotals: StageTotals; droppedStageCount: number }
+type BatchContext = {
+  side: string
+  scenario: string
+  batchId: string
+  startedAtMs: number
+  stages: Stage[]
+  stageTotals: StageTotals
+  droppedStageCount: number
+  orchestrationCommits?: OrchestrationCommitTiming[]
+}
 let batchContext: BatchContext | undefined
 
 function recordStage(context: BatchContext | undefined, kind: string, operation: string, startedAtMs: number): void {
@@ -113,21 +123,14 @@ const fixtureModule = enabled ? await import('./performance-baseline-fixture') :
 const scenarioModule = enabled ? await import('./performance-baseline-scenarios') : undefined
 type Fixture = ReturnType<typeof import('./performance-baseline-fixture')['makeFixture']>
 type ScenarioMap = ReturnType<typeof import('./performance-baseline-scenarios')['scenariosFor']>
-type Batch = {
-  scenario: string
-  batchId: string
+type Batch = BatchContext & {
   durationMs: number
-  startedAtMs: number
   endedAtMs: number
   counters: Record<string, number>
-  stages: Stage[]
-  stageTotals: StageTotals
-  droppedStageCount: number
   cpuUserMs: number
   cpuSystemMs: number
   eventLoopActiveMs: number
   eventLoopIdleMs: number
-  side: string
 }
 
 let fixture: Fixture | undefined
@@ -161,6 +164,7 @@ async function runBatch(request: Request): Promise<Batch> {
   const loopBefore = performance.eventLoopUtilization()
   const startedAtMs = performance.now()
   const context: BatchContext = { side, scenario: request.scenario, batchId: request.batchId, startedAtMs, stages: [], stageTotals: {}, droppedStageCount: 0 }
+  if (request.scenario === 'orchestration.pre-first-token') context.orchestrationCommits = []
   batchContext = context
   let counters: Record<string, number> | undefined
   try {
@@ -174,9 +178,8 @@ async function runBatch(request: Request): Promise<Batch> {
   if (!counters) throw new Error(`ABAB scenario returned no counters: ${request.scenario}`)
   if (existing.length) expect(counters).toEqual(existing.at(-1)!.counters)
   return {
-    scenario: request.scenario, batchId: request.batchId, side,
-    durationMs: (endedAtMs - startedAtMs) / scenario.iterations, startedAtMs, endedAtMs,
-    counters, stages: context.stages, stageTotals: context.stageTotals, droppedStageCount: context.droppedStageCount,
+    ...context, counters, endedAtMs,
+    durationMs: (endedAtMs - startedAtMs) / scenario.iterations,
     cpuUserMs: cpu.user / 1000, cpuSystemMs: cpu.system / 1000,
     eventLoopActiveMs: loop.active, eventLoopIdleMs: loop.idle
   }
@@ -235,7 +238,9 @@ async function finish(request: Request): Promise<void> {
 
 async function main(): Promise<void> {
   fixture = fixtureModule!.makeFixture()
-  scenarios = scenarioModule!.scenariosFor(fixture)
+  scenarios = scenarioModule!.scenariosFor(fixture, timing => {
+    batchContext?.orchestrationCommits?.push(timing)
+  })
   gcObserver.observe({ entryTypes: ['gc'] })
   for (const scenario of Object.values(scenarios)) {
     for (let warmup = 0; warmup < (scenario.warmups ?? 1); warmup++) {

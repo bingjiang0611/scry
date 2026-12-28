@@ -1,5 +1,6 @@
 import { BACKGROUND_WORK_COPY as copy } from './constants/copy'
 import type { BackgroundWork } from '@shared/background-work'
+import { usesPiRpcTransport } from './rotom-provider'
 
 /**
  * A run blocked on AskUserQuestion is still active, but it is waiting on the
@@ -22,12 +23,12 @@ export function backgroundWorkStatus(work: BackgroundWork | undefined): { label:
     hint: '长时间未收到新事件，不代表失败；可继续等待或停止',
     waiting: true
   }
-  if (work.phase === 'waiting' && work.providerId === 'pi' &&
+  if (work.phase === 'waiting' && usesPiRpcTransport(work.providerId) &&
     work.tasks.some(task => task.kind === 'command' && task.state === 'running' && !task.status)) {
     return { label: copy.commandActive, hint: copy.commandHint, waiting: true }
   }
   if (work.phase === 'waiting') return {
-    label: work.providerId === 'pi' ? '等待子 Agent' : '等待后台任务',
+    label: usesPiRpcTransport(work.providerId) ? '等待子 Agent' : '等待后台任务',
     hint: '新消息将排队等待',
     waiting: true
   }

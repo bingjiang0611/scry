@@ -7,6 +7,8 @@ import { protocolMismatch } from './remote-protocol'
 import { claimModeOf, dispatchMessage } from '../../host-runtime/orchestration/dispatch-mode'
 import type { LanAdvertisement } from './remote-lan-listener'
 import { HOST_TRANSPORT_CAPABILITIES, INNER_IDLE_TIMEOUT_MS } from './inner-mtls-protocol'
+import type { AuthenticatedRemoteRoute } from './authenticated-remote-route'
+import { FLEET_CAPABILITY, FLEET_INBOUND_OP } from './fleet-inbound-seam'
 
 // The device-facing request vocabulary: which controller capability an
 // authenticated request reaches, and how its envelope is bounded before it does.
@@ -67,7 +69,8 @@ export async function dispatchRemoteRequest(
   lanAdvertisement: () => LanAdvertisement | undefined = () => undefined,
   connectionSignal?: AbortSignal,
   networkSubscribe?: LocalEndpointHandlers['subscribe'],
-  desktopTransport = false
+  desktopTransport = false,
+  remoteRoutes?: readonly AuthenticatedRemoteRoute[]
 ): Promise<unknown> {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { error: 'invalid_request' }
   const request = parsed as RemoteRequestEnvelope
@@ -86,7 +89,7 @@ export async function dispatchRemoteRequest(
       const lan = lanAdvertisement()
       return { pong: {
         serverTime: Date.now(), idleTimeoutMs: INNER_IDLE_TIMEOUT_MS,
-        capabilities: [...HOST_TRANSPORT_CAPABILITIES, ...(lan ? ['lan'] : [])],
+        capabilities: [...HOST_TRANSPORT_CAPABILITIES, ...(remoteRoutes?.some((route) => route.op === FLEET_INBOUND_OP && (route.available?.() ?? true)) ? [FLEET_CAPABILITY] : []), ...(lan ? ['lan'] : [])],
         ...(lan ? { lan } : {})
       } }
     }
@@ -120,9 +123,14 @@ export async function dispatchRemoteRequest(
     if (request.op === 'attachmentCommit') {
       return await controller.attachmentCommit(fingerprint, request)
     }
-    if (request.op === 'submit' || request.op === 'submitAtLog' ||
+    if (request.op === 'submit' || request.op === 'submitAtLog' || request.op === 'projectSubmit' ||
         request.op === 'intentStatusAtLog') {
       const { intentId, knownLogId } = request
+      const projectSubmit = request.op === 'projectSubmit'
+      if (projectSubmit && (typeof request.detail !== 'string' || Object.keys(request).some(key =>
+        !['op', 'protocol', 'deviceLabel', 'keepAlive', 'intentId', 'knownLogId', 'mode', 'detail'].includes(key)))) {
+        return { error: 'invalid_request' }
+      }
       if (typeof intentId !== 'string' || (request.op === 'submitAtLog' && knownLogId === undefined) ||
           (knownLogId !== undefined && (typeof knownLogId !== 'string' || !knownLogId || knownLogId.length > 128))) {
         return { error: 'invalid_request' }
@@ -131,13 +139,14 @@ export async function dispatchRemoteRequest(
       // need the live run's control object, which the network endpoint does not own.
       const claimMode = claimModeOf(request.mode)
       if (claimMode === 'invalid') return { error: 'invalid_request' }
-      if (request.op === 'submit' || request.op === 'submitAtLog') {
+      if (request.op === 'submit' || request.op === 'submitAtLog' || projectSubmit) {
         // D2: the device states how its message reaches the session and one decision function turns
         // that into the claim mode the authority records. Steer and restart are refused above because
         // they need the live run's control object, which this endpoint does not own.
         const dispatched = await dispatchMessage(claimMode === 'queued' ? 'queue' : 'immediate', {
           submit: (mode) => controller.submitReceivedIntent(fingerprint, {
             intentId, detail: request.detail, knownLogId,
+            ...(projectSubmit ? { projectSubmit: true as const } : {}),
             ...(mode === 'queued' ? { claimMode: 'queued' as const } : claimMode ? { claimMode: 'immediate' as const } : {})
           }),
           liveRunId: () => undefined,
@@ -305,6 +314,14 @@ export async function dispatchRemoteRequest(
     if (request.op === 'output') {
       if (typeof request.runId !== 'string' || !Number.isSafeInteger(request.cursor)) return { error: 'invalid_request' }
       return { output: await controller.runOutput(fingerprint, { runId: request.runId, cursor: request.cursor as number }) }
+    }
+    const route = remoteRoutes?.find((candidate) => candidate.op === request.op)
+    if (route) {
+      // Transport metadata was already applied above; a route sees only its own
+      // bounded fields and the verified peer identity.
+      controller.authorizeDevicePeer(fingerprint)
+      const { keepAlive: _keepAlive, deviceLabel: _deviceLabel, protocol: _protocol, ...routeRequest } = request
+      return await route.handle(fingerprint, routeRequest as Record<string, unknown>)
     }
     return { error: 'unknown_op' }
   } catch (error) {

@@ -28,7 +28,7 @@ export interface AnswerInput { runId: string; answerId: string; response: AgentQ
 
 export function answerRunQuestion(deps: RunControlDeps, peerCertSHA256: string, input: AnswerInput): RemoteQuestionAnswerReceipt {
     deps.authorizeDevice(peerCertSHA256)
-    if (!deps.isRemoteRun(input.runId)) {
+    if (!deps.isRemoteRun(input.runId) && !deps.interactions.hasClosedAnswer(input.runId, input.response?.questionId)) {
       const run = deps.macRun(input.runId)
       const response = input.response as { runId?: unknown; questionId?: unknown } | null
       if (!response || response.runId !== input.runId ||

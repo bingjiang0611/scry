@@ -111,7 +111,12 @@ export function mapRunRow(row: Record<string, unknown>): RunProjectionRow {
     contentGapReason: (row.content_gap_reason as string | null) ?? null,
     queueSteerState: (row.queue_steer_state as 'pending' | 'unknown' | null) ?? null,
     queueSteerEvidence: mapSteerEvidence(row.queue_steer_evidence as string | null),
-    permissionMode: (row.permission_mode as RunProjectionRow['permissionMode']) ?? null
+    permissionMode: (row.permission_mode as RunProjectionRow['permissionMode']) ?? null,
+    modelId: (row.model_id as string | null) ?? null,
+    modelProviderId: (row.model_provider_id as string | null) ?? null,
+    effort: (row.effort as string | null) ?? null,
+    delegationRefs: parseJson<string[]>(row.delegation_refs as string | null),
+    intentCommandId: (row.intent_command_id as string | null) ?? null
   }
 }
 

@@ -38,6 +38,12 @@ function liveSession(input: {
   for (const key of input.projectionKeys ?? []) {
     const named = input.view.getSession(key)
     if (named?.activeRunId) return named
+    // A remote or fleet session may be keyed by the run's internal orchestration id rather
+    // than a session key. Only follow it while it is still that session's active run.
+    const run = input.view.getRun(key)
+    if (!run?.sessionKey) continue
+    const owning = input.view.getSession(run.sessionKey)
+    if (owning?.activeRunId === run.runId) return owning
   }
   if (!input.identity || !input.view.getNativeSession) return direct
   try {
@@ -84,4 +90,42 @@ export function resolveAgentCaller(input: {
     },
     groups: record.groups
   }
+}
+
+
+/**
+ * Trusted MCP identity for a run that is alive right now. Used by the scheduled-run
+ * notification sink, where the tool only names its own run id and the host resolves
+ * the caller from the credential registry instead of trusting arguments.
+ */
+export function resolveRunAgentCaller(input: {
+  runId: string
+  registry: SessionCredentialRegistry
+  view: OrchestratorReadView
+}): AgentCallerIdentity | undefined {
+  if (typeof input.runId !== 'string' || input.runId.length === 0) return undefined
+  for (const record of input.registry.list()) {
+    const session = liveSession({
+      sessionKey: record.sessionKey,
+      identity: record.identity,
+      projectionKeys: record.projectionKeys,
+      view: input.view
+    })
+    const runId = session?.activeRunId
+    if (!runId) continue
+    const run = input.view.getRun(runId)
+    if (!run || TERMINAL.has(run.lifecycle)) continue
+    const publicId = run.appRunId ?? run.runId
+    if (publicId !== input.runId && run.runId !== input.runId) continue
+    return {
+      sessionKey: session?.sessionKey ?? record.sessionKey,
+      providerSessionKey: record.providerSessionKey,
+      // The scheduler stores the execution run id (the projection row's internal id), which
+      // differs from the App-named appRunId carried by the MCP tool caller.
+      runId: run.runId,
+      hop: run.hop ?? 0,
+      grantId: run.grantId ?? ''
+    }
+  }
+  return undefined
 }

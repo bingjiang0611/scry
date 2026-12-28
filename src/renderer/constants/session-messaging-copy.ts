@@ -50,5 +50,5 @@ export const COLLABORATION_COPY = {
   confirm: (count: number) => `停止这组协作中的 ${count} 个任务？主会话和你手动发起的任务会继续运行。`,
   unavailable: '无法打开此会话',
   untitled: '未命名会话',
-  status: { pending: '待启动', running: '运行中', queued: '排队中', completed: '已完成', failed: '失败', stopping: '停止中', stopped: '已停止', unknown: '状态未知' }
+  status: { pending: '待启动', running: '运行中', queued: '排队中', waiting: '等待中', completed: '已完成', failed: '失败', stopping: '停止中', stopped: '已停止', lost: '已失联', unknown: '状态未知' }
 } as const

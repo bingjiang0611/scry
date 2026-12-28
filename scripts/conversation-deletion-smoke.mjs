@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { conversationFixtureArchivePath } from './conversation-ownership-smoke.mjs'
-import { clickConversationAction } from './conversation-row-actions.mjs'
+import { archiveAndOpenConversation } from './conversation-row-actions.mjs'
 
 const json = JSON.stringify
 const hash = value => createHash('sha256').update(value).digest('hex')
@@ -27,8 +27,7 @@ export async function exerciseConversationDeletion({ cdp, evaluate, fixture, cli
   await wait(() => evaluate(`Boolean(document.querySelector(${json(entry)}))`), 'live deletion target in sidebar')
   await click(entry)
   await wait(() => evaluate(`document.querySelector('.unified-conversation')?.dataset.conversationId===${json(id)}`), 'deletion target selected before archival')
-  await clickConversationAction({ cdp, evaluate, wait, click }, id, 'archive')
-  await wait(() => evaluate(`!document.querySelector(${json(entry)}) && Boolean(document.querySelector('[aria-label="删除统一对话"]'))`), 'archived target stays open but leaves the sidebar')
+  await archiveAndOpenConversation({ cdp, evaluate, wait, click }, id)
   const oldPreview = await evaluate(`window.scry.conversations.previewDeletion(${json(id)})`)
   assert.deepEqual(new Set(oldPreview.targets.map(target => target.providerId)), new Set(['claude', 'codex']))
   await evaluate(`window.scry.conversations.update(${json(id)},${oldPreview.revision},{kind:'rename',title:'Delete isolated copies'})`)

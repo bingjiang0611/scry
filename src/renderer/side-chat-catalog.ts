@@ -26,6 +26,7 @@ export function createRunControlCatalogReader({ read, settle }: {
     const key = contextKey(context)
     if (inflight === key || loaded === key) return false
     const mine = ++generation
+    loaded = undefined
     inflight = key
     void read(context).then(result => {
       if (mine !== generation) return

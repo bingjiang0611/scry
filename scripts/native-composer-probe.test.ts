@@ -26,7 +26,11 @@ function stubRenderer() {
     onError: () => () => undefined
   }
   const send = () => listeners.get('click')!({ target: { closest: (selector: string) => selector === 'button.send' }, isTrusted: true })
-  return { send, finish: () => onDone!({ runId: 'run-1', stopped: false }) }
+  const stop = () => listeners.get('click')!({
+    target: { closest: (selector: string) => ['button.send', 'button.run-status-stop'].includes(selector) },
+    isTrusted: true
+  })
+  return { send, stop, finish: () => onDone!({ runId: 'run-1', stopped: false }) }
 }
 
 afterEach(() => {
@@ -96,6 +100,19 @@ function stubScene({ turns, rect = { top: 300, bottom: 320, left: 400, right: 80
 }
 
 describe('native composer probe failure diagnostics', () => {
+  it('preserves the start time when the same button changes from Send to Stop', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const renderer = stubRenderer()
+    observeComposer('native composer stop-visible 2', 'stop-visible')
+    const probe = globalThis as unknown as { __composerProbe: { sendAt: number; stopAt: number } }
+    renderer.send()
+    const start = probe.__composerProbe.sendAt
+    vi.advanceTimersByTime(100)
+    renderer.stop()
+    expect(probe.__composerProbe.sendAt).toBe(start)
+    expect(probe.__composerProbe.stopAt - start).toBe(100)
+  })
+
   it('reports the transcript at done and 200/500/1000/3000 ms after settling when the reply never appears', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
     const renderer = stubRenderer()

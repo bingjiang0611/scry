@@ -124,7 +124,7 @@ const tmpPath = recordPath + '.' + process.pid + '.tmp'
 writeFileSync(tmpPath, JSON.stringify(process.argv.slice(2)), { mode: 0o600 })
 renameSync(tmpPath, recordPath)
 for (const line of ${JSON.stringify(options.stderr)}) process.stderr.write(line + '\\n')
-process.exit(${options.exitCode ?? 1})
+process.exitCode = ${options.exitCode ?? 1}
 `)
   chmodSync(executable, 0o755)
   return {

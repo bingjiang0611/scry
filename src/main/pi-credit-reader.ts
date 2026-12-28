@@ -28,17 +28,21 @@ export async function readPiCreditRequests(args: {
   turns: Array<{ runId: string; providerTurnId?: string }>
   sessionFile?: string
   sessionRoot?: string
+  providerId?: 'pi' | 'rotom'
+  legacyRotom?: boolean
   budget?: { remainingEntries: number }
 }): Promise<ReturnType<typeof piCreditEntries>> {
+  const productLabel = args.providerId === 'rotom' ? 'Rotom' : 'Pi'
   const path = args.sessionFile ?? (await locatePiNativeSession({
-    cwd: args.cwd, sessionId: args.sessionId,
+    cwd: args.cwd, sessionId: args.sessionId, providerId: args.providerId,
+    ...(args.legacyRotom ? { legacyRotom: true } : {}),
     sessionRoot: args.sessionRoot ?? join(homedir(), '.pi', 'agent', 'sessions')
   }))?.canonical
-  if (!path) throw new Error('Pi credit session is unavailable in the default session root')
+  if (!path) throw new Error(`${productLabel} credit session is unavailable in the default session root`)
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const info = await file.stat()
-    if (!info.isFile()) throw new Error('Pi credit session is not a regular file')
+    if (!info.isFile()) throw new Error(`${productLabel} credit session is not a regular file`)
     const budget = args.budget ?? { remainingEntries: 1_000_000 }
     const entries: PiCreditEntry[] = []
     let incomplete = false

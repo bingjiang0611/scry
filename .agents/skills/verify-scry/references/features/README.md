@@ -21,7 +21,7 @@ Scry 桌面端和宿主能力的按功能区清单，给改功能的人查「去
 
 ### 会话与侧栏
 
-- [projects-and-sidebar](projects-and-sidebar.md)：项目列表、搜索、折叠、置顶、重命名、移除项目。
+- [projects-and-sidebar](projects-and-sidebar.md) 覆盖项目主对话、工作线程、项目列表、搜索、折叠、置顶、重命名和移除项目。
 - [session-rows-and-activity](session-rows-and-activity.md)：会话行、运行/等待/未读状态、动态分组、后台通知。
 - [new-session-and-composer](new-session-and-composer.md)：新建会话、选区、首条发送、输入框、附件、命令、模型和权限控件。
 - [live-turn-and-controls](live-turn-and-controls.md)：流式回复、工具卡、思考、停止、失败恢复和重试。
@@ -35,6 +35,7 @@ Scry 桌面端和宿主能力的按功能区清单，给改功能的人查「去
 - [agents-surface](agents-surface.md)：右侧 Agents 面板里的子 Agent 状态、工具计数和活动。
 - [questions-and-approvals](questions-and-approvals.md)：提问、回答、待提交确认、权限与 dock 关注。
 - [background-work-and-notices](background-work-and-notices.md)：后台任务面板、后台通知条、服务提示和重启说明。
+- [fleet-schedules](fleet-schedules.md)：定时计划的创建/编辑/暂停/恢复/删除、手动运行与历史、通知中心、定时 MCP 通知和 iOS 推送接线状态；验收仅覆盖隔离 smoke 实例的助手正文读回与 MCP 通知，真实机器/Provider/推送未验收。
 
 ### 右侧工作台
 

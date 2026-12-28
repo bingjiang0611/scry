@@ -219,6 +219,10 @@ export function forwardAppHintToSubscribeHub(
     hub.emitHostNotice(event.notice)
     return
   }
+  if (event.kind === 'fleetNotification') {
+    hub.emitFleetNotification(event.notification)
+    return
+  }
   if (event.kind === 'attention') {
     hub.emitAttention(event.snapshot)
     return
@@ -260,6 +264,7 @@ export function handleAuthorityRunProgress(
         commandSuffix: suffix,
         nativeSessionId: marker.externalSessionId,
         attachNative: true,
+        ...(typeof marker.legacyRotomFrom === 'string' ? { legacyRotomFrom: marker.legacyRotomFrom } : {}),
         catalogRunId: hub.liveRunMeta(canonicalRunId)?.scryRunId
       })
     } else if (marker.event === 'question_opened' && typeof marker.questionId === 'string') {

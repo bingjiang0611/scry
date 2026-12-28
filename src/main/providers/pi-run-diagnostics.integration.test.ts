@@ -109,9 +109,15 @@ describe('Pi run diagnostic integration', () => {
           await expect(handle.promise).resolves.toMatchObject({ status: 'completed' })
           // The exit is external evidence and arrives after the answer; wait for the loss to be
           // projected instead of reading the last event from before it.
-          await vi.waitFor(() => expect(events.filter(event => event.backgroundWork).at(-1)?.backgroundWork).toMatchObject({
-            phase: 'inactive', tasks: [{ taskId: 'child-1', status: 'unconfirmed' }]
-          }), { timeout: 3_000 })
+          await vi.waitFor(() => {
+            const backgroundWork = events.filter(event => event.backgroundWork).at(-1)?.backgroundWork
+            expect(backgroundWork).toMatchObject({
+              phase: 'inactive', taskStop: 'unavailable',
+              tasks: [{ taskId: 'child-1', state: 'lost', canStop: false, canInspect: false }]
+            })
+            // Loss is its own state; only an ordinary clearWidget downgrades a live row to unconfirmed.
+            expect(backgroundWork?.tasks.find(task => task.taskId === 'child-1')?.status).toBeUndefined()
+          }, { timeout: 3_000 })
           // The answer's result was already delivered; the exit cannot take it back or invent one.
           expect(events.filter(event => event.stage === 'result')).toHaveLength(1)
         } else await expect(handle.promise).resolves.toMatchObject({ status: 'completed' })
@@ -126,6 +132,49 @@ describe('Pi run diagnostic integration', () => {
             lastNativeLifecycle: 'agent_settled'
           })
         }
+      } finally {
+        handle.forceKill?.()
+        await handle.promise.catch(() => undefined)
+        await adapter.dispose?.()
+      }
+    })
+  })
+
+  it('keeps unlinked native task notifications as bounded classified diagnostics without raw evidence', async () => {
+    await withProbeFixture(async (profile, cwd) => {
+      const diagnosticPath = join(cwd, 'diagnostics.json')
+      const diagnostics = new PiRunDiagnostics(diagnosticPath)
+      const adapter = createPiAdapter({ listProfiles: async () => [profile], resolveProfile: async () => profile, diagnostics })
+      const events: TraceEvent[] = []
+      const wakes: string[] = []
+      const handle = adapter.run({
+        runId: 'diagnostic-private-notify', prompt: 'private-notify-fixture', cwd, agentProfileId: profile.id,
+        attachments: [], permissionMode: 'full_access',
+        onBackgroundWake(wake) { wakes.push(wake.reason) },
+        emit(event) { events.push(event) }
+      })
+      try {
+        await expect(handle.promise).resolves.toMatchObject({ status: 'completed' })
+        await diagnostics.flush()
+        const content = readFileSync(diagnosticPath, 'utf8')
+        const records = JSON.parse(content).unlinkedNotifications
+        expect(records).toEqual([
+          expect.objectContaining({ category: 'unmatched', count: 1 }),
+          expect.objectContaining({ category: 'no_reference', count: 1 })
+        ])
+        for (const record of records) {
+          expect(Object.keys(record).sort()).toEqual(['at', 'category', 'count'])
+          expect(Number.isNaN(Date.parse(record.at))).toBe(false)
+        }
+        for (const fragment of ['SECRET', 'ghost-secret-id', 'known-run', 'raw diagnostics', 'nameless']) {
+          expect(content).not.toContain(fragment)
+        }
+        expect(wakes).toEqual([])
+        const work = events.filter(event => event.backgroundWork).map(event => event.backgroundWork!)
+        expect(work.some(item => item.tasks.some(task => task.taskId === 'ghost-secret-id' || task.taskId === 'ghost'))).toBe(false)
+        expect(work.some(item => item.tasks.some(task => task.taskId === 'known-run' && task.state === 'complete'))).toBe(true)
+        expect(JSON.stringify(events)).not.toContain('SECRET')
+        expect(JSON.stringify(events)).not.toContain('ghost-secret-id')
       } finally {
         handle.forceKill?.()
         await handle.promise.catch(() => undefined)

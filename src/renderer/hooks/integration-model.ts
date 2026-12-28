@@ -1,4 +1,5 @@
-import type { CapabilityEnvelope, ProviderContext, ProviderId } from '@shared/provider'
+import { isProviderId, PROVIDER_IDS, type CapabilityEnvelope, type ProviderContext, type ProviderId } from '@shared/provider'
+import { usesPiRpcTransport } from '../rotom-provider'
 import type { ProviderCompatibilityAdvisory } from '@shared/provider-compatibility'
 import type { DetectedAgent } from '../env'
 import { isAgentPermissionMode, providerIdForAgentId, type AgentModelRef, type AgentPermissionMode, type AgentRunControlCatalog, type AgentRunControls } from '@shared/runtime'
@@ -12,7 +13,7 @@ export const capabilityMatchesContext = <T>(
 export const capabilityRows = <T>(capability: CapabilityEnvelope<T[]>): T[] => capability.data ?? []
 export const modelKey = (model: AgentModelRef): string => `${model.providerId ?? ''}\0${model.id}`
 export const RUN_CONTROL_PREFERENCES_KEY = 'scry:run-control-preferences:v1'
-export const PROVIDER_IDS: ProviderId[] = ['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity']
+export const RUN_CONTROL_ROUTING_LIMITS = { modelId: 128, effort: 64 } as const
 
 export function shouldResetRunControlCatalog(currentAgentId: string, nextAgentId: string): boolean {
   return currentAgentId !== nextAgentId
@@ -31,6 +32,20 @@ export function providerCompatibilityNotice(agent: { name: string; compatibility
   return `${agent?.name ?? 'Provider'}${version}：${advisory.reason}${recommended}`
 }
 
+export function runControlRoutingBoundsReason(controls: AgentRunControls): string | null {
+  const model = controls.model
+  if (model && (model.id.length === 0 || model.id.length > RUN_CONTROL_ROUTING_LIMITS.modelId ||
+    (model.providerId !== undefined && (model.providerId.length === 0 ||
+      model.providerId.length > RUN_CONTROL_ROUTING_LIMITS.modelId)))) {
+    return '当前 Provider 不支持所选模型、推理强度或权限，请重新选择'
+  }
+  if (controls.effort !== undefined &&
+    (controls.effort.length === 0 || controls.effort.length > RUN_CONTROL_ROUTING_LIMITS.effort)) {
+    return '当前 Provider 不支持所选模型、推理强度或权限，请重新选择'
+  }
+  return null
+}
+
 export function runControlSendBlockedReason(
   providerId: ProviderId,
   capability: CapabilityEnvelope<AgentRunControlCatalog> | null,
@@ -43,12 +58,13 @@ export function runControlSendBlockedReason(
     controls.effort == null
   // Pi has no default approval mode. A cold catalog temporarily resets the selection to
   // default, even when full_access is saved; never send that placeholder to the adapter.
-  if (providerId !== 'pi' && usesProviderDefaults && capability === null && loading) return null
+  if (!usesPiRpcTransport(providerId) && usesProviderDefaults && capability === null && loading) return null
 
   const selectedModel = controls.model && capability?.data
     ? capability.data.models.find((option) => modelKey(option.model) === modelKey(controls.model!))
     : undefined
-  const selectionIsKnown = capability?.data != null &&
+  const withinRoutingBounds = runControlRoutingBoundsReason(controls) === null
+  const selectionIsKnown = withinRoutingBounds && capability?.data != null &&
     (controls.model == null || selectedModel != null) &&
     (controls.effort == null || selectedModel?.efforts.some((option) => option.id === controls.effort) === true) &&
     capability.data.permissions.some((option) => option.id === controls.permissionMode)
@@ -56,7 +72,7 @@ export function runControlSendBlockedReason(
     capability.reason?.includes('最后已知模型目录') === true
   if (cachedCatalog && selectionIsKnown) return null
   if (capability?.data != null && !selectionIsKnown) {
-    return cachedCatalog
+    return withinRoutingBounds && cachedCatalog
       ? '最后已知模型目录不包含当前模型、推理强度或权限，请重新选择'
       : '当前 Provider 不支持所选模型、推理强度或权限，请重新选择'
   }
@@ -239,11 +255,11 @@ export function parseRunControlCatalogCache(
     for (const entry of entries) {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
       const record = entry as Record<string, unknown>
-      const providerId = PROVIDER_IDS.find((candidate) => candidate === record.providerId)
+      const { providerId } = record
       const observedAt = typeof record.observedAt === 'number' && Number.isFinite(record.observedAt)
         ? record.observedAt
         : undefined
-      if (!providerId || observedAt === undefined) continue
+      if (!isProviderId(providerId) || observedAt === undefined) continue
       if (observedAt > now || now - observedAt > RUN_CONTROL_CATALOG_MAX_AGE_MS) continue
       const cwd = typeof record.cwd === 'string' && record.cwd.length <= 4_096
         ? record.cwd

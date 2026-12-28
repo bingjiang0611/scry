@@ -51,6 +51,9 @@ files:
   - "!node_modules/@anthropic-ai/claude-agent-sdk-win32-*/**"
   # The Qoder adapter uses the external qodercli; it does not need the SDK's bundled binary.
   - "!node_modules/@qoder-ai/qoder-agent-sdk/dist/_bundled/**"
+  # croner 在 main 中按 ESM import 使用，renderer 在构建期打包；只保留 package.json、LICENSE 与 ESM 入口，
+  # 不打包未使用的 CJS/UMD 构建和 .d.cts 声明，避免新增依赖把 Linux 打包体积顶过预算。
+  - "!node_modules/croner/dist/{croner.cjs,croner.umd.js,croner.d.cts}"
 
 # App 不再捆绑记录器 CLI：记录器由独立 npm 包安装，工作区的 hook 自己解析它。
 # 唯一随 App 分发的 CLI 是 P5 的宿主 CLI scry-host（wrapper 复用 Electron 的 Node 模式）。

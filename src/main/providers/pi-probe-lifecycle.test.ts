@@ -57,10 +57,12 @@ describe('Pi capability probe lifecycle', () => {
       chmodSync(otherExecutable, 0o755)
       const results = await Promise.all([
         probePiAgent(profile, cwd), probePiAgent(profile, otherCwd),
-        probePiAgent({ ...profile, id: 'pi:rotom' }, cwd),
+        probePiAgent({ ...profile, id: 'pi:0123456789abcdef' }, cwd),
         probePiAgent({ ...profile, executable: otherExecutable }, cwd)
       ])
       expect(results.map((result) => result.state.cwd)).toEqual([cwd, otherCwd, cwd, cwd])
+      expect(starts()).toHaveLength(4)
+      await expect(probePiAgent({ ...profile, id: 'pi:rotom' }, cwd)).rejects.toThrow('Rotom launcher')
       expect(starts()).toHaveLength(4)
     })
   })

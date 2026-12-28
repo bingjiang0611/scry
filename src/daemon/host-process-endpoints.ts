@@ -2,6 +2,7 @@ import type { BackgroundServiceOrchestrationStatus } from '../shared/background-
 import type { BuildIdentity } from '../shared/build-identity'
 import type { HostAdminStore } from './host-admin-store'
 import type { RemoteHostService } from '../main/remote/remote-host-service'
+import type { FleetTransport } from './fleet-transport'
 import { attachDaemonHostAdmin } from './host-admin-runtime'
 import { localEnrollHandlers, openLocalEnrollSocket, openLocalEnrollmentStore } from './local-enrollment'
 import { openLocalChannel } from './local-channel'
@@ -21,6 +22,7 @@ export async function attachDaemonEndpoints(input: {
   activeRuns: () => number
   hostAdmin: HostAdminStore
   remoteHost: () => RemoteHostService | null
+  fleet?: () => FleetTransport | undefined
   orchestrationStatus: () => BackgroundServiceOrchestrationStatus
   log: (line: string) => void
 }): Promise<{
@@ -56,6 +58,7 @@ export async function attachDaemonEndpoints(input: {
     isPackaged: input.isPackaged,
     hostAdmin: input.hostAdmin,
     remoteHost: input.remoteHost,
+    ...(input.fleet ? { fleet: input.fleet } : {}),
     activeRuns: input.activeRuns,
     orchestrationStatus: input.orchestrationStatus,
     log: input.log

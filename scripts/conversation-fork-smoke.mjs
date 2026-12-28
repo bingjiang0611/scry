@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { conversationFixtureArchivePath } from './conversation-ownership-smoke.mjs'
-import { clickConversationAction } from './conversation-row-actions.mjs'
+import { archiveAndOpenConversation } from './conversation-row-actions.mjs'
 
 const json = JSON.stringify
 
@@ -24,8 +24,7 @@ export async function exerciseConversationFork({ cdp, evaluate, fixture, click, 
   const archive = async id => {
     await idle(id)
     await pick(id)
-    await clickConversationAction({ cdp, evaluate, wait, click }, id, 'archive')
-    await wait(() => evaluate(`!document.querySelector('.sidebar [data-conversation-id=${json(id)}]') && Boolean(document.querySelector('[aria-label="删除统一对话"]'))`), 'archived fork stays open for deletion but leaves the sidebar')
+    await archiveAndOpenConversation({ cdp, evaluate, wait, click }, id)
   }
   const remove = async () => {
     await wait(() => evaluate('document.querySelector(\'[aria-label="删除统一对话"]\')?.disabled===false'), 'loaded recovery action')

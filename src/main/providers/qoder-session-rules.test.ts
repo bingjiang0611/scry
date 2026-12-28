@@ -97,10 +97,10 @@ describe('A2: only Providers that can re-send the rule offer the session choice'
   it('declares the capability per Provider', () => {
     expect(Object.fromEntries(Object.entries(PROVIDER_SESSION_CAPABILITIES)
       .map(([id, value]) => [id, value.sessionPermissionRules])))
-      .toEqual({ claude: true, qoder: true, codex: false, opencode: false, pi: false, antigravity: false })
+      .toEqual({ claude: true, qoder: true, codex: false, opencode: false, pi: false, rotom: false, antigravity: false })
     expect(providerKeepsSessionRules('claude')).toBe(true)
     expect(providerKeepsSessionRules('codex')).toBe(false)
     expect(Object.keys(PROVIDER_SESSION_CAPABILITIES).sort()).toEqual(
-      ['antigravity', 'claude', 'codex', 'opencode', 'pi', 'qoder'])
+      ['antigravity', 'claude', 'codex', 'opencode', 'pi', 'qoder', 'rotom'])
   })
 })

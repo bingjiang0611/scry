@@ -4,7 +4,7 @@ export async function runParity({ driver }) {
     await wait(remoteShown, 'new remote session for adoption')
     await read('window.desktopRemoteFixture.autoResetOnSubmit = true; window.desktopRemoteFixture.holdRunStatus = true')
     await click('textarea[aria-label="描述任务"]'); await insert('first remote turn'); await key('Enter')
-    await wait('document.querySelector(".run-status") != null && typeof window.releaseRunStatus === "function"', 'remote run active before native id arrives')
+    await wait('document.querySelector(".turn-live-status[role=status]") != null && typeof window.releaseRunStatus === "function"', 'remote run active before native id arrives')
     await insert('queued remote turn'); await key('Enter')
     // D1: a follow-up on a busy session goes to the host's queue, not a second list in the device.
     await wait('window.desktopRemoteFixture.submitInputs.length === 2', 'remote follow-up dispatched to the host')
@@ -37,7 +37,7 @@ export async function runParity({ driver }) {
     // The host starts the queued entry: the device learns it from the host's intents and shows the
     // run status, while the entry itself leaves the host queue.
     await read(`window.desktopRemoteFixture.intent = { intentId: 'intent-queued', connectionId: 'fixture-connection', context: { cwd: '/fixture/project-a', providerId: 'claude', externalSessionId: 'native-session' }, createdAt: 3, status: 'recorded', runId: 'run-queued-2' }; window.desktopRemoteFixture.runState = "dispatched"; window.desktopRemoteFixture.queueRows = []; window.publishFixtureRemoteUpdate({ runs: true })`)
-    await wait('document.querySelector(".run-status") != null && !document.querySelector(".prompt-queue")', 'host queue entry becomes the running run')
+    await wait('document.querySelector(".turn-live-status[role=status]") != null && !document.querySelector(".prompt-queue")', 'host queue entry becomes the running run')
     check((await fixture()).localStarts === 0, 'Remote queue started local Provider')
     // Cancel the view while a terminal status read is pending: the receipt is
     // retired by main, and the device must not replay the message it already sent.

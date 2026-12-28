@@ -362,6 +362,32 @@ struct ConversationTurnRow<TurnID: Hashable>: View, Identifiable {
 }
 
 extension ConversationTurn {
+  static func refreshSplitBlocks(for turns: [(String, ConversationTurn)],
+                                 publish: ([String: [Int: ConversationSplitPlan]]) -> Void) async {
+    guard !Task.isCancelled else { return }
+    var plans: [String: [Int: ConversationSplitPlan]] = [:]
+    for (id, turn) in turns {
+      var hit: [Int: ConversationSplitPlan] = [:]
+      for candidate in turn.splitCandidates {
+        if let blocks = ConversationMarkdownSplitter.ready(turnID: id, candidate: candidate), blocks.count > 1 {
+          hit[candidate.index] = ConversationSplitPlan(token: candidate.token, blocks: blocks,
+            sourceLength: candidate.text.utf16.count, tailStart: blocks[blocks.count - 1].start,
+            crlfFree: !candidate.text.contains("\r\n"))
+        }
+      }
+      plans[id] = hit
+    }
+    publish(plans)
+    for (id, turn) in turns {
+      for candidate in turn.splitCandidates where plans[id]?[candidate.index]?.token != candidate.token {
+        guard let parsed = await ConversationMarkdownSplitter.parse(turnID: id, candidate: candidate) else { continue }
+        guard !Task.isCancelled else { return }
+        plans[id, default: [:]][candidate.index] = parsed
+        publish(plans)
+      }
+    }
+  }
+
   static func completed(_ turn: RemoteRunStore.CompletedLiveTurn) -> Self {
     Self(prompt: turn.prompt, attachments: turn.attachments,
       runId: turn.hostRunId ?? turn.runId, resultSummary: turn.resultSummary,

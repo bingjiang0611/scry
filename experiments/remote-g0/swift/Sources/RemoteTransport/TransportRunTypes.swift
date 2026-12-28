@@ -137,6 +137,9 @@ extension G0Transport {
   // the Provider's resumable id (nil => pending/unresumable). Display metadata.
   public struct RunSessionRef: Sendable, Equatable, Codable {
     public let sessionId: String; public let externalSessionId: String?; public let providerId: String; public let agentProfileId: String?
+    public let projectCwd: String?
+    public let projectMain: Bool?
+    public let conversationId: String?
     public let cwd: String; public let label: String; public let ts: Double; public let pinnedAt: Double?; public let isActive: Bool?
     // Host-recorded archive time. Only archived catalog reads carry it; nil means
     // "not archived" in the active catalog, never "unknown".
@@ -155,12 +158,14 @@ extension G0Transport {
     public var turnOutcome: TurnOutcome? { lastRunOutcome.flatMap(TurnOutcome.init(rawValue:)) }
     public init(sessionId: String, externalSessionId: String? = nil, providerId: String, agentProfileId: String? = nil,
                 cwd: String, label: String, ts: Double, pinnedAt: Double? = nil, isActive: Bool? = nil,
-                archivedAt: Double? = nil, lastRunOutcome: String? = nil, needsDesktopApproval: Bool? = nil) {
+                archivedAt: Double? = nil, lastRunOutcome: String? = nil, needsDesktopApproval: Bool? = nil,
+                projectCwd: String? = nil, projectMain: Bool? = nil, conversationId: String? = nil) {
       self.sessionId = sessionId; self.externalSessionId = externalSessionId; self.providerId = providerId
       self.agentProfileId = agentProfileId; self.cwd = cwd; self.label = label; self.ts = ts; self.pinnedAt = pinnedAt
       self.isActive = isActive; self.archivedAt = archivedAt
       self.lastRunOutcome = lastRunOutcome
       self.needsDesktopApproval = needsDesktopApproval
+      self.projectCwd = projectCwd; self.projectMain = projectMain; self.conversationId = conversationId
     }
   }
   public struct RunSessionPage: Sendable, Equatable, Codable {
@@ -215,13 +220,19 @@ extension G0Transport {
   }
 
   public struct RunHistoryBackground: Sendable, Equatable, Codable {
+    /// The host attaches a background summary only for Providers that report
+    /// native background work; `source` names that Provider. The iOS history
+    /// loader uses the same list to decide whether a missing first-page summary
+    /// is worth fetching separately.
+    private static let providerIds: Set<String> = ["pi", "rotom"]
+    public static func supports(providerId: String) -> Bool { providerIds.contains(providerId) }
     public let source: String; public let state: String; public let count: Int
     public let tasks: [RunHistoryBackgroundTask]; public let truncated: Bool
     public init(source: String, state: String, count: Int, tasks: [RunHistoryBackgroundTask], truncated: Bool) {
       self.source = source; self.state = state; self.count = count; self.tasks = tasks; self.truncated = truncated
     }
     public func validate() throws {
-      guard source == "pi", ["working", "waiting", "inactive"].contains(state),
+      guard Self.providerIds.contains(source), ["working", "waiting", "inactive"].contains(state),
             count >= 0, count <= 32, count >= tasks.count, tasks.count <= 8 else { throw ProbeError.unexpectedReply }
       for task in tasks {
         guard !task.name.isEmpty, task.name.count <= 80,
@@ -239,13 +250,15 @@ extension G0Transport {
     public static let maxHistorySnapshotBytes = 512
     public let turns: [RunHistoryTurn]; public let offset: Int; public let totalTurns: Int
     public let hasOlder: Bool; public let snapshot: String; public let source: String; public let completeness: String
+    public let pageComplete: Bool?
     public let sourceWarning: String?
     public let background: RunHistoryBackground?
     public init(turns: [RunHistoryTurn], offset: Int, totalTurns: Int, hasOlder: Bool,
                 snapshot: String, source: String, completeness: String, sourceWarning: String? = nil,
-                background: RunHistoryBackground? = nil) {
+                background: RunHistoryBackground? = nil, pageComplete: Bool? = nil) {
       self.turns = turns; self.offset = offset; self.totalTurns = totalTurns; self.hasOlder = hasOlder
       self.snapshot = snapshot; self.source = source; self.completeness = completeness; self.sourceWarning = sourceWarning
+      self.pageComplete = pageComplete
       self.background = background
     }
     /// G6: what the transcript actually shows. A discarded turn keeps its slot on the wire so the host's
@@ -256,16 +269,17 @@ extension G0Transport {
       guard offset >= 0, totalTurns >= offset, turns.count <= totalTurns - offset,
             !turns.contains(where: { ($0.discardedAt ?? 0) < 0 }),
             hasOlder == (offset > 0), !snapshot.isEmpty, snapshot.utf8.count <= Self.maxHistorySnapshotBytes,
-            ["active_memory", "indexed_archive", "index_rebuild", "monolithic", "claude_transcript", "pi_native"].contains(source),
+            ["active_memory", "indexed_archive", "index_rebuild", "monolithic", "claude_transcript", "pi_native", "rotom_native", "managed_conversation"].contains(source),
             sourceWarning == nil || sourceWarning == "native_unavailable",
             ["partial", "complete"].contains(completeness),
+            pageComplete == nil || (pageComplete == true && source == "managed_conversation" && turns.count < totalTurns),
             completeness != "complete" || (offset == 0 && turns.count == totalTurns && source != "active_memory") else {
         throw ProbeError.unexpectedReply
       }
     }
-    func validated(before: Int?, limit: Int, expectedSnapshot: String?) throws -> Self {
+    func validated(before: Int?, limit: Int, expectedSnapshot: String?, managed: Bool = false) throws -> Self {
       try validate()
-      guard turns.count <= limit, offset + turns.count == (before ?? totalTurns),
+      guard (source == "managed_conversation") == managed, turns.count <= limit, offset + turns.count == (before ?? totalTurns),
             expectedSnapshot == nil || expectedSnapshot == snapshot else { throw ProbeError.unexpectedReply }
       return self
     }
@@ -274,7 +288,7 @@ extension G0Transport {
     /// the older-page budget; the host still owns which turns a cursor names.
     func validatedOlder(limit: Int, expectedSnapshot: String?) throws -> Self {
       try validate()
-      guard turns.count <= limit, offset + turns.count <= totalTurns, offset + turns.count != totalTurns,
+      guard source != "managed_conversation", turns.count <= limit, offset + turns.count <= totalTurns, offset + turns.count != totalTurns,
             expectedSnapshot == nil || expectedSnapshot == snapshot else { throw ProbeError.unexpectedReply }
       return self
     }

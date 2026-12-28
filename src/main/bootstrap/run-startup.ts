@@ -155,6 +155,7 @@ export async function startRunProviderAndRegister(deps: RunStartupDeps) {
   if (options.stopSignal && !options.stopSignal.aborted) options.stopSignal.addEventListener('abort', requestRemoteStop)
   let observedProviderStartedAt: string | undefined
   const runProvider = createRunProvider({
+    restartNote: options.restartNote,
     ...(deps.orchestration ? { orchestration: deps.orchestration } : {}),
     providerId, runtimeProvider, providerRegistry, piRunDiagnostics, adapter, request, runtimePrompt, managedConversation, runId, cwd, agentProfileId, resume, attachments, codexHookTrust, openCodePluginTrust, managedInputTextHash, displayPrompt, eventLog, handle, steering, interrupted: () => interrupted, requestStop, stopLatch, stopSignal: options.stopSignal, requestUserInput: options.requestUserInput ?? (async (request, signal) => userQuestionBroker.request(request, signal)), ...(sessionPermissionRules ? { sessionPermissionRules } : {}), ...(deps.onBackgroundWake ? { onBackgroundWake: deps.onBackgroundWake } : {}), askWindow: questionsGoToWindow({ appSemantics, windowCanReceive, hasLedgerInput: Boolean(options.requestUserInput) }), publishSessionId, emit, runState, ingestion, firstTracePerf, firstTextPerf, mainEventId, userQuestionBroker, permissionModeOverride: options.permissionModeOverride, mcpExecutionSnapshot, conversationStore: conversationStore(), catalogCwd, assertLegacyConversationWriteAllowed: (scope) => assertLegacyConversationWriteAllowed(scope as NativeSessionScope), authorizeMcpExecution: (snapshot) => authorizedMcpExecution(snapshot as McpExecutionSnapshot | null), publishQuestionOpened, publishQuestionClosed, setProviderStartedAt: (value) => { observedProviderStartedAt = value }
   })
@@ -197,7 +198,7 @@ export async function startRunProviderAndRegister(deps: RunStartupDeps) {
     cancelTurnDiff,
     settled
   }
-  if (providerId === 'pi') piRunDiagnostics.record(runId, 'main_registration')
+  if (providerId === 'pi' || providerId === 'rotom') piRunDiagnostics.record(runId, 'main_registration')
   try {
     if (isRemoteRun) {
       remoteRunIds.add(runId)
@@ -212,7 +213,7 @@ export async function startRunProviderAndRegister(deps: RunStartupDeps) {
       await Promise.all([turnDiffCapture, sessionBaselineReady])
       await options.workspaceAdmission.admit(register)
     } else await sourceControl.admitRun(cwd, register)
-    if (providerId === 'pi') piRunDiagnostics.record(runId, 'main_registered')
+    if (providerId === 'pi' || providerId === 'rotom') piRunDiagnostics.record(runId, 'main_registered')
   } catch (error) {
     if (isRemoteRun) {
       remoteRunIds.delete(runId)

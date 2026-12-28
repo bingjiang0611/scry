@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { TraceEvent } from '@shared/trace'
+import type { ActiveRun, TraceEvent } from '@shared/trace'
 import type { AgentQuestionRequest, AgentStartResult } from '@shared/runtime'
 import type { TurnDoneEvent, TurnErrorEvent } from './useAgentSession-helpers'
 import type { TraceBacklogState } from '../env'
@@ -36,9 +36,11 @@ let error: (event: TurnErrorEvent) => void
 let health: (event: TraceBacklogState) => void
 let frame: FrameRequestCallback | undefined
 const start = vi.fn<() => Promise<AgentStartResult>>()
+const focusRun = vi.fn<(runId: string) => Promise<ActiveRun | null>>()
 const onTurnDone = vi.fn()
 const traceResynchronized = vi.fn(async () => true)
-const focusedRunSnapshot = vi.fn(async () => ({ runId: 'background', userText: 'Other session', items: [], done: false }))
+const backgroundRun: ActiveRun = { runId: 'background', userText: 'Other session', items: [], done: false }
+const focusedRunSnapshot = vi.fn<() => Promise<ActiveRun | null>>(async () => backgroundRun)
 const cleanup: (() => void)[] = []
 
 function render() {
@@ -77,9 +79,12 @@ beforeEach(async () => {
   hooks.mounting = true
   frame = undefined
   vi.clearAllMocks()
+  focusRun.mockReset()
+  focusedRunSnapshot.mockReset()
+  focusedRunSnapshot.mockImplementation(async () => backgroundRun)
   const unsubscribe = () => {}
   vi.stubGlobal('window', { scry: {
-    activeRun: async () => null, start, focusedRunSnapshot, traceResynchronized,
+    activeRun: async () => null, start, focusRun, focusedRunSnapshot, traceResynchronized,
     onTrace: (listener: typeof trace) => { trace = listener; return unsubscribe },
     onQuestion: (listener: typeof question) => { question = listener; return unsubscribe },
     onTurnDone: (listener: typeof done) => { done = listener; return unsubscribe },
@@ -119,6 +124,34 @@ describe('useAgentSession broadcast ownership', () => {
     await Promise.resolve()
     expect(render().turns).toEqual([])
     expect(traceResynchronized).not.toHaveBeenCalled()
+  })
+
+  it('keeps adopting a started run when trace health resyncs the same focused run', async () => {
+    const run: ActiveRun = { runId: 'mine', userText: 'My prompt', items: [], done: false }
+    let resolveFocus!: (run: ActiveRun | null) => void
+    focusRun.mockImplementationOnce(() => new Promise(resolve => { resolveFocus = resolve }))
+    focusedRunSnapshot
+      .mockImplementationOnce(async () => run)
+      .mockImplementationOnce(async () => run)
+    const adopting = render().adoptStartedRun('mine')
+    health({ degraded: true, resyncRequired: true, generation: 2, skippedEvents: 1,
+      bufferedEvents: 0, bufferedBytes: 0, inFlightBytes: 0 })
+    resolveFocus(run)
+    await expect(adopting).resolves.toEqual({ status: 'focused', run })
+  })
+
+  it('cancels an in-flight trace-health resync when focus switches to another run', async () => {
+    const previous: ActiveRun = { runId: 'mine', userText: 'My prompt', items: [], done: false }
+    let resolveSnapshot!: (run: ActiveRun | null) => void
+    focusedRunSnapshot.mockImplementationOnce(() => new Promise(resolve => { resolveSnapshot = resolve }))
+    render().prepareRunFocus('mine')
+    health({ degraded: true, resyncRequired: true, generation: 2, skippedEvents: 1,
+      bufferedEvents: 0, bufferedBytes: 0, inFlightBytes: 0 })
+    render().prepareRunFocus('other')
+    resolveSnapshot(previous)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(render().turns).toEqual([])
   })
 
   it('replays early events only for the run named by the local start receipt', async () => {

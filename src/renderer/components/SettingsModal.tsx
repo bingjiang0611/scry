@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import type { ConversationSummary } from '@shared/conversation-api'
 
 import type { ProjectMeta } from '../env'
 
@@ -33,12 +34,14 @@ export function SettingsModal({
   theme,
   onThemeChange,
   onClose,
+  onOpenConversation,
   onSessionsChanged,
   initialTab = 'appearance'
 }: {
   theme: AppTheme
   onThemeChange: (theme: AppTheme) => void
   onClose: () => void
+  onOpenConversation?: (conversation: ConversationSummary) => boolean
   onSessionsChanged: () => void
   initialTab?: SettingsTab
 }) {
@@ -141,6 +144,9 @@ export function SettingsModal({
                 conversationsUnavailable={archived.status === 'available' && archived.conversationsUnavailable}
                 loading={archived.status === 'loading'}
                 onRefresh={refreshArchived}
+                onOpenConversation={onOpenConversation && (conversation => {
+                  if (onOpenConversation(conversation)) requestModalClose()
+                })}
                 onSessionsChanged={onSessionsChanged}
               />
               <ArchivedRemoteChatsPanel groups={remoteArchived} uncheckedHosts={uncheckedHosts} hostsIndex={hostsIndex} />

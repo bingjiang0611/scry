@@ -317,6 +317,46 @@ describe('runtime frontdoor mapping', () => {
     expect(() => normalizeAgentStartRequest({ prompt: 'hi', agentId: 'qoder', providerId: 'codex' })).toThrow('不匹配')
   })
 
+  it('derives Rotom transport from its Profile and rejects mismatched or arbitrary runtimeProvider strings', () => {
+    expect(normalizeAgentStartRequest({
+      prompt: 'hi', providerId: 'rotom', agentProfileId: 'rotom:default'
+    })).toMatchObject({ providerId: 'rotom', agentProfileId: 'rotom:default', runtimeProvider: 'pi_rpc' })
+    expect(normalizeAgentStartRequest({
+      prompt: 'hi', providerId: 'rotom', agentProfileId: 'rotom:0123456789abcdef', runtimeProvider: 'pi_rpc'
+    })).toMatchObject({ providerId: 'rotom', runtimeProvider: 'pi_rpc' })
+    expect(() => normalizeAgentStartRequest({
+      prompt: 'hi', providerId: 'rotom', agentProfileId: 'rotom:default', runtimeProvider: 'claude_sdk'
+    })).toThrow('不匹配')
+    expect(() => normalizeAgentStartRequest({
+      prompt: 'hi', agentId: 'pi:0123456789abcdef', runtimeProvider: 'arbitrary' as never
+    })).toThrow('不匹配')
+    expect(normalizeAgentStartRequest({ prompt: 'hi', providerId: 'rotom' }))
+      .toMatchObject({ agentProfileId: 'rotom:default', runtimeProvider: 'pi_rpc' })
+    expect(() => normalizeAgentStartRequest({ prompt: 'hi', providerId: 'rotom', agentId: 'bad' }))
+      .toThrow('agentProfileId')
+  })
+
+  it('keeps Pi and Rotom profile identities separate on start and fork', () => {
+    const fork = {
+      sourceSessionId: 'session', sourceRunId: 'run', sourceProviderTurnId: 'turn', sourceForkTurnId: 'message'
+    }
+    for (const [providerId, agentProfileId] of [
+      ['pi', 'pi:default'], ['pi', 'pi:rotom'], ['pi', 'pi:0123456789abcdef'],
+      ['rotom', 'rotom:default'], ['rotom', 'rotom:0123456789abcdef']
+    ] as const) {
+      const target = { providerId, agentProfileId }
+      expect(normalizeAgentStartRequest({ ...target, prompt: 'hello' })).toMatchObject(target)
+      expect(normalizeAgentForkSessionRequest({ ...target, ...fork })).toMatchObject(target)
+    }
+    for (const [providerId, agentProfileId] of [
+      ['rotom', 'pi:0123456789abcdef'], ['rotom', 'rotom:garbage'], ['rotom', ' '], ['pi', 'rotom:default']
+    ] as const) {
+      expect(() => normalizeAgentStartRequest({ providerId, agentProfileId, prompt: 'hello' })).toThrow('agentProfileId')
+      expect(() => normalizeAgentForkSessionRequest({ providerId, agentProfileId, ...fork })).toThrow('agentProfileId')
+    }
+    expect(() => normalizeAgentStartRequest({ agentId: 'rotom:garbage', prompt: 'hello' })).toThrow('agentProfileId')
+  })
+
   it('keeps supported image attachments and drops malformed entries', () => {
     expect(
       normalizeAgentStartRequest({

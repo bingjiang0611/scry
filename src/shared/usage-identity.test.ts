@@ -39,4 +39,14 @@ describe('usageIdentity', () => {
     expect(usageIdentityForProviderId('pi', 'openai-codex')).toEqual({ agent: 'pi', gateway: 'openai-codex' })
     expect(usageIdentityForProviderId('claude')).toEqual({ agent: 'claude', gateway: undefined })
   })
+
+  it('uses the recorded Provider to keep Rotom usage separate from shared pi_rpc', () => {
+    expect(usageIdentity({ provider: 'openai', runtimeProvider: 'pi_rpc', upstreamProvider: 'openai', providerId: 'rotom' }))
+      .toEqual({ agent: 'rotom', gateway: 'openai' })
+    expect(usageIdentity({ provider: 'openai', runtimeProvider: 'pi_rpc', upstreamProvider: 'openai', providerId: 'pi' }))
+      .toEqual({ agent: 'pi', gateway: 'openai' })
+    expect(usageIdentity({ provider: 'rotom' })).toEqual({ agent: 'rotom' })
+    expect(usageIdentity({ provider: 'rotom', providerId: 'pi' })).toEqual({ agent: 'pi', gateway: 'rotom' })
+    expect(usageIdentityForProviderId('rotom', 'openai')).toEqual({ agent: 'rotom', gateway: 'openai' })
+  })
 })

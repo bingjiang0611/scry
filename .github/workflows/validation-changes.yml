@@ -89,6 +89,7 @@ jobs:
           native_harness=(
             ':(top)scripts/performance-native.mjs' ':(top)scripts/performance-native-run.mjs'
             ':(top)scripts/session-open-bench.mjs' ':(top)scripts/session-open-fixture.mjs'
+            ':(top)scripts/electron-debug-port.mjs'
             ':(top)scripts/session-open-history.mjs' ':(top)scripts/session-open-timing.mjs'
             ':(top)scripts/session-open-lifecycle.mjs' ':(top)scripts/session-open-bench-mode.mjs'
             ':(top)scripts/session-open-bench-daemon.mjs' ':(top)scripts/native-composer-probe.mjs'

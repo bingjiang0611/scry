@@ -6,6 +6,7 @@ import { runTracesApi } from './run-traces'
 import { backgroundServiceApi } from './background-service'
 import { machinesApi } from './machines'
 import { sessionMessagingApi } from './session-messaging'
+import { fleetApi } from './fleet'
 import { terminalApi } from './terminal'
 import { workspaceSelectionApi } from './workspace-selection'
 import type { ArtifactBounds, ArtifactCapture, ArtifactRef, ArtifactSize, ArtifactVersion, EditorArtifact, EditorKind } from '../shared/artifacts'
@@ -205,7 +206,7 @@ const api = {
   // G6: 倒回对话 cuts the conversation at this turn; the worktree is not touched.
   rewindRun: (runId: string): Promise<unknown> => ipcRenderer.invoke('agent:rewindRun', runId),
   // C4: whether a restart left background work to continue, and the press that continues it once.
-  restartNote: (request: HostQueueRequest): Promise<{ resolved: boolean; pending: boolean }> =>
+  restartNote: (request: HostQueueRequest): Promise<{ resolved: boolean; pending: boolean; canContinue?: boolean }> =>
     ipcRenderer.invoke('agent:restartNote', request),
   continueAfterRestart: (request: HostQueueRequest): Promise<{ ok: boolean; reason?: string }> =>
     ipcRenderer.invoke('agent:continueAfterRestart', request),
@@ -293,8 +294,8 @@ const api = {
   answerQuestion: (response: AgentQuestionResponse): Promise<boolean> => ipcRenderer.invoke('agent:answerQuestion', response),
   stop: (runId: string): Promise<boolean> => ipcRenderer.invoke('agent:stop', runId),
   steer: (request: AgentSteerRequest): Promise<AgentSteerResult> => ipcRenderer.invoke('agent:steer', request),
-  stopBackgroundTask: (request: { runId: string; taskId: string; attemptId?: string; childId?: string; providerId?: 'pi' | 'qoder'; sessionId?: string; agentProfileId?: string; cwd?: string }): Promise<BackgroundTaskStopResult> => ipcRenderer.invoke('agent:stopBackgroundTask', request),
-  inspectBackgroundTask: (request: { runId: string; taskId: string; attemptId?: string; childId?: string; lines?: number; providerId?: 'pi' | 'qoder'; sessionId?: string; agentProfileId?: string; cwd?: string }): Promise<BackgroundTaskInspectResult> => ipcRenderer.invoke('agent:inspectBackgroundTask', request),
+  stopBackgroundTask: (request: { runId: string; taskId: string; attemptId?: string; childId?: string; providerId?: 'pi' | 'qoder' | 'rotom'; sessionId?: string; agentProfileId?: string; cwd?: string }): Promise<BackgroundTaskStopResult> => ipcRenderer.invoke('agent:stopBackgroundTask', request),
+  inspectBackgroundTask: (request: { runId: string; taskId: string; attemptId?: string; childId?: string; lines?: number; providerId?: 'pi' | 'qoder' | 'rotom'; sessionId?: string; agentProfileId?: string; cwd?: string }): Promise<BackgroundTaskInspectResult> => ipcRenderer.invoke('agent:inspectBackgroundTask', request),
   ...eventApi,
   editorList: (id: string): Promise<EditorArtifact[]> => ipcRenderer.invoke('editor:list', id),
   editorCreate: (id: string, kind: EditorKind, title: string): Promise<EditorArtifact> =>
@@ -314,6 +315,7 @@ const api = {
   ...backgroundServiceApi,
   ...machinesApi,
   ...sessionMessagingApi,
+  ...fleetApi,
   qoderAuthAccess: (): Promise<QoderAuthAccessSnapshot> => ipcRenderer.invoke('app:qoderAuthAccess'),
   openFilesAndFoldersSettings: (): Promise<boolean> => ipcRenderer.invoke('app:openFilesAndFoldersSettings')
 }

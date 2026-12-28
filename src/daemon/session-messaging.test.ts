@@ -9,6 +9,7 @@ import { SESSION_MESSAGING_LIMITS } from '../shared/session-messaging-limits'
 import type { AgentCallerIdentity } from '../shared/session-messaging'
 import type { AgentPermissionMode } from '../shared/runtime-types'
 import { sessionCollaboration } from './session-collaboration'
+import { createSessionMessagingAdmin } from './session-messaging-admin'
 import { sendSessionMessage, type SessionMessagingDeps } from './session-messaging'
 
 const PEER = `peer:${'a'.repeat(64)}`
@@ -48,14 +49,14 @@ function effect(sink: EventSink, commandId: string, runId: string, step: string,
   } as never)
 }
 
-function seed(sink: EventSink, options: { callerMode?: AgentPermissionMode; targetProvider?: string } = {}): void {
-  expect(exec(sink, 'session.create', 'sess-a', { sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
+function seed(sink: EventSink, options: { callerMode?: AgentPermissionMode; callerProvider?: string; targetProvider?: string } = {}): void {
+  expect(exec(sink, 'session.create', 'sess-a', { sessionKey: CALLER, provider: options.callerProvider ?? 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
   expect(exec(sink, 'session.create', 'sess-b', { sessionKey: TARGET, provider: options.targetProvider ?? 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
   expect(
     exec(sink, 'run.submit', 'submit-a', {
       runId: CALLER_RUN,
       sessionKey: CALLER,
-      provider: 'claude',
+      provider: options.callerProvider ?? 'claude',
       profile: null,
       cwd: '/w',
       claimMode: 'immediate',
@@ -84,6 +85,7 @@ function deps(sink: EventSink, modes: Record<string, AgentPermissionMode> = {}, 
   return {
     sink,
     now: () => AT,
+    prepareTrustGate: () => {},
     newRunId: () => `run-target-${(counter += 1)}`,
     callerPermissionMode: (runId) => modes[runId] ?? (sink.getRun(runId)?.permissionMode ?? 'default'),
     workspaceKeyFor: (cwd) => `git:${cwd}`,
@@ -101,6 +103,34 @@ function send(sink: EventSink, request: { clientRequestId: string; message?: str
     deps(sink)
   )
 }
+
+it('never pumps an unrecorded message and prepares only one target snapshot after a retry', async () => {
+  const { sink, userData } = open()
+  try {
+    seed(sink)
+    const request = { caller: caller(), request: { targetSessionKey: TARGET, message: 'hello', clientRequestId: 'durable' } }
+    const delivered: string[] = []
+    let pumps = 0
+    const authority = { ...deps(sink), pump: () => { pumps++ } }
+    await expect(sendSessionMessage(request, {
+      ...authority,
+      prepareTrustGate() { throw new Error('snapshot unavailable') }
+    })).rejects.toThrow('snapshot unavailable')
+    expect(pumps).toBe(0)
+    expect(sink.getSession(TARGET)?.lastRunId).toBeNull()
+    authority.prepareTrustGate = (id, provider, cwd, options) => {
+      expect([provider, cwd, options?.persist]).toEqual(['claude', '/w', 'required'])
+      delivered.push(id)
+    }
+    await expect(sendSessionMessage(request, authority)).resolves.toMatchObject({ status: 'accepted' })
+    await expect(sendSessionMessage(request, authority)).resolves.toMatchObject({ status: 'rejected', code: 'duplicate_client_request_id' })
+    expect(delivered).toEqual([sink.getSession(TARGET)?.lastRunId])
+    expect(pumps).toBe(1)
+  } finally {
+    sink.close()
+    rmSync(userData, { recursive: true, force: true })
+  }
+})
 
 describe('W32-A: a steered delivery is gated and reported honestly', () => {
   function liveSteerable(sink: EventSink) {
@@ -398,6 +428,32 @@ describe('W32-A: agent to target session through the daemon entry', () => {
     }
   })
 
+  it.each(['pi', 'rotom'] as const)('starts a fresh %s target at its only executable full_access tier for a full-access caller', async (provider) => {
+    const { sink, userData } = open()
+    try {
+      seed(sink, { callerProvider: provider, callerMode: 'full_access', targetProvider: provider })
+      const result = await send(sink)
+      expect(result).toMatchObject({ status: 'accepted' })
+      expect(sink.getRun(result.status === 'accepted' ? result.runId : '')?.permissionMode).toBe('full_access')
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses a fresh rotom target for a default caller instead of promoting it to full_access', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink, { callerMode: 'default', targetProvider: 'rotom' })
+      const result = await send(sink)
+      expect(result).toMatchObject({ status: 'rejected', code: 'permission_wider_than_caller' })
+      expect(sink.getSession(TARGET)?.lastRunId ?? null).toBeNull()
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
   it('refuses a target session wider than the caller', async () => {
     const { sink, userData } = open()
     try {
@@ -413,6 +469,69 @@ describe('W32-A: agent to target session through the daemon entry', () => {
         deps(sink, {}, { target: 'full_access' })
       )
       expect(result).toMatchObject({ status: 'rejected', code: 'permission_wider_than_caller' })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses a cross-Provider target whose effective permission is wider than the caller', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink, { callerMode: 'default', targetProvider: 'codex' })
+      const result = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '看看进展', clientRequestId: 'req-cross-wide' } },
+        deps(sink, {}, { target: 'default' })
+      )
+      expect(result).toMatchObject({ status: 'rejected', code: 'permission_wider_than_caller' })
+      expect(sink.getSession(TARGET)?.lastRunId ?? null).toBeNull()
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('allows cross-Provider targets only when the effective permission is compatible', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink, { callerMode: 'default', targetProvider: 'opencode' })
+      const compatible = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '看看进展', clientRequestId: 'req-cross-ok' } },
+        deps(sink, {}, { target: 'default' })
+      )
+      expect(compatible).toMatchObject({ status: 'accepted' })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('allows a Codex default target under a Claude auto_accept_edits caller', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink, { callerMode: 'auto_accept_edits', targetProvider: 'codex' })
+      const result = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '看看进展', clientRequestId: 'req-cross-contained' } },
+        deps(sink, {}, { target: 'default' })
+      )
+      expect(result).toMatchObject({ status: 'accepted' })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('honours an explicit revocation of a legacy grant whose original revocation cannot be proved', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      sink.handle.db.prepare(`UPDATE orch_p_session_message_grant
+        SET revoked_at=?, revocation_source='unknown', block_requests=0 WHERE grant_id=?`).run(AT, GRANT_ID)
+      const admin = createSessionMessagingAdmin({ authority: () => ({ sink, prepareTrustGate: () => {} }), now: () => AT })
+      expect(admin.revoke(GRANT_ID)).toEqual({ revoked: true })
+      expect(await send(sink)).toMatchObject({ status: 'rejected', code: 'target_not_allowed' })
+      expect(deliveryGateReads(sink.handle).findActiveGrant(CALLER, TARGET)).toBeUndefined()
+      expect(sink.readView().getGrant?.(GRANT_ID)).toMatchObject({ revocationSource: 'explicit', blockRequests: 1 })
     } finally {
       sink.close()
       rmSync(userData, { recursive: true, force: true })

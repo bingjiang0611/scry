@@ -5,7 +5,11 @@ import { join } from 'node:path'
 import { ConversationStore } from '../../main/conversation-store'
 import { SessionLedger, type LedgerEvent, type LedgerStore } from '../../main/remote/session-ledger'
 import type { Conversation } from '../../shared/conversation'
+import { buildSubmitCommandForAuthority } from './authority-dispatch'
+import { canonicalJson, sha256Hex } from './canonical-json'
+import type { EventSink } from './event-sink'
 import { LegacyLedgerMirror } from './legacy-ledger-mirror'
+import { readBoundNativeSession } from './provider-session-records'
 
 function withTempDir(run: (dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), 'scry-shadow-parity-test-'))
@@ -28,6 +32,49 @@ function memoryLedgerStore(): LedgerStore {
 }
 
 describe('P4-1 LegacyLedgerMirror B1/B2/B3 parity, ordinal fallback, and settle verification', () => {
+  it('migrates the mirrored native binding only after the verified Rotom session marker', () => {
+    withTempDir((userDataDir) => {
+      const mirror = LegacyLedgerMirror.open({ userDataDir })
+      try {
+        const sink = mirror.sink!
+        const sessionKey = 'managed-conversation'
+        const nativeSessionId = 'resumed-session'
+        const profile = 'pi:0123456789abcdef'
+        const payload = {
+          sessionKey, conversationId: sessionKey, provider: 'pi', profile, cwd: '/tmp/ws',
+          catalog: { nativeSessionId, projectCwd: null, preview: null, runtimeProvider: 'pi_rpc' as const }
+        }
+        expect(sink.execute({
+          type: 'session.discover', commandId: 'legacy-pi', actor: 'system', scope: 'system', at: 1,
+          payload, payloadSha256: sha256Hex(canonicalJson(payload))
+        }).kind).toBe('accepted')
+        const ledger = new SessionLedger({ store: memoryLedgerStore(), onEvent: (event) => mirror.onLedgerEvent(event) })
+        const runId = SessionLedger.newRunId()
+        const agentProfileId = 'rotom:0123456789abcdef'
+        ledger.recordIntent({
+          runId, intentId: SessionLedger.newIntentId(),
+          detail: JSON.stringify({
+            providerId: 'rotom', agentProfileId, cwd: payload.cwd,
+            conversation: { conversationId: sessionKey, runId: 'resumed-turn' }
+          })
+        })
+        ledger.markDispatched(runId)
+        const marker = { event: 'session', externalSessionId: nativeSessionId }
+        ledger.markProgress(runId, JSON.stringify(marker))
+        expect(readBoundNativeSession(sink.handle.db, sessionKey)).toMatchObject({ provider: 'pi', profile })
+        ledger.markProgress(runId, JSON.stringify({ ...marker, legacyRotomFrom: profile }))
+        ledger.markSettled(runId)
+        expect(mirror.stats()).toMatchObject({ failures: 0, deviations: 0 })
+        expect(readBoundNativeSession(sink.handle.db, sessionKey)).toMatchObject({
+          provider: 'rotom', profile: agentProfileId, nativeSessionId
+        })
+        expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+      } finally {
+        mirror.close()
+      }
+    })
+  })
+
   it('B1: mirrors multi-turn conversations and resumed native sessions without ordinal PK collision', () => {
     withTempDir((userData) => {
       const mirror = LegacyLedgerMirror.open({ userDataDir: userData })
@@ -300,6 +347,59 @@ describe('P4-1 LegacyLedgerMirror B1/B2/B3 parity, ordinal fallback, and settle 
     } finally {
       rmSync(userData, { recursive: true, force: true })
     }
+  })
+
+  it('F30: mirrors permissionMode and model fields like authority dispatch from the same intent detail', () => {
+    withTempDir((userData) => {
+      const mirror = LegacyLedgerMirror.open({ userDataDir: userData })
+      try {
+        const detail = JSON.stringify({
+          providerId: 'codex',
+          cwd: '/tmp/ws-permission',
+          prompt: 'mirror tier',
+          permissionMode: 'auto_accept_edits',
+          modelId: 'gpt-5',
+          modelProviderId: 'openai',
+          effort: 'high'
+        })
+        const runId = SessionLedger.newRunId()
+        mirror.onLedgerEvent({
+          seq: 1,
+          at: 1_700_000_000_000,
+          runId,
+          kind: 'intent_recorded',
+          intentId: SessionLedger.newIntentId(),
+          detail
+        })
+        expect(mirror.stats().failedOpen).toBe(false)
+        const projected = mirror.sink!.getRun(runId)
+        expect(projected).toMatchObject({
+          permissionMode: 'auto_accept_edits',
+          modelId: 'gpt-5',
+          modelProviderId: 'openai',
+          effort: 'high'
+        })
+
+        const authority = buildSubmitCommandForAuthority({
+          sink: { getNextTurnOrdinal: () => 0 } as unknown as EventSink,
+          actor: 'system',
+          leaseOwner: 'test',
+          pendingTtlMs: 60_000,
+          now: 1_700_000_000_000,
+          sessionKey: null,
+          input: { grantScope: 'remote', commandId: 'authority-permission', detail, runId },
+          preparedBody: undefined
+        })
+        expect(authority.cmd.payload).toMatchObject({
+          permissionMode: projected?.permissionMode,
+          modelId: projected?.modelId,
+          modelProviderId: projected?.modelProviderId,
+          effort: projected?.effort
+        })
+      } finally {
+        mirror.close()
+      }
+    })
   })
 
   it('R3: records answered_by as unavailable (never system) when answering peer is unknown, and skips orphan body writes on rejected submit', () => {

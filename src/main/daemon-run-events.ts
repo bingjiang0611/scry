@@ -1,5 +1,6 @@
 import type { AgentStopState } from '../shared/runtime'
 import type { HostAdminNotice } from '../shared/host-admin'
+import type { FleetNotification } from '../shared/fleet'
 import type { ActiveRun } from '../shared/trace'
 import { sessionAttentionKey } from '../shared/session-attention'
 import type { DockBadgeState } from './dock-badge'
@@ -34,6 +35,8 @@ export interface DaemonRunEventsDeps {
   rendererCanReceive?: () => boolean
   // P5-7: host CLI admin notice to surface via system notification and open-devices click.
   onHostAdmin?: (notice: HostAdminNotice) => void
+  // Fleet scheduler notifications for this desktop (deduplicated by the notifier).
+  onFleetNotification?: (notification: FleetNotification) => void
 }
 
 export function startDaemonRunEvents(deps: DaemonRunEventsDeps): { watchDetail(key: string | null): boolean; dispose(): void } {
@@ -93,6 +96,7 @@ export function startDaemonRunEvents(deps: DaemonRunEventsDeps): { watchDetail(k
     onTerminal: () => terminals.notice(),
     onOAuth: (url) => deliverDaemonOAuthUrl(url),
     ...(deps.onHostAdmin ? { onHostAdmin: deps.onHostAdmin } : {}),
+    ...(deps.onFleetNotification ? { onFleetNotification: deps.onFleetNotification } : {}),
     onAttention: (snapshot) => dockBadge?.setDaemon(snapshot, deps.isWindowFocused?.() ?? false),
     // W1: the pipeline's own notices, each after the run text it follows.
     onWindow: (channel, payload) => runtime.deliverAfterRead(

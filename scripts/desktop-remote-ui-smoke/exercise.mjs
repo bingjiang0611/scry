@@ -2,6 +2,7 @@ import { createNativeDriver } from './native-driver.mjs'
 import { runVisibilityPollingBaseline } from './visibility-baseline.mjs'
 import { runVisibilityPollingCheck } from './visibility-check.mjs'
 import { runInitialControls } from './initial-controls.mjs'
+import { runProjectChat } from './project-chat.mjs'
 import { runUnknownReceipt } from './unknown-receipt.mjs'
 import { runStructure } from './structure.mjs'
 import { runOpeningControls } from './opening-controls.mjs'
@@ -31,6 +32,7 @@ export async function exercise(contents, pointer, capture, options) {
   check(!(await read('document.querySelector(".sb-hosts")')), 'Legacy hosts navigation remains')
 
   if (options.unknownReceiptOnly) return runUnknownReceipt({ driver, options })
+  if (options.scenario === 'project') return runProjectChat(driver)
   await wait('document.querySelector(".sb-remote-proj .sb-host-tag")?.textContent === "Fixture desktop"', 'remote project tagged with host in sidebar')
   check(await read('document.querySelector(".sb-remote-proj .sb-host-tag").getBoundingClientRect().width >= 56'), 'Remote host tag collapsed below a readable width')
   check(await read('getComputedStyle(document.querySelector(".sb-remote-proj .sb-proj-head")).userSelect === "none"'), 'Sidebar project label remains selectable')

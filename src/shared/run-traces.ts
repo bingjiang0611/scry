@@ -55,6 +55,7 @@ interface RunTraceEventBase {
 }
 
 export type RunTraceEvent =
+  | (RunTraceEventBase & { kind: 'available'; runId: string })
   | (RunTraceEventBase & { kind: 'trace'; batch: RunTraceBatch })
   | (RunTraceEventBase & { kind: 'health'; health: RunTraceStreamHealth })
   | (RunTraceEventBase & { kind: 'question'; request: AgentQuestionRequest })

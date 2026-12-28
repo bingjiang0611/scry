@@ -295,7 +295,16 @@ export function buildCleanBaseEnv(sourceEnv = process.env) {
   return clean
 }
 
-const PROVIDERS = ['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity']
+export const stagedProviders = Object.freeze({
+  claude: { binaries: ['claude'], policy: 'api_key_only', files: [] },
+  codex: { binaries: ['codex'], policy: 'copy_auth', files: ['.codex/auth.json', '.codex/config.toml'] },
+  qoder: { binaries: ['qodercli', 'qoder'], policy: 'copy_auth', files: ['.qoder/oauth_creds.json'] },
+  opencode: { binaries: ['opencode'], policy: 'copy_auth', files: ['.local/share/opencode/auth.json'] },
+  pi: { binaries: ['pi'], policy: 'copy_auth', files: ['.pi/agent/auth.json', '.pi/agent/settings.json', '.pi/agent/models.json'] },
+  rotom: { binaries: ['rotom'], policy: 'unsupported', files: [] },
+  antigravity: { binaries: ['agy', 'antigravity'], policy: 'unsupported', files: [] }
+})
+const PROVIDERS = Object.keys(stagedProviders)
 const SMOKE_FLAGS = Object.freeze({ default: {}, conversations: { SCRY_ELECTRON_SMOKE_CONVERSATIONS: '1' },
   'side-chat': { SCRY_ELECTRON_SMOKE_SIDE_CHAT: '1' } })
 

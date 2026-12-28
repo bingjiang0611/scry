@@ -162,8 +162,9 @@ actor RemoteHistoryCache {
     let saved = data.count <= byteLimit
     if saved { try persist(data, to: fileURL(key)) }
     // A tiny recent mirror remains useful even when the complete snapshot is
-    // too large. Write it last so eviction prioritizes first-readable content.
-    _ = try writePreview(Self.mirror(snapshot), key: key, epoch: expectedEpoch)
+    // too large. It is optional: a mirror failure must not discard a saved
+    // complete snapshot or surface a lock-time rejection as a permanent error.
+    _ = try? writePreview(Self.mirror(snapshot), key: key, epoch: expectedEpoch)
     return saved && FileManager.default.fileExists(atPath: fileURL(key).path)
   }
 
@@ -200,25 +201,51 @@ actor RemoteHistoryCache {
     }
   }
 
+  // Data Protection and filesystem permissions can report the same denial.
+  static func isAccessDenied(_ error: Error, depth: Int = 0) -> Bool {
+    let ns = error as NSError
+    if ns.domain == NSCocoaErrorDomain,
+       ns.code == NSFileWriteNoPermissionError || ns.code == NSFileReadNoPermissionError { return true }
+    if ns.domain == NSPOSIXErrorDomain,
+       ns.code == Int(POSIXErrorCode.EPERM.rawValue) || ns.code == Int(POSIXErrorCode.EACCES.rawValue) { return true }
+    if depth < 3, let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+      return isAccessDenied(underlying, depth: depth + 1)
+    }
+    return false
+  }
+
   private func persist(_ data: Data, to url: URL) throws {
     let fm = FileManager.default
-    try fm.createDirectory(at: directory, withIntermediateDirectories: true,
-      attributes: [.protectionKey: FileProtectionType.complete])
+    var isDirectory: ObjCBool = false
+    let exists = fm.fileExists(atPath: directory.path, isDirectory: &isDirectory)
+    if !exists || !isDirectory.boolValue {
+      try fm.createDirectory(at: directory, withIntermediateDirectories: true,
+        attributes: [.protectionKey: FileProtectionType.complete])
+    }
+    // Metadata refresh is best-effort: a locked device can reject attribute
+    // updates while the atomic file write below owns cache integrity.
+    try? fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: directory.path)
     var folder = directory
     var values = URLResourceValues(); values.isExcludedFromBackup = true
-    try folder.setResourceValues(values)
+    try? folder.setResourceValues(values)
+    // Atomic replacement keeps an older complete snapshot intact if the device
+    // locks before this write lands.
     try data.write(to: url, options: [.atomic, .completeFileProtection])
-    let files = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey])
-      .filter { $0.pathExtension == "json" }
-      .map { url -> (URL, Int, Date) in
-        let info = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-        return (url, info.fileSize ?? 0, info.contentModificationDate ?? .distantPast)
-      }.sorted { $0.2 > $1.2 }
-    var bytes = 0
-    for (index, file) in files.enumerated() {
-      bytes += file.1
-      if index >= entryLimit || bytes > byteLimit { try fm.removeItem(at: file.0) }
-    }
+    // Eviction is housekeeping; a locked directory must not turn a stored
+    // snapshot into a reported failure.
+    do {
+      let files = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey])
+        .filter { $0.pathExtension == "json" }
+        .map { url -> (URL, Int, Date) in
+          let info = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+          return (url, info.fileSize ?? 0, info.contentModificationDate ?? .distantPast)
+        }.sorted { $0.2 > $1.2 }
+      var bytes = 0
+      for (index, file) in files.enumerated() {
+        bytes += file.1
+        if index >= entryLimit || bytes > byteLimit { try fm.removeItem(at: file.0) }
+      }
+    } catch { }
   }
 
   @discardableResult

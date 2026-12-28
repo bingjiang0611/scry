@@ -67,6 +67,7 @@ struct RemoteRunClient {
     // D2: the hash-free host run this message queues behind. The host resolves the session from it,
     // so a queued claim cannot land in a second copy of the same conversation.
     var queueBehindRunId: String? = nil
+    var projectChat: G0Transport.ProjectChatTarget? = nil
     var attachments: [Attachment] = []
   }
 
@@ -96,10 +97,46 @@ struct RemoteRunClient {
     try await G0Transport.relayExecutionTargets(endpoint: endpoint(), identity: try identity())
   }
 
+  func projectChat(cwd: String, rootId: String? = nil) async throws -> G0Transport.ProjectChatSnapshot {
+    try await G0Transport.relayProjectChat(endpoint: endpoint(), identity: identity(), cwd: cwd, rootId: rootId)
+  }
+
+  func projectHistory(cwd: String, target: G0Transport.ProjectChatTarget,
+                      before: Int? = nil) async throws -> G0Transport.RunHistoryTurnsPage {
+    try await G0Transport.relayProjectHistory(endpoint: endpoint(), identity: identity(), cwd: cwd, target: target, before: before)
+  }
+
   // Opens the interactive lane before the user acts (app foreground). Failure
   // is returned, not shown as offline: only a real exchange proves reachability.
   func prewarm() async throws {
     try await endpoint().session?.prewarm()
+  }
+
+  // APNs registration belongs to the paired Mac gateway, independent of any
+  // selected execution target and of task execution. The host still checks the
+  // authenticated device fingerprint before binding or revoking a token.
+  private func gatewayEndpoint() -> G0Transport.RelayEndpoint {
+    let outerTLS: G0Transport.RelayEndpoint.OuterTLS = connection.relayTLS == "system" ? .system : .plaintext
+    let base = G0Transport.RelayEndpoint(host: connection.relayHost, port: connection.relayPort,
+                                         hostId: connection.hostId, outerTLS: outerTLS)
+    let session = RemoteSessionRegistry.shared.session(for: connection, keychainService: keychain.service,
+                                                       executionTarget: nil) { [self] in
+      try identity()
+    } endpoint: { base }
+    return G0Transport.RelayEndpoint(host: base.host, port: base.port, hostId: base.hostId,
+                                     outerTLS: outerTLS, session: session)
+  }
+
+  func fleetPushStatus() async throws -> G0Transport.FleetPushRegistrationState {
+    try await G0Transport.relayFleetPushStatus(endpoint: gatewayEndpoint(), identity: try identity())
+  }
+
+  func registerFleetPushToken(_ token: String) async throws -> G0Transport.FleetPushRegistrationState {
+    try await G0Transport.relayFleetPushRegister(endpoint: gatewayEndpoint(), identity: try identity(), token: token)
+  }
+
+  func revokeFleetPush() async throws -> G0Transport.FleetPushRegistrationState {
+    try await G0Transport.relayFleetPushRevoke(endpoint: gatewayEndpoint(), identity: try identity())
   }
 
   // Await run changes on the host subscription.
@@ -132,7 +169,7 @@ struct RemoteRunClient {
     encoder.outputFormatting = .sortedKeys
     let detail = String(decoding: try encoder.encode(routing), as: UTF8.self)
     return try await G0Transport.relayRunSubmit(endpoint: endpoint(), identity: try identity(), intentId: intentId,
-                                               detail: detail, mode: queue ? "queue" : nil)
+                                               detail: detail, mode: queue ? "queue" : nil, projectChat: routing.projectChat)
   }
 
   // nil: the host never recorded this intent (safe to resend). Non-nil: it did,
@@ -246,6 +283,32 @@ struct RemoteRunClient {
                  providerId: String? = nil) async throws -> G0Transport.ToolPanelPayload {
     try await G0Transport.relayToolPanel(endpoint: endpoint(), identity: try identity(), kind: kind,
                                          rangeDays: rangeDays, providerId: providerId)
+  }
+
+  // Fleet management (schedules, history, notifications) over the same granted
+  // channel. The envelope and result live in the shared Fleet contract; this
+  // client carries the encoded request object and classifies failures so a
+  // write with a lost reply stays an unknown outcome.
+  func fleet(_ request: Data, write: Bool) async throws -> Data {
+    let destination = endpoint()
+    let credentials: G0ProbeIdentity
+    do { credentials = try identity() } catch {
+      throw FleetTransportError.notPaired
+    }
+    do {
+      return try await G0Transport.relayFleet(endpoint: destination, identity: credentials,
+                                              request: request, write: write)
+    } catch let error as G0Transport.FleetRelayError {
+      switch error {
+      case let .host(code): throw FleetTransportError.host(code: code)
+      case .invalidReply: throw FleetTransportError.invalidReply
+      case let .transport(detail): throw FleetTransportError.transport(detail)
+      }
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      throw FleetTransportError.transport(String(describing: error))
+    }
   }
 
   // Permanent delete of an archived session; the host re-authorizes and reports

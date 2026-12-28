@@ -7,6 +7,8 @@ import type { Fixture, Scenario } from './performance-baseline-fixture'
 
 const PEER_SHA = 'b'.repeat(64)
 
+export type OrchestrationCommitTiming = { durationMs: number; sinkDurationMs: number }
+
 type LoadedOrchestrationModules = {
   EventSink: typeof import('../src/host-runtime/orchestration/event-sink').EventSink
   AuthorityEngine: typeof import('../src/host-runtime/orchestration/authority-engine').AuthorityEngine
@@ -42,7 +44,7 @@ function loadOrchestrationModules(): Promise<LoadedOrchestrationModules | null> 
  * authorization, peer authorization, MCP trust gate, body check, 1 fullfsync SQLite commit).
  * Loads orchestration modules dynamically so ABAB baselines (e.g. `main`) lacking P4-2 modules never crash.
  */
-export function createOrchestrationPreFirstTokenScenario(fixture: Fixture): Scenario {
+export function createOrchestrationPreFirstTokenScenario(fixture: Fixture, onCommit?: (timing: OrchestrationCommitTiming) => void): Scenario {
   let seq = 0
   let engine: InstanceType<LoadedOrchestrationModules['AuthorityEngine']> | undefined
   let measuredCommits = 0
@@ -75,7 +77,9 @@ export function createOrchestrationPreFirstTokenScenario(fixture: Fixture): Scen
           leaseOwner: 'bench',
           pendingTtlMs: 30_000,
           onCommitTiming: (sample) => {
-            if (sample.preFirstToken) measuredCommits += 1
+            if (!sample.preFirstToken) return
+            measuredCommits += 1
+            onCommit?.({ durationMs: sample.durationMs, sinkDurationMs: sample.sinkDurationMs })
           }
         })
       }

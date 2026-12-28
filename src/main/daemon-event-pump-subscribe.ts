@@ -1,5 +1,6 @@
 import type { AgentDataUpdated } from '../shared/runtime'
 import type { HostAdminNotice } from '../shared/host-admin'
+import type { FleetNotification } from '../shared/fleet'
 import type { SessionAttentionSnapshot } from '../shared/session-attention'
 import type {
   SubscribeEventItem,
@@ -35,6 +36,7 @@ export interface SubscribePumpDeps {
   onTerminal?: () => void
   onOAuth?: (url: string) => void
   onHostAdmin?: (notice: HostAdminNotice) => void
+  onFleetNotification?: (notification: FleetNotification) => void
   onWindow?: (channel: string, payload: Record<string, unknown>) => Promise<void> | void
 }
 
@@ -148,6 +150,7 @@ export async function runSubscribeLoop(deps: SubscribePumpDeps): Promise<void> {
         } else if (hint.kind === 'terminal') deps.onTerminal?.()
         else if (hint.kind === 'oauth') deps.onOAuth?.(hint.url)
         else if (hint.kind === 'hostNotice') deps.onHostAdmin?.(hint.notice)
+        else if (hint.kind === 'fleetNotification') deps.onFleetNotification?.(hint.notification)
         else if (hint.kind === 'attention') deps.onAttention?.(hint.snapshot)
         else if (hint.kind === 'data') deps.send('agent:dataUpdated', hint.event)
         else if (hint.kind === 'window') {

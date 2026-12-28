@@ -71,6 +71,10 @@ React renderer
 
 ## daemon、编排与内置 MCP
 
+- **项目主对话**由 `ConversationStore.openProjectMain` 在同一宿主的 ownership 临界区按 canonical cwd 找回或创建，持久身份是带 `projectMain` 标记的随机会话 ID。桌面从 `conversation:projectChat` 进入，配对端从 `projectChat` 进入。首次明确打开可建空对话。带 `rootId` 的读取和恢复只能查找。会话列表从同一份目录元数据识别主会话。
+- **任务与权限**由 `src/daemon/project-chat.ts` 校验项目、会话文件和当前投影，`project-chat-tasks.ts` 按主会话归属读取直接委派的状态。查看列表不会领取结果。协调说明只随允许使用会话工具的主对话人工输入交给 Provider。查看历史不会把这些说明写成用户输入。主对话后续轮次不会取得原运行专属的领取、回答或停止权。
+- **远端操作**通过 `projectHistory` 读取有界的可见历史，通过 `projectSubmit` 和已有的意图账本发起受管运行。主机在受理和派发时核对目标和设备权限。用户直接追问执行对话沿用该会话，不重开原委派。普通会话、自动唤醒和 Fleet 计划保留原有执行路径。
+
 - **进程分工**：自 S3 起只有 daemon 运行 Provider；Electron main 经 daemon 本地通道控制，并保留 App 自己的投影（[ADR 035](../adr/035-host-runtime-composition.md)）。daemon 存活与登录服务分开（[ADR 039](../adr/039-daemon-service-lifecycle.md)）。
 - **编排存储**：`src/host-runtime/orchestration/` 是 SQLite 事件日志加投影。`decide(cmd, view)` 只读视图、产出事件 / effect / 回执，不做 I/O；派发前重验 grant、canonical cwd、workspace authority 与 trust（[ADR 038](../adr/038-orchestration-decisions-and-delivery.md)）。证据原子提交、不确定写入加 fence（[ADR 036](../adr/036-orchestration-storage-durability.md)）。迁移是 `schema.ts` 里只追加的 `ORCH_DDL_V<n>`。
 - **交接**：Scry 会话对应 t3 的 AppThread，binding 对应 ProviderThread。`orch_handoff_cursor` 自迁移 V26 起按会话绑定键 `(provider, profile, cwd, native_session_id)` 记录已同步位置：同一 Provider 下不同 Agent Profile 或目录互不覆盖，旧行无法证明归属时不据此跳过历史。换 Provider 时按该位置补交缺失轮次，预算见 `conversation-handoff-budget.ts`（16k token / 64 KB）；被省略的内容由冻结快照经 `scry_thread_read` 读取。可见历史不等于已投递上下文（[ADR 014](../adr/014-conversation-ownership-and-side-chat.md)）。
@@ -79,6 +83,8 @@ React renderer
 - **工具组**（`tool-group.ts`、`groups/`）：组是唯一扩展单位，现含 `history.ts`、`capabilities.ts`、`session.ts` 与仅对受管会话注入的 `artifacts.ts`（`scry_artifact_publish`）。新组是 `groups/` 下一个模块，在 `injection-service.ts` 里登记进 daemon 端点自己的注册表（`registerToolGroup` 写的默认注册表端点不读）；会话默认拿到哪些组也在那里定，每多一个默认组，每轮都会多带工具清单。组看不到凭据、不直接写库（写操作提交编排命令，经 `decide()` 授权），处理逻辑不按 Provider 分支（可用性在 `providers` 里声明），各自声明调用上限与超时；工具名必须以 `scry_` 开头。
 - **受管对话与 Provider 运行态**：新建本地会话首轮经 `conversations.create` + `conversation:send` 统一进受管对话（空草稿按 `discardEmpty` 清理，#328），侧栏行直接提供置顶/存档/右键重命名（#330），支持宿主队列与原生 steer（#338）及 Artifacts 预览/持久化（`artifact-store.ts`）。进程与后台策略按 Provider 显式维护：OpenCode 共享模型缓存与插件安装目录、空闲 15 s 回收且上限 3（#318）；Codex 活跃轮次保活池化 `app-server`（#337）；Pi 前台结束后保活后台任务并归档原生续段（#333）。上游 CLI 兼容性规则只声明已知版本事实，不对更新版本误标未验证（#334）；Rotom 校验 `@bingjiang0611/rotom` 包结构、`>= 0.1.25` 与实时脚本哈希进 `continuationKey`，不在源码写死启动器哈希白名单（#329）。
 - **会话间消息**：agent 是 `decide()` 的一类 actor（`agent-policy.ts`）。同一工作区内首次发送时，宿主校验会话、权限档位、停用和撤销状态后，为有序会话对签发 grant（`actor=system`、`source=auto`），不弹窗、不代用户批准旧请求。agent 不能自行签发，目标权限不得比发起方宽。hop 与频次上限在 `src/shared/session-messaging-limits.ts`，计数持久化，重启后仍然有效。拒绝也留回执，审计记 `origin='agent'`。steer 不产生 run，派发前同样校验。桌面 Agents 看板按实际发送和父子运行展示协作，停止协作只作用于该树的 agent 子任务，不停止收到插话的用户运行。
+- **Fleet 运行时**：`src/daemon/fleet-runtime.ts` 负责计划的调度/同步/会话执行，`fleet-host-adapter.ts` 把它接到真实 daemon 的 orchestration、run 控制、指标、工作区授权与推送；`host-process.ts` 在 authority 建立后打开 `FleetTransport` 并启动运行时（remote 关闭时只允许单机调度，不发起网络）。认证路由按用途拆成三个 op：`fleet`（iPhone 管理）、`fleetPush`（推送绑定）、`fleetPeer`（机间转发）。机器配对 CLI 与操作见 [fleet-peer-pairing.md](fleet-peer-pairing.md)。
+- **手机推送（APNs）**：daemon 可直接通过标准 APNs HTTP/2 发送固定摘要，不经云端调度服务；未配置时明确禁用。APNs HTTP 200 只记为 accepted，不代表设备收到。配置、路由注册与 opt-in 签名见 [fleet-push.md](fleet-push.md)。
 - 设计全文与 Provider 实测：[P6 会话间消息](../plans/remote-runtime-v2/P6-session-messaging.md)、[配套计划](../plans/remote-runtime-v2/P6-session-messaging-plan.md)。
 
 ## 架构演进提案

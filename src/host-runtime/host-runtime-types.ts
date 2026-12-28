@@ -24,6 +24,7 @@ export interface RemoteStartOptions {
   ledgerRunId: string
   permissionModeOverride?: AgentPermissionMode
   providerPrompt?: string
+  restartNote?: import('../main/providers/types').ProviderInputNote
   onTraceEvent?: (event: TraceEvent) => void
   onSession?: (id: string) => void
   grantScope?: 'local' | 'remote'
@@ -105,6 +106,8 @@ export interface HostRuntimeInputs {
   toolPanels: HostControllerFactoryDependencies['toolPanels']
   createOutputStore?: RemoteHostServiceDependencies['createOutputStore']
   localEndpoint?: RemoteHostServiceDependencies['localEndpoint']
+  remoteRoutes?: RemoteHostServiceDependencies['remoteRoutes']
+  onPeerRevoked?: RemoteHostServiceDependencies['onPeerRevoked']
   onRunActivity?: (runId: string, intentSeq?: number) => void
   onLedgerEvent?: HostControllerFactoryDependencies['onLedgerEvent']
   orchestration: NonNullable<HostControllerFactoryDependencies['orchestration']>

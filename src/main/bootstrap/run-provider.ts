@@ -33,6 +33,7 @@ export interface RunProviderBootstrapDependencies {
   adapter: { historicalContext?: boolean }
   request: AgentStartRequest
   runtimePrompt: string
+  restartNote?: import('../providers/types').ProviderInputNote
   managedConversation?: ManagedConversationStart
   orchestration?: OrchestrationInjection
   runId: string
@@ -163,9 +164,11 @@ export function createRunProvider(deps: RunProviderBootstrapDependencies): () =>
         ...managedConversation.resumeFallback
       }))
     }
+    const displayedQuestions = new Set<string>()
     handle.current = providerRegistry.run(providerId, {
       runId,
       prompt: runtimePrompt,
+      ...(deps.restartNote ? { restartNote: deps.restartNote } : {}),
       ...(managedConversation?.historicalContext ? { historicalContext: managedConversation.historicalContext } : {}),
       ...(managedConversation?.historyReader ? { historyReader: managedConversation.historyReader } : {}),
       ...(managedConversation ? {
@@ -215,7 +218,6 @@ export function createRunProvider(deps: RunProviderBootstrapDependencies): () =>
         if (!requestUserInput) throw new Error('remote_interactive_input_unsupported')
         const openedAtMs = Date.now()
         const remoteQuestion = { ...question, providerId, runId }
-        publishQuestionOpened(remoteQuestion)
         const questionAbort = new AbortController()
         const relayAbort = (): void => questionAbort.abort()
         const questionSources = [signal, stopLatch.signal, stopSignal].filter((source): source is AbortSignal => Boolean(source))
@@ -223,13 +225,24 @@ export function createRunProvider(deps: RunProviderBootstrapDependencies): () =>
           if (source.aborted) questionAbort.abort()
           else source.addEventListener('abort', relayAbort, { once: true })
         }
+        // Only the original waiter owns the visible question and intervention.
+        // Replays still pass through the broker for payload checks and cancellation.
+        const owner = !questionAbort.signal.aborted && !displayedQuestions.has(question.questionId)
         let response: AgentQuestionResponse
         try {
+          if (owner) {
+            displayedQuestions.add(question.questionId)
+            publishQuestionOpened(remoteQuestion)
+          }
           response = await requestUserInput(remoteQuestion, questionAbort.signal)
         } finally {
           for (const source of questionSources) source.removeEventListener('abort', relayAbort)
-          publishQuestionClosed(runId, question.questionId)
+          if (owner) {
+            displayedQuestions.delete(question.questionId)
+            publishQuestionClosed(runId, question.questionId)
+          }
         }
+        if (!owner) return response
         const closedAtMs = Date.now()
         emit({
           id: `remote-intervention-${question.questionId}`,
@@ -260,7 +273,7 @@ export function createRunProvider(deps: RunProviderBootstrapDependencies): () =>
     let result: Awaited<ProviderRunHandle['promise']>
     try {
       try { result = await handle.current!.promise } finally {
-        if (providerId === 'pi') piRunDiagnostics.record(runId, 'main_finalization')
+        if (providerId === 'pi' || providerId === 'rotom') piRunDiagnostics.record(runId, 'main_finalization')
         steering.close()
         await steering.idle()
       }

@@ -64,6 +64,7 @@ function commands(): SessionMessageCommands {
       sendSessionMessage(input, {
         sink,
         now: () => AT,
+        prepareTrustGate: () => {},
         newRunId: () => `run-${Math.random().toString(36).slice(2, 8)}`,
         callerPermissionMode: () => 'default',
         targetPermissionMode: () => 'default',

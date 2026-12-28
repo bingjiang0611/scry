@@ -9,7 +9,7 @@ import type { ChannelHandlers } from './startup-channels'
 // process no such grant exists, so filtering it keeps both modes alike.
 
 export type PairingHost = Pick<RemoteHostService, 'status' | 'beginPairing' | 'confirmPairing' | 'cancelPairing' | 'revokeDevice' | 'authority' |
-  'desktopStatus' | 'beginDesktopPairing' | 'disableDesktop'>
+  'desktopStatus' | 'beginDesktopPairing' | 'disableDesktop' | 'beginFleetPairing' | 'hostId' | 'anchorSHA256' | 'caCertificatePEM'>
 
 function localDeviceIds(host: PairingHost): Set<string> {
   return new Set(host.authority.inspectLocal().grants.filter((grant) => grant.scope === 'local').map((grant) => grant.deviceId))

@@ -80,4 +80,23 @@ describe('useBackgroundWork', () => {
     expect(activeBackgroundWork).toHaveBeenCalledTimes(1)
     expect(renderHook()).toEqual({ 'run-1': work })
   })
+
+  it('keeps Rotom kept-session work after its foreground run ends', async () => {
+    const work = backgroundWork({ providerId: 'rotom' as never })
+    const activeBackgroundWork = vi.fn().mockResolvedValue([{ runId: 'run-rotom', work }])
+    ;(globalThis as { window?: unknown }).window = {
+      scry: {
+        activeRuns: vi.fn().mockResolvedValue([]),
+        activeBackgroundWork,
+        onBackgroundWork: vi.fn(() => () => undefined),
+        onTurnDone: vi.fn(() => () => undefined),
+        onError: vi.fn(() => () => undefined)
+      }
+    }
+    expect(renderHook()).toEqual({})
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(activeBackgroundWork).toHaveBeenCalledTimes(1)
+    expect(renderHook()).toEqual({ 'run-rotom': work })
+  })
 })

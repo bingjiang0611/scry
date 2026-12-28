@@ -25,3 +25,6 @@ docs/cli-team-rollout.md
 
 # Side-chat local verification screenshots are PR attachments, not repository content.
 docs/handoff/side-chat/local-verify/evidence/
+
+# Local APNs signing overlay (team ID / entitlements opt-in), not shared.
+apps/ios/ScryRemotePush.xcconfig

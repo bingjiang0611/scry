@@ -95,8 +95,7 @@ struct SheetPreview: View {
 }
 
 private struct ModelEffortPreview: View {
-  @State private var text = ""
-  @State private var attachments: [DraftAttachment] = []
+  @State private var draft = AppModel.ComposerDraft()
   @State private var model: String?
   @State private var effort: String?
   private static let options = ["最少", "低", "中", "高", "更高", "最大"].map {
@@ -113,7 +112,7 @@ private struct ModelEffortPreview: View {
       Text(Copy.title).font(Typography.sheetTitle)
       Text(effort ?? ConnectionCopy.defaultEffort).accessibilityIdentifier("fixture-effort")
       Spacer()
-      MessageComposer(text: $text, attachments: $attachments, placeholder: Copy.placeholder, sendDisabled: true,
+      MessageComposer(draft: $draft, placeholder: Copy.placeholder, sendDisabled: true,
         modelOptions: [.init(id: "fixture-model", label: Copy.model, description: Copy.description,
                              isDefault: true, efforts: Self.options)],
         selectedModelId: model, onModel: { model = $0 }, effortOptions: Self.options,

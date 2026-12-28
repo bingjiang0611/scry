@@ -3,6 +3,7 @@ import type { DesktopRemoteAPI } from '../../shared/desktop-remote'
 // Deliberately enumerate business operations. Neither the renderer nor a
 // remote peer can choose a raw protocol op, URL, SSH option or shell command.
 export const DESKTOP_REMOTE_CLIENT_METHODS = [
+  'projectChat', 'projectHistory',
   'list', 'pair', 'finishPairing', 'updateSsh', 'connect', 'disconnect', 'forget',
   'catalog', 'setViewedSession', 'providerControls', 'commands', 'workspaceChoices', 'validateWorkspaceBranch', 'projectAction', 'sessionAction', 'forkSession', 'deleteSession', 'directories', 'selectDirectory', 'history', 'trace', 'traceDelta', 'intents', 'submit', 'intentStatus', 'resolveIntent',
   'runStatus', 'liveRun', 'queue', 'stop', 'answer', 'files', 'file', 'workbench', 'hostMetrics'

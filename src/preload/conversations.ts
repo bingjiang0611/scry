@@ -3,6 +3,8 @@ import type { ConversationApi } from '../shared/conversation-api'
 
 export const conversationsApi = {
   create: (cwd: string): ReturnType<ConversationApi['create']> => ipcRenderer.invoke('conversation:create', cwd),
+  projectChat: (request: Parameters<ConversationApi['projectChat']>[0]): ReturnType<ConversationApi['projectChat']> =>
+    ipcRenderer.invoke('conversation:projectChat', request),
   discardEmpty: (id: string): ReturnType<ConversationApi['discardEmpty']> => ipcRenderer.invoke('conversation:discardEmpty', id),
   fork: (request: Parameters<ConversationApi['fork']>[0]): ReturnType<ConversationApi['fork']> => ipcRenderer.invoke('conversation:fork', request),
   previewAdoption: (...args: Parameters<ConversationApi['previewAdoption']>): ReturnType<ConversationApi['previewAdoption']> => ipcRenderer.invoke('conversation:previewAdoption', ...args),

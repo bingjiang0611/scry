@@ -1,9 +1,9 @@
 import { number, record, type JsonRecord } from './pi-shared'
-import { PI_RPC_STARTUP_TIMEOUT_MS, PI_RPC_MAX_FRAME_BYTES, piRpcEnvironment } from './pi-runtime'
+import { PI_RPC_STARTUP_TIMEOUT_MS, PI_RPC_MAX_FRAME_BYTES, piLauncherFingerprint, piRpcEnvironment } from './pi-runtime'
 import { PiRpcProcess, piEvent } from './pi-rpc'
 import type { PiAgentProfile } from '../pi-agent-profiles'
 import type { ParsedTurn } from '../normalize'
-import type { ProviderCommand, ProviderContext, SkillMeta } from '../../shared/provider'
+import type { ProviderCommand, ProviderContext, ProviderId, SkillMeta } from '../../shared/provider'
 import type { AgentRunControlCatalog } from '../../shared/runtime'
 import type { TraceEvent } from '../../shared/trace'
 import type { ProviderRunRequest } from './types'
@@ -94,8 +94,8 @@ const warmCatalogProcesses = new ProviderWarmPool<WarmCatalogProcess>({
 
 // Provider identity is part of the key so a pool shared by later Providers cannot
 // hand a Pi process to another adapter.
-function warmCatalogKey(profile: PiAgentProfile, cwd: string): string {
-  return providerWarmKey({ provider: 'pi', profile: profile.id, executable: profile.executable, cwd })
+function warmCatalogKey(profile: PiAgentProfile, cwd: string, providerId: ProviderId = 'pi'): string {
+  return providerWarmKey({ provider: providerId, profile: profile.id, executable: profile.executable, cwd })
 }
 
 /** Close parked probe processes and await their exit. Adapter disposal calls this. */
@@ -106,7 +106,11 @@ export async function disposePiCatalog(): Promise<void> {
 /** Invalidate only the matching catalog generation; unrelated workspaces remain warm. */
 export async function invalidatePiCatalog(context: ProviderContext): Promise<void> {
   if (!context.cwd) return disposePiCatalog()
-  await warmCatalogProcesses.invalidate({ cwd: context.cwd, ...(context.agentProfileId ? { profileId: context.agentProfileId } : {}) })
+  await warmCatalogProcesses.invalidate({
+    cwd: context.cwd,
+    providerId: context.providerId,
+    ...(context.agentProfileId ? { profileId: context.agentProfileId } : {})
+  })
 }
 
 async function withPiRpc<T>(
@@ -116,13 +120,17 @@ async function withPiRpc<T>(
   operation: (rpc: PiRpcProcess) => Promise<T>,
   catalogTrace?: PerformanceTrace,
   warmKey?: string,
-  warm?: { reused: boolean }
+  warm?: { reused: boolean },
+  providerId: ProviderId = 'pi'
 ): Promise<T> {
-  const env = await piRpcEnvironment(profile)
+  const rpcProviderId = providerId === 'rotom' ? 'rotom' : 'pi'
+  const launcher = await piLauncherFingerprint(profile, rpcProviderId)
+  const env = await piRpcEnvironment(profile, undefined, rpcProviderId)
+  const processIdentity = { env, launcher }
   catalogTrace?.mark('environment_ready')
   // A parked process that cannot be reused (failed, closing, different environment) is closed
   // inside take(), before a replacement starts, so a broken child never lingers behind a working one.
-  const parked = warmKey === undefined ? undefined : await warmCatalogProcesses.take(warmKey, env)
+  const parked = warmKey === undefined ? undefined : await warmCatalogProcesses.take(warmKey, processIdentity)
   let rpc: PiRpcProcess
   let off: () => void
   if (parked) {
@@ -131,7 +139,7 @@ async function withPiRpc<T>(
     if (warm) warm.reused = true
     rpc.attachCatalogTrace(catalogTrace)
   } else {
-    rpc = PiRpcProcess.start(profile, args, env, cwd, PI_RPC_MAX_FRAME_BYTES, catalogTrace)
+    rpc = PiRpcProcess.start(profile, args, env, cwd, PI_RPC_MAX_FRAME_BYTES, catalogTrace, undefined, rpcProviderId)
     off = rpc.onEvent((event) => {
       // Catalog/session operations have no interactive owner. Decline startup dialogs;
       // never select a setup action or approve a permission merely to obtain metadata.
@@ -150,7 +158,7 @@ async function withPiRpc<T>(
     // early exit) closes its child immediately, so the next attempt starts from a clean process
     // instead of reusing one whose RPC surface just failed.
     if (warmKey !== undefined && completed && rpc.reusable()) {
-      warmCatalogProcesses.park(warmKey, { rpc, off }, env, { profileId: profile.id, cwd: cwd ?? '' })
+      warmCatalogProcesses.park(warmKey, { rpc, off }, processIdentity, { profileId: profile.id, cwd: cwd ?? '', providerId })
     } else {
       off()
       await rpc.close()
@@ -162,12 +170,12 @@ async function withPiRpc<T>(
 // changed models, extensions and project trust. Profile identity and workspace remain isolated.
 const piProbesInFlight = new Map<string, Promise<PiProbe>>()
 
-export function probePiAgent(profile: PiAgentProfile, cwd?: string): Promise<PiProbe> {
+export function probePiAgent(profile: PiAgentProfile, cwd?: string, providerId: ProviderId = 'pi'): Promise<PiProbe> {
   const probeCwd = cwd || homedir()
-  const key = warmCatalogKey(profile, probeCwd)
+  const key = warmCatalogKey(profile, probeCwd, providerId)
   const pending = piProbesInFlight.get(key)
   if (pending) return pending
-  const trace = performanceRecordingEnabled() ? new PerformanceTrace('pi.catalog.probe', { provider: 'pi' }) : undefined
+  const trace = performanceRecordingEnabled() ? new PerformanceTrace(providerId === 'rotom' ? 'rotom.catalog.probe' : 'pi.catalog.probe', { provider: providerId }) : undefined
   const warm = { reused: false }
   const probe = withPiRpc(profile, probeCwd, piRpcArgs({ noSession: true, offline: true }), async (rpc) => {
     const [state, models, levels, commands] = await Promise.all([
@@ -188,7 +196,7 @@ export function probePiAgent(profile: PiAgentProfile, cwd?: string): Promise<PiP
       commands: Array.isArray(commandRows) ? commandRows.map(record) : []
     }
     return snapshot
-  }, trace, key, warm).then(snapshot => {
+  }, trace, key, warm, providerId).then(snapshot => {
     trace?.finish(warm.reused ? { catalogReused: 1 } : { catalogCold: 1 })
     return snapshot
   }, (error: unknown) => {
@@ -290,7 +298,7 @@ function enrichPiHistory(turns: ParsedTurn[], windows: ReadonlyMap<string, numbe
   }))
 }
 
-function runControlCatalog(probe: PiProbe): AgentRunControlCatalog {
+function runControlCatalog(probe: PiProbe, productLabel = 'Pi'): AgentRunControlCatalog {
   const current = record(probe.state.model)
   const currentKey = `${String(current.provider ?? '')}\0${String(current.id ?? '')}`
   const prices = catalogPriceRows(probe.models, Date.now())
@@ -318,7 +326,7 @@ function runControlCatalog(probe: PiProbe): AgentRunControlCatalog {
     permissions: [{
       id: 'full_access',
       label: '本机完全访问',
-      description: 'Pi 没有内置沙箱；launcher、Extension 与工具继承当前本机用户权限'
+      description: `${productLabel} 没有内置沙箱；launcher、Extension 与工具继承当前本机用户权限`
     }]
   }
 }

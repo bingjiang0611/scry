@@ -29,7 +29,8 @@ export const QUERY_LOCAL_OPS: DaemonLocalOpTable = {
   'sessionMessaging:grantDecision': { op: 'sessionMessaging', method: 'grantDecision', read: false },
   'sessionMessaging:revoke': { op: 'sessionMessaging', method: 'revoke', read: false },
   'sessionMessaging:setEnabled': { op: 'sessionMessaging', method: 'setEnabled', read: false },
-  'sessionMessaging:stopAll': { op: 'sessionMessaging', method: 'stopAll', read: false }
+  'sessionMessaging:stopAll': { op: 'sessionMessaging', method: 'stopAll', read: false },
+  'fleet:request': { op: 'fleetDesktop', method: 'request', read: false }
 }
 
 export const QUERY_FORWARDS: DaemonForwardTable = {}

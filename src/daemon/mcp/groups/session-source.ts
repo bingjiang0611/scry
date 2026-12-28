@@ -43,6 +43,7 @@ interface TurnRow {
   outcome: string | null
   user_text_preview: string | null
   content_ref: string | null
+  run_body: string | null
   rev_seq: number
   author: string
   origin: string | null
@@ -226,7 +227,9 @@ export function createSessionToolSource(options: SessionSourceOptions): SessionT
   }
 
   function turnItem(row: TurnRow): SessionReadItemRow {
-    const text = bodyText(row.content_ref, bodies) || (row.user_text_preview ?? '')
+    const prompt = bodyText(row.run_body, bodies) || (row.user_text_preview ?? '')
+    const reply = bodyText(row.content_ref, bodies)
+    const text = reply ? (prompt ? `${prompt}\n\n${reply}` : reply) : prompt
     return {
       sessionKey: row.session_key,
       seq: row.rev_seq,
@@ -283,7 +286,7 @@ export function createSessionToolSource(options: SessionSourceOptions): SessionT
       const rows = db
         .prepare(
           `SELECT t.session_key, t.ordinal, t.run_id, t.delivery, t.outcome, t.user_text_preview, t.content_ref,
-                  t.rev_seq, t.author, r.origin
+                  t.rev_seq, t.author, r.origin, r.body AS run_body
              FROM orch_p_turn t LEFT JOIN orch_p_run r ON r.run_id = t.run_id
             WHERE t.session_key = @sessionKey AND t.discarded_at IS NULL${where.replace(/rev_seq/g, 't.rev_seq')}
             ORDER BY t.rev_seq ${order} LIMIT @fetch`
@@ -335,7 +338,7 @@ export function createSessionToolSource(options: SessionSourceOptions): SessionT
     const turn = db
       .prepare(
         `SELECT t.session_key, t.ordinal, t.run_id, t.delivery, t.outcome, t.user_text_preview, t.content_ref,
-                t.rev_seq, t.author, r.origin
+                t.rev_seq, t.author, r.origin, r.body AS run_body
            FROM orch_p_turn t LEFT JOIN orch_p_run r ON r.run_id = t.run_id
           WHERE t.session_key = ? AND t.rev_seq = ? AND t.discarded_at IS NULL`
       )

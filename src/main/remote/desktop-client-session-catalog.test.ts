@@ -2,8 +2,27 @@ import { rm } from 'node:fs/promises'
 import { describe, expect, it, vi } from 'vitest'
 import { setup, ssh, statusSnapshot } from './desktop-client-fixtures'
 import { REMOTE_PROTOCOL_VERSION } from '../../shared/desktop-remote'
+import { DesktopStatusSubscription } from './desktop-client-session-catalog'
 
 describe('DesktopRemoteClient session catalog bindings', () => {
+  it('keeps a verified project identity through native adoption without promoting other managed sessions', async () => {
+    const root = '77777777-7777-4777-8777-777777777777'
+    const row = { sessionKey: root, conversationId: root, cwd: '/repo', ts: 44, title: 'Goal', revSeq: 1,
+      pendingQuestions: 1, provider: 'codex', profile: null, archivedAt: null, pinnedAt: null,
+      activeRunId: 'running', catalog: { nativeSessionId: 'native' } }
+    const read = async (sessions: unknown[]) => {
+      const sub = new DesktopStatusSubscription({ hostId: 'host',
+        read: async query => query.known ? new Promise<never>(() => {}) : statusSnapshot('host', { sessions }),
+        onChange: () => {}
+      })
+      try { await sub.open(); return sub.sessions() } finally { sub.close() }
+    }
+    const [main] = await read([{ ...row, projectMain: true }])
+    expect(main).toMatchObject({ sessionId: root, projectMain: true, externalSessionId: 'native', pendingQuestions: 1 })
+    expect((await read([row]))[0]).not.toHaveProperty('projectMain')
+    await expect(read([{ ...row, projectMain: true, conversationId: 'different' }])).rejects.toThrow('invalid_subscribe_session')
+  })
+
   it('accepts the real composite connection id when focus enters or leaves a session', async () => {
     const viewed = vi.fn()
     const attention = { baseline: vi.fn(), catalog: vi.fn(() => []), viewed, disconnect: vi.fn(), forget: vi.fn() }

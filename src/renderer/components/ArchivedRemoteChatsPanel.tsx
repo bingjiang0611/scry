@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import type { DesktopRemoteConnection, RemoteSessionRef } from '@shared/desktop-remote'
 import { providerIdForAgentId } from '@shared/runtime'
+import { uiProviderLabel } from '../constants/provider-copy'
 import { REMOTE_SESSION_COPY as copy } from '../constants/copy'
 import { refreshRemoteCatalog } from '../remote-catalog-store'
 import type { RemoteProjectGroup } from './SidebarRemoteProjects'
@@ -93,7 +94,7 @@ export function ArchivedRemoteChatsPanel({ groups, uncheckedHosts, hostsIndex }:
               data-archived-remote-session={session.externalSessionId}>
               <div className="arch-row-copy">
                 <b title={session.label}>{session.label}</b>
-                <div className="arch-row-meta"><span>{session.providerId}</span><span>{group.cwd}</span></div>
+                <div className="arch-row-meta"><span>{uiProviderLabel(session.providerId)}</span><span>{group.cwd}</span></div>
               </div>
               <div className="arch-row-acts">
                 <button type="button" className="arch-del" disabled={pending || !group.canDelete || !canIdentify}

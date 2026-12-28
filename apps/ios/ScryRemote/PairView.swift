@@ -1,9 +1,11 @@
 import SwiftUI
+import RemoteTransport
 
 // A fingerprint confirms proof, not pairing. Wait for the Mac to issue a grant.
 struct PairView: View {
   @EnvironmentObject var model: AppModel
   @Environment(RemoteRunStore.self) var run
+  @Environment(PushRegistrationController.self) private var push
   @State private var technicalExpanded = false
   @State private var cameraFailure: CameraScanFailure?
 
@@ -29,6 +31,13 @@ struct PairView: View {
           .padding(.top, 26)
 
           pairingStatus.padding(.top, 18)
+
+          if !push.pendingRevocations.isEmpty {
+            PushPendingRevocationNotice(entries: push.pendingRevocations.entries) { identity in
+              push.acknowledgeManualMacRevoke(identity: identity)
+            }
+            .padding(.top, 18)
+          }
 
           HStack(alignment: .top, spacing: 9) {
             Image(systemName: Symbol.shield).font(.system(size: 16)).foregroundStyle(Palette.ok)
@@ -135,5 +144,44 @@ struct PairView: View {
       Spacer()
     }
     .frame(minHeight: 48)
+  }
+}
+
+// Visible on the unpaired screen and while re-pairing: a local unpair whose
+// push revocation was not confirmed must not disappear into a silent success.
+struct PushPendingRevocationNotice: View {
+  let entries: [G0Transport.FleetPushPendingRevocation]
+  let onAcknowledgeManual: (G0Transport.FleetPushRevocationIdentity) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .top, spacing: 9) {
+        Image(systemName: "exclamationmark.triangle.fill")
+          .font(.system(size: 14)).foregroundStyle(Palette.warn)
+        Text(ConnectionCopy.pushPendingRevocationTitle)
+          .font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.fg)
+      }
+      ForEach(entries, id: \.identity) { entry in
+        VStack(alignment: .leading, spacing: 6) {
+          Text(entry.phase == .manualMacRevoke
+               ? ConnectionCopy.pushPendingManual(host: entry.host, deviceId: entry.identity.deviceId)
+               : ConnectionCopy.pushPendingRetry(host: entry.host, deviceId: entry.identity.deviceId))
+            .font(.system(size: 12)).foregroundStyle(Palette.dim)
+            .fixedSize(horizontal: false, vertical: true)
+          if entry.phase == .manualMacRevoke {
+            Button { onAcknowledgeManual(entry.identity) } label: {
+              Text(ConnectionCopy.pushPendingManualAcknowledge)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Palette.accentText)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("push-pending-manual-ack")
+          }
+        }
+      }
+    }
+    .padding(13).frame(maxWidth: .infinity, alignment: .leading)
+    .background(Palette.warn.opacity(0.10), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+    .accessibilityIdentifier("push-pending-revocation")
   }
 }

@@ -140,7 +140,7 @@ export interface RemoteHistoryPreviewTurn {
 }
 
 export type RemoteHistoryPreview =
-  | { status: 'available'; source: 'active_memory' | 'indexed_archive' | 'index_rebuild' | 'monolithic' | 'pi_native'; turns: RemoteHistoryPreviewTurn[]; partial: true; truncated: boolean; bytes: number }
+  | { status: 'available'; source: 'active_memory' | 'indexed_archive' | 'index_rebuild' | 'monolithic' | 'pi_native' | 'rotom_native'; turns: RemoteHistoryPreviewTurn[]; partial: true; truncated: boolean; bytes: number }
   | { status: 'unavailable'; reason: 'no_fast_evidence' | 'session_not_found' | 'provider_unsupported' }
 
 export interface RemoteHistoryPreviewSource {

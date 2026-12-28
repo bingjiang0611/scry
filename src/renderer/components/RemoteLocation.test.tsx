@@ -245,6 +245,26 @@ describe('remote conversation guards', () => {
 })
 
 describe('remote sidebar project actions and worktree grouping', () => {
+  it('offers a main conversation independently of disclosure and new draft before a native session exists', async () => {
+    list.mockResolvedValue([host])
+    catalog.mockResolvedValue({ projects: [{ path: '/remote/app', label: 'Remote app' },
+      { path: '/removed', label: 'Removed' }], removedProjectPaths: ['/removed'], sessions: [], providers: [], providerEvidence: 'host_snapshot' })
+    await refreshDesktopConnections()
+    await refreshRemoteCatalog(host.id)
+    function Projects({ query }: { query: string }) {
+      const groups = useRemoteProjectGroups(query)
+      return <SidebarRemoteProjects groups={groups} active={{ connectionId: host.id, cwd: '/remote/app', projectMain: true }}
+        collapsed={new Set()} onToggle={() => {}} onPickSession={() => {}} onNewProjectChat={() => {}} onOpenProjectChat={() => {}} />
+    }
+    const html = renderToStaticMarkup(<Projects query="" />)
+    expect(html).toMatch(/<button[^>]*sb-proj-toggle[^>]*aria-expanded="true"|<button[^>]*aria-expanded="true"[^>]*sb-proj-toggle/)
+    expect(html).toMatch(/<button[^>]*sb-proj-head on[^>]*aria-current="page"/)
+    expect(html).toContain('sb-proj-new')
+    expect(html).not.toContain('Removed')
+    expect(renderToStaticMarkup(<Projects query="mac2" />)).toContain('Remote app')
+    expect(renderToStaticMarkup(<Projects query="different" />)).not.toContain('Remote app')
+  })
+
   it('renders the project actions button, groups worktree sessions by projectCwd, respects removedProjectPaths, and sorts pinned remote projects', async () => {
     list.mockResolvedValue([host])
     catalog.mockResolvedValue({

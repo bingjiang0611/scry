@@ -7,3 +7,7 @@ CODE_SIGN_STYLE = Automatic
 TARGETED_DEVICE_FAMILY = 1
 SUPPORTS_MACCATALYST = NO
 LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks
+
+// Optional APNs signing overlay. Copy ScryRemotePush.xcconfig.example to
+// ScryRemotePush.xcconfig in this directory; default builds stay unchanged.
+#include? "ScryRemotePush.xcconfig"

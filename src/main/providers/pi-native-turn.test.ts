@@ -119,6 +119,53 @@ describe('native Pi turn routing', () => {
     off()
   })
 
+  it('keeps each assistant message deltas, usage snapshot and stream end on one id', () => {
+    const { rpc, emit } = fakeRpc()
+    const { host, bindings } = fakeHost()
+    const off = attachPiNativeTurns(rpc, { profileId: 'pi:abc', cwd: '/tmp', sessionId: 's1' }, () => host)
+
+    emit({ type: 'agent_start' })
+    emit({ type: 'message_start', message: { role: 'assistant', id: 'm1' } })
+    emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'A' } })
+    emit({ type: 'message_end', message: { role: 'assistant', id: 'm1', content: [{ type: 'text', text: 'A' }] } })
+    emit({ type: 'message_start', message: { role: 'assistant', id: 'm2' } })
+    emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'B' } })
+    emit({ type: 'message_end', message: { role: 'assistant', id: 'm2', content: [{ type: 'text', text: 'B' }] } })
+    emit({ type: 'agent_settled' })
+
+    const events = bindings[0].emit.mock.calls.map(([event]) => event as { stage?: string; messageId?: string; text?: string })
+    expect(events.filter((event) => event.stage === 'text_delta').map((event) => [event.messageId, event.text]))
+      .toEqual([['pi:m1', 'A'], ['pi:m2', 'B']])
+    expect(events.filter((event) => event.stage === 'usage_snapshot').map((event) => event.messageId))
+      .toEqual(['pi:m1', 'pi:m2'])
+    expect(events.filter((event) => event.stage === 'runtime:llm_stream_end').map((event) => event.messageId))
+      .toEqual(['pi:m1', 'pi:m2'])
+    off()
+  })
+
+  it('gives id-less assistant messages distinct ids shared by their deltas and message end', () => {
+    const { rpc, emit } = fakeRpc()
+    const { host, bindings } = fakeHost()
+    const off = attachPiNativeTurns(rpc, { profileId: 'pi:abc', cwd: '/tmp', sessionId: 's1' }, () => host)
+
+    emit({ type: 'agent_start' })
+    emit({ type: 'message_start', message: { role: 'assistant' } })
+    emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'A' } })
+    emit({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'A' }] } })
+    emit({ type: 'message_start', message: { role: 'assistant' } })
+    emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'B' } })
+    emit({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'B' }] } })
+    emit({ type: 'agent_settled' })
+
+    const events = bindings[0].emit.mock.calls.map(([event]) => event as { stage?: string; messageId?: string; text?: string })
+    const deltaIds = events.filter((event) => event.stage === 'text_delta').map((event) => event.messageId)
+    expect(events.filter((event) => event.stage === 'runtime:llm_stream_end').map((event) => event.messageId))
+      .toEqual(deltaIds)
+    expect(new Set(deltaIds).size).toBe(2)
+    expect(deltaIds.every((id) => typeof id === 'string' && id.startsWith('pi:native-1:'))).toBe(true)
+    off()
+  })
+
   it('does not start a second run for duplicate or later events', () => {
     const { rpc, emit } = fakeRpc()
     const { host, bindings } = fakeHost()

@@ -6,6 +6,14 @@ import { RESTART_NOTE_COPY } from './constants/restart-note-copy'
 const base = { pressing: false, error: null, press: () => {} }
 
 describe('RestartNoteRow', () => {
+  it('uses a neutral hint for information-only notes with no retry or cancellation claim', () => {
+    const html = renderToStaticMarkup(<RestartNoteRow state={{ ...base, offer: 'message' }} />)
+    expect(html).toContain('下一条消息')
+    expect(html).not.toContain('重启')
+    expect(html).not.toContain('取消')
+    expect(html).not.toContain('<button')
+  })
+
   it('offers 继续 only while the host still holds the note', () => {
     expect(renderToStaticMarkup(<RestartNoteRow state={{ ...base, offer: 'pending' }} />))
       .toContain(RESTART_NOTE_COPY.continue)

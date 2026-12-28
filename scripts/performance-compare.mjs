@@ -34,26 +34,29 @@ export function comparePerformance(base, head, policy) {
       if (result.outcome !== 'completed') throw new Error(`Missing successful outcome: ${scenario}`)
       if (!sameKeys(result.counters, budget.counters)) throw new Error(`Counter coverage differs: ${scenario}`)
     }
-    if (baselineUnavailable) {
-      for (const [metric, ceiling] of Object.entries(budget.counters)) {
-        const candidate = after.counters[metric]
-        if (![candidate, ceiling].every(finite)) throw new Error(`Invalid counter: ${scenario}.${metric}`)
-        rows.push({ scenario, metric, baseline: 0, candidate, ceiling, status: candidate <= ceiling ? 'pass' : 'regressed' })
+    for (const [metric, budgetLimit] of Object.entries(budget.counters)) {
+      const baseline = baselineUnavailable ? 0 : before.counters[metric]
+      const candidate = after.counters[metric]
+      if (![baseline, candidate, budgetLimit].every(finite)) throw new Error(`Invalid counter: ${scenario}.${metric}`)
+      let ceiling = budgetLimit
+      let preservesWork = true
+      if (scenario === 'analytics.stats' && metric === 'providers') {
+        // Both lists must match a frozen roster. Only the baseline may predate Rotom.
+        const expansion = base.revision && head.revision && base.revision !== head.revision &&
+          budget.raise?.metric === metric && baseline === budget.raise.from && candidate === budget.raise.to
+        preservesWork = !baselineUnavailable && candidate === ceiling && (candidate === baseline || expansion)
+      } else if (!baselineUnavailable) {
+        ceiling = Math.min(budgetLimit, metric === 'bytes' ? baseline * 1.05 : baseline)
+        preservesWork = ['bytes', 'messages'].includes(metric) || candidate === baseline
       }
+      rows.push({ scenario, metric, baseline, candidate, ceiling, status: preservesWork && candidate <= ceiling ? 'pass' : 'regressed' })
+    }
+    if (baselineUnavailable) {
       const minSamples = budget.samples
       if (!Number.isInteger(minSamples) || minSamples < 1 || !Array.isArray(after.durationMs) || after.durationMs.length !== minSamples || !after.durationMs.every(finite) || !finite(budget.p95Ms)) throw new Error(`Missing/invalid timing samples: ${scenario}`)
       const candidate = p95(after.durationMs)
       rows.push({ scenario, metric: 'batchMeanP95Ms', baseline: 0, candidate, ceiling: budget.p95Ms, status: candidate <= budget.p95Ms ? 'pass' : 'regressed' })
       continue
-    }
-    for (const [metric, ceiling] of Object.entries(budget.counters)) {
-      const baseline = before.counters[metric]
-      const candidate = after.counters[metric]
-      if (![baseline, candidate, ceiling].every(finite)) throw new Error(`Invalid counter: ${scenario}.${metric}`)
-      // Bytes may vary slightly with serialization metadata; cardinality counters cannot grow.
-      const relativeCeiling = metric === 'bytes' ? baseline * 1.05 : baseline
-      const preservesWork = ['bytes', 'messages'].includes(metric) || candidate === baseline
-      rows.push({ scenario, metric, baseline, candidate, ceiling: Math.min(ceiling, relativeCeiling), status: preservesWork && candidate <= ceiling && candidate <= relativeCeiling ? 'pass' : 'regressed' })
     }
     const minSamples = budget.samples
     if (!Number.isInteger(minSamples) || minSamples < 1 || ![before, after].every(result => Array.isArray(result.durationMs) && result.durationMs.length === minSamples && result.durationMs.every(finite)) || !finite(budget.p95Ms)) throw new Error(`Missing/invalid timing samples: ${scenario}`)
@@ -77,7 +80,7 @@ export function formatComparison(report) {
     ...report.rows.map(row => `| ${row.scenario} | ${row.metric} | ${format(row.baseline)} | ${format(row.candidate)} | ${row.baseline === 0 ? 'n/a' : `${((row.candidate / row.baseline - 1) * 100).toFixed(1)}%`} | ${format(row.ceiling)} | ${row.status} |`),
     '',
     'Fixed local production-path workloads across all 16 path groups. Domain lanes measure computation/projection; disk/process lanes use temporary files, archives and Git. This is not native UI paint, network wire bytes, real Provider latency or real-device acceptance.',
-    `Formal ABAB retains all ${FORMAL_SAMPLE_COUNT} samples per scenario in A1,B1…A20,B20 order with the original workload, warmups and iterations. Git/file stage timings are nonexclusive diagnostics; counter ceilings, absolute budgets and the P95 threshold formula are unchanged.`,
+    `Formal ABAB retains all ${FORMAL_SAMPLE_COUNT} samples per scenario in A1,B1…A20,B20 order with the original workload, warmups and iterations. Git/file stage timings are nonexclusive diagnostics. Analytics includes Rotom as the seventh Provider. Both absolute and relative timing limits are unchanged.`,
     ''
   ].join('\n')
 }

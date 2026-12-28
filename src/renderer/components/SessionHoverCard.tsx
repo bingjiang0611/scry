@@ -8,10 +8,8 @@ import { useEventCallback } from '../hooks/useEventCallback'
 import { useOverlayPosition } from '../hooks/useOverlayPosition'
 import { anchorInRoom } from '../hooks/overlay-room'
 import { MOTION } from '../motion'
-
-const providerNames = {
-  claude: 'Claude Code', codex: 'Codex', qoder: 'Qoder', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity', legacy_unknown: '历史 Provider 未知'
-}
+import { visibleTitle } from '../task-title'
+import { uiProviderLabel } from '../constants/provider-copy'
 
 // Focus and pointer hover may belong to different rows. Ownership is shared so
 // stale leave timers or a still-focused row can never render a second card.
@@ -119,12 +117,12 @@ export function useSessionHoverCard(session: SessionMeta, cwd: string, projectNa
         onMouseEnter={clear} onMouseLeave={dismiss}>
         <span className="session-hover-arrow" ref={position.setArrow} style={position.arrowStyles} aria-hidden="true" />
         <div className="session-hover-heading">
-          <strong>{session.preview || '(无标题)'}</strong>
+          <strong>{visibleTitle(session.preview) ?? '(无标题)'}</strong>
         </div>
         <div className="session-hover-project"><Icon name="folder" />
           <span className="session-hover-project-name">{cwd ? projectName || cwd.split('/').filter(Boolean).at(-1) || cwd : '未关联工作目录'}</span>
           <span className="session-hover-age">{validTime ? relTime(session.mtime) : '时间未知'}</span>
-          <span className="session-hover-provider">{providerNames[session.providerId]}{running ? ` · ${runLabel}` : ''}</span>
+          <span className="session-hover-provider">{session.providerId === 'legacy_unknown' ? '历史 Provider 未知' : uiProviderLabel(session.providerId)}{running ? ` · ${runLabel}` : ''}</span>
         </div>
       </div>, document.body
     ) : null

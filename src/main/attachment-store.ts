@@ -35,7 +35,7 @@ export function providerAttachmentPrompt(
   attachments: PreparedAttachment[]
 ): string {
   // Preserve the current request exactly; its whitespace participates in input receipts.
-  if (attachments.length === 0 || providerId === 'pi') return prompt
+  if (attachments.length === 0 || providerId === 'pi' || providerId === 'rotom') return prompt
   const lines = attachments.map((attachment, index) => {
     const size = attachment.size ? `, ${Math.round(attachment.size / 1024)} KB` : ''
     return `${index + 1}. ${attachment.name} (${attachment.mimeType}${size}) local copy: ${attachment.path}`

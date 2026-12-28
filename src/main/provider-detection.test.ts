@@ -217,6 +217,25 @@ describe('Provider 完整探测结果组装', () => {
     expect(result[0].agentProfileId).toBe('pi:0123456789abcdef')
   })
 
+  it('reports Rotom as its own Provider and resolves the default profile independently from Pi', async () => {
+    const result = await composeProviderDetectionResults({
+      detected: [{ id: 'rotom:default', name: 'Rotom', bin: 'rotom', path: '/Users/example/.local/bin/rotom', version: '0.6.0',
+        health: { state: 'ready', transport: 'CLI version probe' } }],
+      descriptors: [
+        descriptor('pi', 'Pi', 'pi_rpc', 'JSONL RPC subprocess'),
+        descriptor('rotom', 'Rotom', 'pi_rpc', 'JSONL RPC subprocess')
+      ],
+      storedPiProfiles: [
+        { id: 'pi:0123456789abcdef', label: 'Pi', executable: '/Users/example/.local/bin/pi' },
+        { id: 'rotom:abcdef0123456789', label: 'Rotom custom', executable: '/Users/example/.local/bin/rotom-custom', providerId: 'rotom' }
+      ],
+      probeStoredPiProfile: vi.fn().mockResolvedValue({ version: '0.6.0', health: { state: 'ready' as const, transport: 'CLI version probe' } })
+    })
+    expect(result.map((agent) => agent.id)).toEqual(['rotom:default', 'pi:0123456789abcdef', 'rotom:abcdef0123456789'])
+    expect(result[0]).toMatchObject({ id: 'rotom:default', name: 'Rotom', agentProfileId: 'rotom:default', runtimeProvider: 'pi_rpc' })
+    expect(result[2]).toMatchObject({ id: 'rotom:abcdef0123456789', agentProfileId: 'rotom:abcdef0123456789', runtimeProvider: 'pi_rpc' })
+  })
+
   it('缺少 Pi descriptor 时不伪造自定义 Profile', async () => {
     const probeStoredPiProfile = vi.fn().mockResolvedValue({
       version: '0.84.4',
@@ -363,6 +382,17 @@ describe('Provider 快速探测结果组装', () => {
     expect(result[1]).toMatchObject({ id: 'pi:rotom', agentProfileId: 'pi:0123456789abcdef' })
     expect(result[2]).toMatchObject({ id: 'pi:0123456789abcdef', agentProfileId: 'pi:0123456789abcdef',
       path: launcher, bin: 'rotom', name: 'Pi · rotom', runtimeProvider: 'pi_rpc' })
+  })
+
+  it('keeps Rotom cold-start discovery on its own Provider and default profile', () => {
+    const result = fastProviderDetectionResults([
+      { id: 'pi:default', name: 'Pi', bin: 'pi', path: '/bin/pi' },
+      { id: 'rotom:default', name: 'Rotom', bin: 'rotom', path: '/bin/rotom' }
+    ], [{ id: 'rotom:abcdef0123456789', label: 'Rotom custom', executable: '/bin/rotom-custom', providerId: 'rotom' }])
+    expect(result.filter((agent) => agent.id.startsWith('rotom:'))).toEqual([
+      expect.objectContaining({ id: 'rotom:default', agentProfileId: 'rotom:default', runtimeProvider: 'pi_rpc' }),
+      expect.objectContaining({ id: 'rotom:abcdef0123456789', agentProfileId: 'rotom:abcdef0123456789', runtimeProvider: 'pi_rpc' })
+    ])
   })
 
   it('never reports a historical id as an Agent Profile', () => {

@@ -7,6 +7,7 @@ import { REMOTE_PROTOCOL_VERSION } from '../../shared/desktop-remote'
 import type { ExecutionTargetRouter } from './execution-targets'
 import type { LanAdvertisement } from './remote-lan-listener'
 import type { LocalEndpointHandlers } from './host-local-ops'
+import type { AuthenticatedRemoteRoute } from './authenticated-remote-route'
 import { DEFAULT_MAX_FRAME } from './inner-mtls-protocol'
 import { serveInnerConnection, type RequestTiming } from './inner-mtls-connection'
 import { dispatchRemoteRequest } from './inner-mtls-dispatch'
@@ -52,6 +53,8 @@ export interface InnerMtlsHostOptions {
   // daemon answers (local ops). Supplied on the local endpoint only; on the network
   // endpoint the ops are absent, not merely refused.
   localEndpoint?: LocalEndpointHandlers
+  // Extra op handlers registered through the narrow authenticated route seam.
+  remoteRoutes?: readonly AuthenticatedRemoteRoute[]
   networkSubscribe?: LocalEndpointHandlers['subscribe']
   // Fired when the last live TLS socket for a verified peer closes (used by local-endpoint bridges).
   onPeerDisconnected?: (fingerprint: string) => void
@@ -99,7 +102,7 @@ export class InnerMtlsHost {
       // Relay legs start TLS only once device bytes arrive and direct LAN
       // peers are unauthenticated until the handshake ends: bound it.
       handshakeTimeout: 10_000
-    }, (socket) => this.#onConnection(socket as TLSSocket, options.controller, options.executionTargets, options.localEndpoint, desktopTransport))
+    }, (socket) => this.#onConnection(socket as TLSSocket, options.controller, options.executionTargets, options.localEndpoint, desktopTransport, options.remoteRoutes))
     server.on('tlsClientError', (err) => {
       // Rejected handshakes are not host errors. Optional diagnostics only.
       if (process.env.SCRY_INNER_MTLS_DEBUG) console.log(`[inner-mtls] tlsClientError: ${(err as Error)?.message}`)
@@ -128,7 +131,8 @@ export class InnerMtlsHost {
   }
 
   #onConnection(socket: TLSSocket, controller: HostController, executionTargets: ExecutionTargetRouter | undefined,
-                localEndpoint: LocalEndpointHandlers | undefined, desktopTransport: boolean): void {
+                localEndpoint: LocalEndpointHandlers | undefined, desktopTransport: boolean,
+                remoteRoutes?: readonly AuthenticatedRemoteRoute[]): void {
     // Fail closed on anything but a fresh, fully-verified TLS 1.3 session.
     if (process.env.SCRY_INNER_MTLS_DEBUG) console.log(`[inner-mtls] onConnection authorized=${socket.authorized} authErr=${socket.authorizationError} proto=${socket.getProtocol()} reused=${socket.isSessionReused()}`)
     if (!socket.authorized || socket.getProtocol() !== 'TLSv1.3' || socket.isSessionReused()) { socket.destroy(); return }
@@ -159,7 +163,7 @@ export class InnerMtlsHost {
       certificateExpiresAt, maxFrame: this.#maxFrame,
       preflight: (parsed) => this.#preflight(controller, fingerprint, parsed),
       dispatch: (parsed) => dispatchRemoteRequest(controller, fingerprint, parsed, executionTargets, localEndpoint,
-        () => this.#lanAdvertisement(), connAbort.signal, this.#networkSubscribe, desktopTransport),
+        () => this.#lanAdvertisement(), connAbort.signal, this.#networkSubscribe, desktopTransport, remoteRoutes),
       timing: (parsed) => requestTiming(parsed)
     })
   }

@@ -79,7 +79,7 @@ export async function exerciseSideChatAdoption({ cdp, evaluate, check, ipcCounts
   await wait(`document.querySelector('${CHILD_COMPOSER}')?.value.includes('adoption') === true`)
   await click(`${CHILD_PANEL} .send`)
   await awaitFixtureRun('side chat hold adoption')
-  await wait(`document.querySelector('${CHILD_PANEL} .runtime-composer .run-status') != null`, 20000)
+  await wait(`document.querySelector('${CHILD_PANEL} .turn-live-status[role="status"]') != null`, 20000)
   const childTurnsBefore = (await conversation(runChildId)).turns.length
   const before = await evaluate(`(() => {
     const pane = document.querySelector('#right-surface-pane')
@@ -124,7 +124,7 @@ export async function exerciseSideChatAdoption({ cdp, evaluate, check, ipcCounts
       active: [...pane.querySelectorAll('[data-side-chat-tab-id]')]
         .find(node => node.querySelector('[role="tab"][aria-selected="true"]'))?.dataset.sideChatTabId ?? null,
       surface: document.querySelector('${CHILD_PANEL} .side-chat-surface')?.dataset.sideChatId ?? null,
-      running: document.querySelector('${CHILD_PANEL} .runtime-composer .run-status') != null,
+      running: document.querySelector('${CHILD_PANEL} .turn-live-status[role="status"]') != null,
       bodies: document.querySelectorAll('[data-side-chat-id]').length,
       composers: document.querySelectorAll('${CHILD_PANEL} .runtime-composer').length,
       provider: document.querySelector('#main-pane .runtime-composer .clibtn')?.dataset.agentId ?? null,

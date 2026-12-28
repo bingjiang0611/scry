@@ -10,6 +10,11 @@ import { SIDEBAR_ACTIVITY_COPY as copy } from './constants/copy'
 import { conversationSourceKey, nativeSourceKey, parentKeyOf } from './side-chat-index'
 
 export type ActivityGroup = 'attention' | 'working' | 'updates' | 'completed'
+
+export function conversationQuestionRunId(conversation: ConversationSummary): string | undefined {
+  return conversation.activeRunId && (conversation.activeTraceRunId ?? conversation.activeRunId)
+}
+
 export type ActivityEntry = {
   key: string
   group: ActivityGroup
@@ -84,7 +89,7 @@ export function sidebarActivity(
   const childActivity = new Map<string, 'attention' | 'working'>()
   for (const project of projects) {
     for (const conversation of project.conversations ?? []) {
-      const runId = conversation.activeRunId
+      const runId = conversationQuestionRunId(conversation)
       if (!conversation.sideChat || conversation.archivedAt || !runId) continue
       // An adopted Provider session is shown by its adopting conversation's row instead.
       const parentConversationId = conversation.sideChat.parentConversationId
@@ -114,7 +119,7 @@ export function sidebarActivity(
       const active = Boolean(conversation.activeRunId) || Boolean(backgroundWorkStatus(backgroundWork))
       const status = lifted(group({
         active,
-        runId: conversation.activeRunId,
+        runId: conversationQuestionRunId(conversation),
         blocked: Boolean(conversation.deletion) ||
           (conversation.fork !== undefined && conversation.fork.status !== 'accepted') ||
           (!active && conversation.blockedReason !== undefined),
@@ -144,7 +149,7 @@ export function sidebarActivity(
     // Completion is host-persisted; never infer success from an inactive session.
     if (project.state !== 'connected') continue
     for (const session of project.sessions) {
-      if (session.archivedAt || !session.externalSessionId) continue
+      if (session.archivedAt || (!session.externalSessionId && !session.projectMain)) continue
       // The host reports both liveness and the questions its runs are blocked on, so a
       // remote run awaiting the user is attention rather than background progress.
       const status = activityGroupOf({
@@ -156,7 +161,9 @@ export function sidebarActivity(
       if (!status) continue
       if (needle && !`${project.connection.label} ${project.name} ${project.cwd} ${session.label}`.toLocaleLowerCase().includes(needle)) continue
       entries.push({
-        key: `remote:${JSON.stringify([project.connection.id, project.cwd, session.providerId, session.agentProfileId, session.externalSessionId])}`,
+        key: session.projectMain
+          ? `remote-main:${JSON.stringify([project.connection.id, session.cwd, session.sessionId])}`
+          : `remote:${JSON.stringify([project.connection.id, project.cwd, session.providerId, session.agentProfileId, session.externalSessionId])}`,
         kind: 'remote', project, session, group: status
       })
     }

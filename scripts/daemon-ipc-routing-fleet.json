@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "note": "Fleet 管理桥（桌面 renderer -> daemon）。单独成文件是为了不超过 staged 文件大小预算；远程 iPhone 的协议 op fleet 走独立认证路由，不经过这个本地通道。",
+  "channels": [
+    {
+      "channel": "fleet:request",
+      "route": "new-op",
+      "op": "fleetDesktop",
+      "method": "request",
+      "path": "compose",
+      "why": "daemon 本地端点校验 FleetRequest，再交给注入的已授权 FleetPort；未知结果不自动重试"
+    }
+  ]
+}

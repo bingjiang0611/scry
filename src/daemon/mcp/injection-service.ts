@@ -6,9 +6,13 @@ import { ARTIFACT_GROUP, createArtifactGroup } from './groups/artifacts'
 import { publishForCaller } from './artifact-publisher'
 import type { HistoryReaderItem, LiveHistory } from '../../main/conversation-history-reader'
 import { createHistorySnapshotRouter } from './history-snapshots'
+import { createFleetToolGroup, FLEET_GROUP_ID, type FleetPortForCaller, type ScheduleNotifyFromRun } from './groups/fleet'
+
+export type { FleetPortForCaller, ScheduleNotifyFromRun, ScheduleNotifySummary } from './groups/fleet'
 import { createSessionCredentialRegistry } from './session-credential-registry'
 import { createToolGroupRegistry } from './tool-group'
-import { resolveAgentCaller } from './agent-caller'
+import type { AgentCallerIdentity } from '../../shared/session-messaging'
+import { resolveAgentCaller, resolveRunAgentCaller } from './agent-caller'
 import { startSessionInjectionHost } from './session-injection-host'
 import type { OrchestrationInjection } from '../../main/providers/orchestration-injection'
 import type { OrchestratorReadView } from '../../host-runtime/orchestration/orchestrator-handlers'
@@ -52,6 +56,18 @@ export interface InjectionScope {
   history?: { runId: string; snapshotId: string; items: HistoryReaderItem[] }
 }
 
+/**
+ * Fleet tools are an external seam: the daemon composition supplies how a freshly resolved
+ * caller reaches the fleet port, and how a scheduled run reaches its trusted notification sink.
+ * Without this wiring the fleet group is neither registered nor granted.
+ */
+export interface DaemonFleetWiring {
+  /** Resolves the endpoint's resolved caller to its caller-scoped fleet port. */
+  fleetPortForCaller?: FleetPortForCaller
+  /** Trusted scheduled-run notification sink used by scry_schedule_notify. */
+  notifyFromRun?: ScheduleNotifyFromRun
+}
+
 export interface DaemonInjectionService {
   ensure(scope: InjectionScope): Promise<OrchestrationInjection | undefined>
   /**
@@ -65,6 +81,8 @@ export interface DaemonInjectionService {
   ): number
   releaseProviderSession(providerSessionKey: string): Promise<number>
   releaseSession(sessionKey: string): Promise<number>
+  /** Resolves a live run's trusted agent identity for the scheduled-run notification sink. */
+  resolveFleetCaller?(runId: string): AgentCallerIdentity | undefined
   shutdown(): Promise<void>
   isAvailable(): boolean
 }
@@ -87,6 +105,8 @@ export async function startDaemonInjectionService(input: {
   credentials?: ReturnType<typeof createSessionCredentialRegistry>
   /** How long an injection waits for the authority before falling back to history only. */
   authorityWaitMs?: number
+  /** Fleet port and scheduled-notification wiring; absent keeps today's tool set. */
+  fleet?: DaemonFleetWiring
 }): Promise<DaemonInjectionService> {
   const log = input.log ?? ((line: string) => { process.stdout.write(`${line}\n`) })
   const viewOf = (): OrchestratorReadView | undefined => (input.view ? input.view() : input.authority?.()?.sink.readView())
@@ -99,6 +119,14 @@ export async function startDaemonInjectionService(input: {
     groups.register(createArtifactGroup((caller, artifact) =>
       publishForCaller(userDataDir, input.authority?.(), caller, artifact)))
     groups.register(createDingTalkGroup(userDataDir))
+  }
+  const fleet = input.fleet
+  const fleetWired = Boolean(fleet?.fleetPortForCaller || fleet?.notifyFromRun)
+  if (fleet && fleetWired) {
+    groups.register(createFleetToolGroup({
+      ...(fleet.fleetPortForCaller ? { fleetPortForCaller: fleet.fleetPortForCaller } : {}),
+      ...(fleet.notifyFromRun ? { notifyFromRun: fleet.notifyFromRun } : {})
+    }))
   }
   const histories = createHistorySnapshotRouter(snapshots, log)
   const host: SessionInjectionHost = await startSessionInjectionHost({
@@ -142,7 +170,7 @@ export async function startDaemonInjectionService(input: {
   ): Promise<readonly string[]> => {
     const startedAt = Date.now()
     for (;;) {
-      if (registerSessionMessagingGroups(groups, authority)) {
+      if (registerSessionMessagingGroups(groups, authority, fleet?.fleetPortForCaller)) {
         sessionGroupsReady = true
         return SESSION_MESSAGING_GROUPS
       }
@@ -183,7 +211,17 @@ export async function startDaemonInjectionService(input: {
       const dingTalkEnabled = userDataDir
         ? await readDingTalkConfig(userDataDir).then(config => config.agentRead).catch(() => false)
         : false
-      const defaults = scope.groups ?? ['history.read', ...(await sessionGroups()), ...(dingTalkEnabled ? [DINGTALK_GROUP] : [])]
+      // Session and capabilities groups are registered lazily; an explicit grant list must still
+      // trigger that registration or the granted tools would not exist on the endpoint.
+      const needsSessionGroups =
+        !scope.groups || scope.groups.includes('session') || scope.groups.includes('capabilities')
+      const sessionGrant = needsSessionGroups ? await sessionGroups() : []
+      const defaults = scope.groups ?? [
+        'history.read',
+        ...sessionGrant,
+        ...(fleetWired ? [FLEET_GROUP_ID] : []),
+        ...(dingTalkEnabled ? [DINGTALK_GROUP] : [])
+      ]
       return host.ensure({
         sessionKey: scope.sessionKey,
         providerSessionKey: scope.providerSessionKey,
@@ -222,6 +260,15 @@ export async function startDaemonInjectionService(input: {
       }
       return revoked
     },
+    resolveFleetCaller: (runId) => {
+      const view = viewOf()
+      if (!view) return undefined
+      try {
+        return resolveRunAgentCaller({ runId, registry: credentials, view })
+      } catch {
+        return undefined
+      }
+    },
     shutdown: async () => { if (current === service) current = undefined; await host.shutdown() },
     isAvailable: () => host.isAvailable()
   }
@@ -233,9 +280,10 @@ export async function startDaemonInjectionService(input: {
 export function createDaemonInjection(
   authority: () => SessionMessagingAuthority | undefined,
   userDataDir: string,
-  log?: (line: string) => void
+  log?: (line: string) => void,
+  fleet?: DaemonFleetWiring
 ): Promise<DaemonInjectionService> {
-  return startDaemonInjectionService({ authority, userDataDir, ...(log ? { log } : {}) })
+  return startDaemonInjectionService({ authority, userDataDir, ...(log ? { log } : {}), ...(fleet ? { fleet } : {}) })
 }
 
 /** The daemon runs one endpoint; this is how a run finds it without threading a dependency

@@ -17,6 +17,7 @@
 
 - 单测：`npx vitest run src/main/source-control/workspace-choices.test.ts src/main/source-control/workspace-start.test.ts src/main/source-control/workspace-prepare.test.ts src/main/source-control/workspace-git.test.ts src/main/app-store-worktree.test.ts src/renderer/components/WorkspacePicker.test.tsx src/renderer/components/WorktreeSetupCard.test.tsx`
 - 真实 App：`npm run test:workspace:ui`（先 build，再跑 `--dev-unified-conversation-only --workspace-start`）。
+- 首次派发后，验收脚本在渲染进程主动放置断点，必须等到命中并保持暂停，再核对同一次运行写入的目录和记录。恢复后核对最终回复和 Provider 调用次数。仅收到调试命令确认不能证明页面已暂停。
 - 核对副作用：准备成功后真实创建 worktree 目录/分支，`git worktree list` 和会话 cwd 指向它；重开仍绑定该目录。
 - `npx vitest run src/main/source-control/workspace-dependencies.test.ts src/main/source-control/dependency-tree.test.ts src/main/source-control/workspace-start-progress.test.ts src/main/remote/desktop-lane-local-workspace.test.ts`。核对首次复制、重启命中、锁变化、缺包、外链、取消、项目设置与清理。
 - 真实 App 核对工作区选择器默认勾选，副本包含普通文件和 .asar，修改副本不影响源目录。关闭后新工作树没有依赖目录，重启保留选择，清缓存不改工作树。

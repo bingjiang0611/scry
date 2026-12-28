@@ -1,9 +1,16 @@
 import { randomUUID } from 'node:crypto'
+import { uuidFromSha256 } from '../../shared/deterministic-uuid'
 import type { DesktopRemoteIntent, DesktopRemoteSubmit } from '../../shared/desktop-remote'
 import { DesktopRemoteClientTrace } from './desktop-client-trace'
 import { canonicalJson, fail, HASH, record, submitFailure, uuid, MAX_RECEIPTS, type EncryptedState } from './desktop-client-validation'
 import { DESKTOP_ATTACHMENT_MAX_COUNT, DESKTOP_ATTACHMENT_MAX_TOTAL_BYTES, normalizeDesktopAttachment } from './desktop-attachments'
 import { assertSubmit, contextFromDetail, isExplicitUnknownIntent, isPreDispatchRejection, targetBinding, workspaceFromDetail } from './desktop-client-intent-rules'
+
+// The execution host retains the authoritative receipt. A terminal run can leave
+// the gateway's active list before the phone has received its acknowledgement.
+function forwardedIntentId(input: { target: { binding: string }; phonePeerFingerprint: string; phoneIntentId: string }) {
+  return uuidFromSha256(['scry:forwarded-intent', input.target.binding, input.phonePeerFingerprint, input.phoneIntentId].join('\0'))
+}
 
 export class DesktopRemoteClientSession extends DesktopRemoteClientTrace {
   async intents(connectionIdValue: string): Promise<DesktopRemoteIntent[]> {
@@ -34,7 +41,7 @@ export class DesktopRemoteClientSession extends DesktopRemoteClientTrace {
     if (request.op === 'subscribe' && active.subscribe !== 1) fail('subscribe_unsupported')
     authorizePeer?.()
     const authorize = () => this.authorizeMobileTarget(state, target, authorizePeer)
-    return ['stop', 'answerQuestion', 'projectAction', 'sessionAction'].includes(String(request.op))
+    return ['stop', 'answerQuestion', 'projectAction', 'sessionAction', 'sessionDelete'].includes(String(request.op))
       ? this.write(item.id, request, authorize)
       : this.requestForConnection(item.id, request, authorize, request.op === 'subscribe' ? signal : undefined)
   }
@@ -48,7 +55,8 @@ export class DesktopRemoteClientSession extends DesktopRemoteClientTrace {
       const authorize = () => this.authorizeMobileTarget(state, input.target, input.authorizePeer)
       authorize()
       if (!HASH.test(input.phonePeerFingerprint) || !uuid(input.phoneIntentId) || !HASH.test(input.target.binding) || !HASH.test(input.payloadHash)) fail('invalid_submit')
-      if ((input.request.op !== 'submit' && input.request.op !== 'submitAtLog') || typeof input.request.detail !== 'string') fail('invalid_submit')
+      if ((input.request.op !== 'submit' && input.request.op !== 'submitAtLog' && input.request.op !== 'projectSubmit') || typeof input.request.detail !== 'string') fail('invalid_submit')
+      const requestContext = contextFromDetail(input.request.detail, input.request.op === 'projectSubmit')
       const workspace = workspaceFromDetail(input.request.detail)
       const existing = state.intents.find((receipt) => receipt.connectionId === item.id && receipt.origin?.phonePeerFingerprint === input.phonePeerFingerprint &&
         receipt.origin.phoneIntentId === input.phoneIntentId && receipt.origin.targetBinding === input.target.binding)
@@ -63,7 +71,7 @@ export class DesktopRemoteClientSession extends DesktopRemoteClientTrace {
       if (!existing && state.intents.some((receipt) => receipt.connectionId === item.id && receipt.status === 'unknown')) fail('unknown_receipts_pending')
       if (!existing && state.intents.length >= MAX_RECEIPTS) fail('intent_receipt_capacity_exceeded')
       const intent: DesktopRemoteIntent = existing ?? {
-        intentId: randomUUID(), connectionId: item.id, context: contextFromDetail(input.request.detail), createdAt: Date.now(), status: 'unknown',
+        intentId: forwardedIntentId(input), connectionId: item.id, context: requestContext, createdAt: Date.now(), status: 'unknown',
         origin: { phonePeerFingerprint: input.phonePeerFingerprint, phoneIntentId: input.phoneIntentId, targetBinding: input.target.binding, payloadHash: input.payloadHash }
       }
       if (!existing) { state.intents.push(intent); await this.save(state) }
@@ -74,6 +82,7 @@ export class DesktopRemoteClientSession extends DesktopRemoteClientTrace {
         if (!existing && isPreDispatchRejection(error)) {
           state.intents = state.intents.filter((receipt) => receipt.intentId !== intent.intentId)
           await this.save(state)
+          if (error instanceof Error && error.message === 'desktop_remote_command_payload_conflict') fail('intent_payload_conflict')
           throw error
         }
         // A repeated delivery may have executed on the earlier attempt. Do not
@@ -100,14 +109,21 @@ export class DesktopRemoteClientSession extends DesktopRemoteClientTrace {
     if (item.pending || targetBinding(item) !== input.target.binding) fail('execution_target_binding_changed')
     if (!HASH.test(input.phonePeerFingerprint) || !uuid(input.phoneIntentId)) fail('invalid_intent_id')
     const intent = state.intents.find((receipt) => receipt.connectionId === item.id && receipt.origin?.phonePeerFingerprint === input.phonePeerFingerprint && receipt.origin.phoneIntentId === input.phoneIntentId && receipt.origin.targetBinding === input.target.binding)
-    if (!intent) fail('unknown_intent')
+    const downstreamId = intent?.intentId ?? forwardedIntentId(input)
     const authorize = () => this.authorizeMobileTarget(state, input.target, input.authorizePeer)
+    authorize()
     let response: Record<string, unknown>
-    try { response = await this.requestForConnection(item.id, { op: 'intentStatusAtLog', intentId: intent.intentId,
+    try { response = await this.requestForConnection(item.id, { op: 'intentStatusAtLog', intentId: downstreamId,
       ...(input.knownLogId === undefined ? {} : { knownLogId: input.knownLogId }) }, authorize) }
-    catch (error) { if (isExplicitUnknownIntent(error) || error instanceof Error && error.message === 'desktop_remote_orchestration_log_changed') throw error
-      fail('target_delivery_unknown') }
-    if (record(response) && record(response.intent) && uuid(response.intent.runId)) {
+    catch (error) {
+      if (error instanceof Error && error.message === 'desktop_remote_orchestration_log_changed') throw error
+      if (isExplicitUnknownIntent(error)) {
+        if (!intent) fail('unknown_intent')
+        if (intent.status === 'unknown') fail('unknown_receipts_pending')
+      }
+      fail('target_delivery_unknown')
+    }
+    if (intent && record(response) && record(response.intent) && uuid(response.intent.runId)) {
       intent.runId = response.intent.runId; intent.status = 'recorded'; await this.save(state)
     }
     return response
@@ -123,6 +139,9 @@ export class DesktopRemoteClientSession extends DesktopRemoteClientTrace {
   protected async submitInternal(connectionIdValue: string, input: DesktopRemoteSubmit): Promise<DesktopRemoteIntent> {
     const state = await this.state(); const item = this.connection(state, connectionIdValue); assertSubmit(input)
     const active = this.active.get(connectionIdValue)
+    const target = input.context.projectChat
+    if (target) this.assertProjectOwner(connectionIdValue, { cwd: input.context.cwd, ...target })
+    const knownLogId = target && this.statusSubscriptions.get(connectionIdValue)?.logId
     if (input.workspace && active?.tunnel.alive && active.managedWorktrees !== 1) fail('desktop_remote_workspace_selection_unavailable')
     const attachments = (input.attachments ?? []).map(normalizeDesktopAttachment)
     if (attachments.length > DESKTOP_ATTACHMENT_MAX_COUNT || attachments.reduce((total, attachment) => total + (attachment.size ?? 0), 0) > DESKTOP_ATTACHMENT_MAX_TOTAL_BYTES) fail('attachments_too_large')
@@ -146,15 +165,20 @@ export class DesktopRemoteClientSession extends DesktopRemoteClientTrace {
     // unknown submit receipt that permanently blocks a safely unsent draft.
     if (state.intents.some((receipt) => receipt.connectionId === connectionIdValue && receipt.status === 'unknown')) fail('unknown_receipts_pending')
     if (state.intents.length >= MAX_RECEIPTS) fail('intent_receipt_capacity_exceeded')
+    const detail = canonicalJson({ cwd: input.context.cwd, providerId: input.context.providerId, ...(input.context.agentProfileId ? { agentProfileId: input.context.agentProfileId } : {}), prompt: input.prompt,
+      ...(target ? { projectChat: target } : {}),
+      ...(input.modelId ? { modelId: input.modelId } : {}), ...(input.modelProviderId ? { modelProviderId: input.modelProviderId } : {}), ...(input.effort ? { effort: input.effort } : {}), ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}), ...(input.context.externalSessionId ? { resume: input.context.externalSessionId } : {}), ...(input.workspace ? { workspace: input.workspace } : {}), ...(attachmentEntries.length > 0 ? { attachments: attachmentEntries } : {}) })
     state.intents.push(intent)
     await this.save(state) // Durable fence immediately before the actual submit.
-    const detail = canonicalJson({ cwd: input.context.cwd, providerId: input.context.providerId, ...(input.context.agentProfileId ? { agentProfileId: input.context.agentProfileId } : {}), prompt: input.prompt,
-      ...(input.modelId ? { modelId: input.modelId } : {}), ...(input.modelProviderId ? { modelProviderId: input.modelProviderId } : {}), ...(input.effort ? { effort: input.effort } : {}), ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}), ...(input.context.externalSessionId ? { resume: input.context.externalSessionId } : {}), ...(input.workspace ? { workspace: input.workspace } : {}), ...(attachmentEntries.length > 0 ? { attachments: attachmentEntries } : {}) })
     let response: unknown
     try {
       response = await this.write(connectionIdValue, {
-        op: 'submit', intentId: intent.intentId, detail, ...(input.mode === 'queue' ? { mode: 'queue' } : {})
-      })
+        op: target ? 'projectSubmit' : 'submit', intentId: intent.intentId, detail,
+        ...(knownLogId ? { knownLogId } : {}), ...(input.mode === 'queue' ? { mode: 'queue' } : {})
+      }, target ? () => {
+        if (this.active.get(connectionIdValue) !== active) fail('execution_target_binding_changed')
+        this.assertProjectOwner(connectionIdValue, { cwd: input.context.cwd, ...target })
+      } : undefined)
     }
     catch (error) {
       if (!isPreDispatchRejection(error)) {

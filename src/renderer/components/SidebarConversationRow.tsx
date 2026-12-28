@@ -11,6 +11,7 @@ import { SessionDraftIndicator } from './SessionDraftIndicator'
 import { ConversationRenameMenu } from './SessionRename'
 import { Icon } from './primitives/Icon'
 import { ProviderGlyph } from './ProviderGlyph'
+import { conversationTaskId, conversationTitle } from '../collaboration-model'
 
 export interface ConversationMenuTargetState {
   trigger: HTMLElement
@@ -88,6 +89,8 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
   const { live } = settle
   const { lastTurn, activeRunId } = conversation
   const provider = !activeRunId || activeRunId === lastTurn?.runId ? lastTurn?.providerId : undefined
+  const taskId = conversationTaskId(conversation)
+  const title = conversationTitle(conversation, copy.untitled)
   const unreadMark = unread && <span className="sb-unread" role="status" aria-label={sessionCopy.unread} title={sessionCopy.unread} />
   const statusText = conversationStatusText({
     deleting,
@@ -112,6 +115,7 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
   return <div
     className="sb-sess-row"
     data-motion-key={motionKey}
+    data-task-id={taskId}
     data-live={live ? 'true' : undefined}
     data-active={active ? 'true' : undefined}
     data-run-state={presentation.state}
@@ -127,7 +131,7 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
     >
       <span className="sb-session-main">
         {draftStore && <SessionDraftIndicator store={draftStore} draftKey={composerDraftKey({ providerId: 'conversation', cwd: conversation.cwd, sessionId: conversation.id })} />}
-        <span className="sb-sesstext" title={conversation.cwd}>{conversation.title}</span>
+        <span className="sb-sesstext" title={conversation.cwd}>{title}</span>
       </span>
       <span className="sb-session-meta">
         {provider && <ProviderGlyph className="sb-provider" provider={provider} label={sessionCopy.providers[provider]} />}
@@ -142,14 +146,14 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
     {(onTogglePin || onArchive || onRename) && <span className="sb-sess-acts">
       {canRename && <button type="button" className="sb-act" aria-haspopup="menu"
         data-conversation-act="menu" data-conversation-action-for={conversation.id}
-        title={copy.actions} aria-label={copy.conversationActions(conversation.title)}
+        title={copy.actions} aria-label={copy.conversationActions(title)}
         onClick={openMenu}>{copy.moreGlyph}</button>}
       {onTogglePin && <button
         type="button"
         className={`sb-act ${pinned ? 'on' : ''}`}
         data-conversation-act="pin" data-conversation-action-for={conversation.id}
         title={pinned ? copy.unpin : copy.pin}
-        aria-label={copy.pinConversation(conversation.title, pinned)}
+        aria-label={copy.pinConversation(title, pinned)}
         aria-pressed={pinned}
         disabled={!canPin || busy}
         onClick={() => { if (canPin && !busy) action.run('pin', () => onTogglePin(conversation)) }}
@@ -161,7 +165,7 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
         className="sb-act"
         data-conversation-act="archive" data-conversation-action-for={conversation.id}
         title={copy.archive}
-        aria-label={copy.archiveConversation(conversation.title)}
+        aria-label={copy.archiveConversation(title)}
         disabled={!canArchive || busy}
         onClick={() => { if (canArchive && !busy) action.run('archive', () => onArchive(conversation)) }}
       >

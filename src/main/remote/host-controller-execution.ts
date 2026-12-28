@@ -1,4 +1,3 @@
-import { prependRestartNoteToDetail } from '../../daemon/restart-background-note'
 import { RemoteGateway } from './remote-gateway'
 import type { RemoteCommandSource, RemoteHistoryPreviewSource, RemoteHistorySource, RemoteHistoryTurnsPageSource, RemoteHistoryVersionSource } from './remote-gateway'
 import { RemoteDispatcher } from './remote-dispatcher'
@@ -6,13 +5,14 @@ import type { RemoteExecutor, RemoteExecutorInput } from './remote-dispatcher'
 import { RemoteRunPolicy, GatedExecutor } from './remote-run-policy'
 import { readRemoteWorkspace } from './remote-workspace'
 import { createControlEffectExecutor } from './host-controller-effects'
+import { assertProjectAccess } from './host-controller-submit'
 import type { RemoteFileDownloads } from './remote-file-download'
 import type { RemoteInteractionBroker } from './remote-interaction-broker'
 import type { LedgerEvent, SessionLedger } from './session-ledger'
 import type { RunOutputLog } from './run-output-log'
 import type { PairingAuthority } from './pairing'
 import { ProviderOperationGate, providerOperationKey } from '../provider-operation-gate'
-import { parseRouting, HOST_RESTARTED_DETAIL } from './host-controller-routing'
+import { parseRouting, HOST_RESTARTED_DETAIL, SHA256 } from './host-controller-routing'
 import type { HostControllerDependencies, RemoteIntentRouting } from './host-controller-types'
 import type { OrchestrationAuthorityHooks, OrchestrationImmediateDispatchChecks } from './orchestration-seam'
 
@@ -148,6 +148,24 @@ export function createExecution(input: ExecutionDeps): {
         return await deps.runProvider({
           runId: executorInput.runId,
           routing,
+          ...(routing.projectChat ? {
+            verifyProjectChat: async (owner: string) => {
+              // A queued run may have outlived the gateway's transient submitter map.
+              // Only the durable owner can supply the peer, never the routing detail.
+              const peer = owner.startsWith('peer:') ? owner.slice(5) : ''
+              const submittingPeer = gateway.runMeta(executorInput.runId)?.peerCertSHA256
+              if (!SHA256.test(peer) || (submittingPeer && submittingPeer !== peer) ||
+                  (routing.attachmentPeer && routing.attachmentPeer !== peer) || stop.signal.aborted) {
+                throw new Error('invalid_message_target')
+              }
+              await assertProjectAccess({
+                orchestration: deps.orchestration, gateway, immediateDispatch,
+                authorizeDevice: id => {
+                  if (!input.authority.authorizesCertificate(id, 'network')) throw new Error('device_not_authorized')
+                }
+              }, peer, routing)
+            }
+          } : {}),
           progress: executorInput.progress,
           output: executorInput.output,
           accepted: executorInput.accepted,
@@ -209,20 +227,31 @@ export function createExecution(input: ExecutionDeps): {
         }
         return check
       },
-      // C4: the one turn that continues a session after a restart is told what the previous process
-      // cancelled. Reading the note removes it, so later turns do not repeat it.
-      rewriteDetail: (runId, detail) => prependRestartNoteToDetail(detail, deps.orchestration?.takeRestartBackgroundNote?.(runId)),
       onSettled: (runId, lifecycle, detail) => {
         deps.orchestration!.onRunTerminal(runId, lifecycle, detail)
       },
+      onUnledgeredProgress: (runId, detail) => {
+        deps.orchestration!.onRunProgress(runId, detail)
+      },
       // R5: the outbox row carries the canonical id; the ledger is keyed by the v4 id minted for it.
       ledgerIdForRun: (runId) => deps.orchestration!.ledgerIdForRun(runId),
+      ...(deps.orchestration.recoveredRunLifecycle
+        ? { terminalForRun: (runId: string) => deps.orchestration!.recoveredRunLifecycle!(runId) }
+        : {}),
       // B1/A4: stop and answer effects must reach completion from the durable queue, not only
       // from the in-memory request path, so a restart cannot lose them.
       effectExecutor: createControlEffectExecutor({
         stops,
         answer: (runId, value) => interactions.answer(runId, value),
-        ...(deps.rewindThread ? { rewindThread: deps.rewindThread } : {})
+        ...(deps.rewindThread ? { rewindThread: deps.rewindThread } : {}),
+        ...(deps.orchestration?.createDelegation
+          ? { delegateCreate: (effect) => deps.orchestration!.createDelegation!({
+            effectId: effect.effectId,
+            payload: effect.payload,
+            attempts: effect.attempts,
+            ...(effect.causationSeq !== undefined ? { causationSeq: effect.causationSeq } : {})
+          }) }
+          : {})
       })
     } : {}),
     executor: { execute: async (executorInput) => {

@@ -2,6 +2,7 @@ import type { Conversation, ConversationBinding, ConversationDeletionResult, Con
 import type { LoadedSessionTurn } from './session-history'
 import type { AgentStartRequest } from './runtime'
 import type { ProviderId } from './provider'
+import type { ProjectChatQuery, ProjectChatSnapshot } from './project-chat'
 
 export interface SideChatSummary {
   source: SideChatSource
@@ -48,6 +49,7 @@ export interface SideChatCoverage {
 export interface ConversationSummary {
   id: string
   cwd: string
+  projectMain?: true
   title: string
   revision: number
   turnCount: number
@@ -56,9 +58,11 @@ export interface ConversationSummary {
   archivedAt?: number
   deletion?: Conversation['deletion']
   activeRunId?: string
+  activeTraceRunId?: string
   lastRunOutcome?: import('./turn-record').AgentTurnRecord['status']
   fork?: Pick<NonNullable<Conversation['fork']>, 'sourceConversationId' | 'sourceRunId' | 'bindingId' | 'status' | 'reason'>
   sideChat?: SideChatSummary
+  delegation?: Conversation['delegation']
   blockedReason?: string
 }
 
@@ -80,6 +84,7 @@ export interface ConversationPage {
     providerId: ProviderId
     commandId?: string
     submittedPrompt?: string
+    delegationNotice?: true
     delivery: ConversationDelivery | { status: 'imported' }
     uncertainReason?: string
     fallback?: ConversationFallbackOutcome
@@ -102,7 +107,7 @@ export interface ConversationPreview {
   }>
 }
 
-export type ConversationTargetRequest = Pick<AgentStartRequest, 'model' | 'effort' | 'permissionMode'> & {
+export type ConversationTargetRequest = Pick<AgentStartRequest, 'model' | 'effort' | 'permissionMode' | 'runtimeProvider'> & {
   providerId: ProviderId
   agentProfileId?: string
 }
@@ -131,7 +136,7 @@ export type ConversationMetadataChange =
   | { kind: 'archive'; archived: boolean }
 
 export interface ConversationLegacySource {
-  providerId: 'claude' | 'codex' | 'pi'
+  providerId: 'claude' | 'codex' | 'pi' | 'rotom'
   agentProfileId?: string
   cwd: string
   externalSessionId: string
@@ -224,6 +229,7 @@ export type ConversationSendResult =
 
 export interface ConversationApi {
   create(cwd: string): Promise<ConversationSummary>
+  projectChat(request: ProjectChatQuery): Promise<ProjectChatSnapshot>
   discardEmpty(id: string): Promise<boolean>
   fork(request: ConversationForkRequest): Promise<ConversationSummary>
   previewAdoption(source: ConversationLegacySource, target?: ConversationTargetRequest): Promise<ConversationAdoptionPreview>

@@ -148,7 +148,7 @@ afterAll(() => {
 })
 
 describe('session tools through the daemon base server', () => {
-  it('serves the five session tools and capabilities, and refuses a wrong credential', async () => {
+  it('serves session tools and capabilities, and refuses a wrong credential', async () => {
     const { server, credential } = await entry({})
     const denied = await rpc(server, 'wrong-credential', 'initialize')
     expect(denied.error?.code).toBe(401)
@@ -162,6 +162,7 @@ describe('session tools through the daemon base server', () => {
       'scry_session_list',
       'scry_session_read',
       'scry_session_send',
+      'scry_session_delegate',
       'scry_session_wait',
       'scry_session_interrupt',
       'scry_capabilities'
@@ -190,6 +191,66 @@ describe('session tools through the daemon base server', () => {
 
     const unknown = await rpc(server, credential, 'tools/call', { name: 'scry_session_nope', arguments: {} })
     expect(unknown.error !== undefined || unknown.result?.isError === true).toBe(true)
+  })
+
+  it('does not advertise read or wait as read-only because task selectors consume results and notices', async () => {
+    const { server, credential } = await entry({})
+    const listed = await rpc(server, credential, 'tools/list')
+    const tools = listed.result?.tools as { name: string; annotations?: { readOnlyHint?: boolean } }[]
+    const readOnlyHint = Object.fromEntries(tools.map((tool) => [tool.name, tool.annotations?.readOnlyHint]))
+    expect(readOnlyHint).toMatchObject({
+      scry_session_list: true,
+      scry_session_read: false,
+      scry_session_wait: false,
+      scry_session_interrupt: false
+    })
+  })
+
+  it('documents and enforces that a task interrupt compatibility reason is validated but dropped', async () => {
+    const core = {
+      send: vi.fn(async (): Promise<SessionMessageResult> => ({
+        status: 'accepted',
+        runId: 'run-b',
+        messageId: 'm1',
+        delivery: 'queued',
+        hop: 1,
+        grantId: 'grant-1',
+        seq: 3
+      })),
+      interrupt: vi.fn(async (): Promise<SessionInterruptReply> => ({
+        status: 'accepted',
+        result: { runId: 'run-b', status: 'interrupt_requested', seq: 4 }
+      }))
+    } satisfies SessionMessageCommands
+    const { server, credential } = await entry({ commands: core })
+    const listed = await rpc(server, credential, 'tools/list')
+    const tools = listed.result?.tools as { name: string; description?: string }[]
+    const interruptTool = tools.find((tool) => tool.name === 'scry_session_interrupt')
+    expect(interruptTool?.description).toContain('`reason` is recorded only for `sessionKey` interrupts')
+    expect(interruptTool?.description).toContain(
+      '`reason` with `taskId` is schema-validated only and is never recorded, hashed, or forwarded'
+    )
+
+    const token = 'caller secret compatibility text'
+    const accepted = await rpc(server, credential, 'tools/call', {
+      name: 'scry_session_interrupt',
+      arguments: { taskId: 'task-1', reason: token }
+    })
+    expect(accepted.result?.isError).toBeUndefined()
+    expect(payload(accepted)).toMatchObject({ runId: 'run-b', status: 'interrupt_requested' })
+    expect(core.interrupt).toHaveBeenCalledWith({ caller: CALLER, taskId: 'task-1', scope: 'run' })
+    expect(JSON.stringify(accepted)).not.toContain(token)
+
+    core.interrupt.mockClear()
+    const longToken = 'x'.repeat(501)
+    const rejected = await rpc(server, credential, 'tools/call', {
+      name: 'scry_session_interrupt',
+      arguments: { taskId: 'task-1', reason: longToken }
+    })
+    expect(rejected.result?.isError).toBe(true)
+    expect(payload(rejected).code).toBe('invalid_request')
+    expect(core.interrupt).not.toHaveBeenCalled()
+    expect(JSON.stringify(rejected)).not.toContain(longToken)
   })
 
   it('hands send and interrupt to the orchestration core with the resolved identity', async () => {

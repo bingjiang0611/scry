@@ -27,13 +27,22 @@ extension ConnectionCopy {
   static func activityOverflow(_ count: Int) -> String { "另有 \(count) 条，请搜索定位" }
   static let expanded = "已展开"
   static let collapsed = "已收起"
+  static func projectDisclosure(_ name: String) -> String { "\(name) 的会话列表" }
+  static func openProjectChat(_ name: String, host: String) -> String { "打开 \(host) 上 \(name) 的项目主对话" }
+  static func activityProject(_ name: String, host: String) -> String { "\(name) 主对话 · \(host)" }
   static let sendMessage = "发送"
   static let hideKeyboard = "收起键盘"
   static let attachmentMenu = "附件"
   static let photoLibrary = "照片图库"
+  static let readingPhotos = "正在读取照片"
+  static let cancelReadingPhotos = "取消读取照片"
+  static let photoReadCancelled = "已取消读取照片，原有文字和附件已保留。"
+  static let photoReadTimedOut = "读取照片超时，草稿已保留。请检查网络后重新选取照片。"
   static let textOrCodeFile = "文本或代码文件"
   static let defaultApproval = "默认审批"
   static func permissionMenu(_ label: String) -> String { "权限 · \(label)" }
+  static func switchPermission(_ label: String) -> String { "切为\(label)" }
+  static let choosePermission = "选择权限"
   static func permissionLocked(_ label: String) -> String { "已由 Mac 锁定为\(label)" }
   static func attachmentAndPermission(_ label: String) -> String { "添加附件与权限，当前\(label)" }
   static func composerAgent(_ label: String) -> String { "Agent：\(label)" }

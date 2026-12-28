@@ -4,8 +4,11 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ConversationStore } from './conversation-store'
-import { ConversationService } from './conversation-service'
+import { ConversationService, type ManagedConversationStart } from './conversation-service'
 import type { ConversationSendRequest } from '../shared/conversation-api'
+import type { AgentStartRequest } from '../shared/runtime'
+import { ManagedLaunches, claimConversationLaunch } from './remote/managed-launches'
+import { parseRouting } from './remote/host-controller-routing'
 
 const hash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 const roots: string[] = []
@@ -361,5 +364,59 @@ describe('conversation backend lane', () => {
     await service.list(await realpath(cwd))
     await service.nativeSessionAliases(await realpath(cwd))
     expect(reads).toBe(3)
+  })
+
+  it('routes a corrected legacy send through local routing and launch claim without accepting stale over-limit values', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'scry-conversation-routing-'))
+    roots.push(root)
+    const cwd = join(root, 'project')
+    await mkdir(cwd)
+    const store = new ConversationStore(join(root, 'user-data'))
+    const launches = new ManagedLaunches<ManagedConversationStart>()
+    const routed: Array<{ request: AgentStartRequest; routing: ReturnType<typeof parseRouting> }> = []
+    let starts = 0
+    const service = new ConversationService({
+      store,
+      resolveContinuationKey: async () => 'identity-a',
+      supportsHistoricalInput: () => true,
+      startAppRun: async (request, { managedConversation }) => {
+        starts++
+        let detail = ''
+        const pending = launches.start(request, managedConversation, (_intentId, value) => {
+          detail = value
+          return { runId: managedConversation.runId }
+        })
+        const routing = parseRouting(detail, 'local')
+        const launch = claimConversationLaunch((runId) => launches.take(runId), routing)
+        launch.started(managedConversation.runId)
+        await pending
+        routed.push({ request: launch.request, routing })
+        await managedConversation.onTerminal({ status: 'cancelled', finalItems: [] })
+        return { runId: managedConversation.runId }
+      }
+    })
+    const created = await service.create(cwd)
+    const corrected = {
+      providerId: 'opencode' as const,
+      model: { id: 'm'.repeat(128), providerId: 'u'.repeat(128) },
+      effort: 'e'.repeat(64),
+      permissionMode: 'full_access' as const
+    }
+    await expect(service.send({
+      ...request(created.id, created.revision, 'command-stale-model-1'),
+      ...corrected, model: { ...corrected.model, id: 'm'.repeat(129) }
+    })).rejects.toThrow('统一对话模型或 effort 参数无效')
+    expect(starts).toBe(0)
+
+    await expect(service.send({
+      ...request(created.id, created.revision, 'command-corrected-model-1'), ...corrected
+    })).resolves.toMatchObject({ status: 'accepted', disposition: 'created' })
+    expect(starts).toBe(1)
+    expect(routed).toHaveLength(1)
+    expect(routed[0]!.request).toMatchObject(corrected)
+    expect(routed[0]!.routing).toMatchObject({
+      providerId: 'opencode', modelId: corrected.model.id, modelProviderId: corrected.model.providerId,
+      effort: corrected.effort, permissionMode: 'full_access'
+    })
   })
 })

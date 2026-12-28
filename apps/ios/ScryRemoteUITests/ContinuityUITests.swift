@@ -20,7 +20,13 @@ final class ContinuityUITests: XCTestCase {
     app.launchArguments = ["-uiPreview", "-connected", "-uiMockData", "-route", route]
       + (drawer ? ["-drawerOpen"] : []) + extra
     app.launch()
-    XCTAssertTrue(app.descendants(matching: .any)["message-input"].waitForExistence(timeout: 10))
+    let input = app.descendants(matching: .any)["message-input"]
+    if drawer {
+      XCTAssertTrue(app.buttons["sidebar-close"].waitForExistence(timeout: 10))
+      XCTAssertFalse(input.exists)
+    } else {
+      XCTAssertTrue(input.waitForExistence(timeout: 10))
+    }
   }
 
   func testShortDrawerDragReturnsToClosedAndCanImmediatelyOpen() {

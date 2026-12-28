@@ -200,6 +200,7 @@ export function createClaudeAdapter(homeDir = homedir(), login: ClaudeMcpLogin =
         const index = nativeIndex >= 0 ? nativeIndex : promptIndex
         const boundary = index > 0 ? (messages[index - 1] as { uuid?: unknown }).uuid : undefined
         if (typeof boundary !== 'string' || !boundary) throw new Error('Claude 会话无法定位待替换消息的前一边界')
+        await request.beforeFork?.()
         const forked = await forkSession(request.sourceSessionId, {
           dir: request.cwd,
           upToMessageId: boundary,

@@ -1,4 +1,5 @@
 import type { HostAdminNotice } from '../../shared/host-admin'
+import type { FleetNotification } from '../../shared/fleet'
 import { DaemonClient, DaemonClientError, daemonClientPaths, type DaemonProbeInfo } from '../daemon-client'
 import { ensureDaemon, type DaemonLaunch, type DaemonProbe } from '../daemon-supervisor'
 import { DaemonRunRuntime, type DaemonRunRuntimeDeps } from '../daemon-run-runtime'
@@ -67,6 +68,7 @@ export interface DaemonRunModeDeps {
   desktopRemoteClient?: () => DesktopRemoteTargetAPI
   shellOps?: AppShellOps
   onHostAdmin?: (notice: HostAdminNotice) => void
+  onFleetNotification?: (notification: FleetNotification) => void
 }
 
 const REFUSALS: ReadonlySet<string> = new Set([
@@ -218,7 +220,8 @@ export async function createDaemonRunMode(deps: DaemonRunModeDeps): Promise<Daem
     ...(deps.rendererCanReceive ? { rendererCanReceive: deps.rendererCanReceive } : {}),
     ...(deps.onWarn ? { onWarn: deps.onWarn } : {}),
     ...(deps.runTraces ? { runTraces: deps.runTraces } : {}),
-    ...(deps.onHostAdmin ? { onHostAdmin: deps.onHostAdmin } : {})
+    ...(deps.onHostAdmin ? { onHostAdmin: deps.onHostAdmin } : {}),
+    ...(deps.onFleetNotification ? { onFleetNotification: deps.onFleetNotification } : {})
   })
   const targetPump = deps.desktopRemoteClient || deps.shellOps
     ? new DaemonExecutionTargetPump({

@@ -18,6 +18,8 @@ import { attachRunSettlement, createManagedConversationSettlement, type RunSettl
 import { handleRunCompletion } from './run-completion'
 import { handleRunFailure } from './run-failure'
 import { storageUserDataDir } from '../storage-paths'
+import { createPiProfileRuntime } from './pi-profiles'
+import { isLegacyRotomReadProfile } from '../legacy-rotom-binding'
 import type { RunHost } from './run-host'
 import { orchestrationFor, adoptProviderSessionInjection } from '../../daemon/mcp/injection-service'
 import { conversationAttentionKey } from '../../shared/session-attention'
@@ -73,7 +75,7 @@ export async function startRun(
         displayPrompt, runtimePrompt, runState, persistRunData, cleanupProvisional, notifyDiffChangeRef,
         ingestion, emit, persistLlmPerformance, turnDiffCapture,
         sessionBaselineReady, sessionBaselineOrigin, sessionBaselineCapture, releaseSessionBaseline } = liveRunState
-      if (providerId === 'pi') host.piRunDiagnostics.record(runId, 'main_preparing', { mainDone: false, mainSettled: false })
+      if (providerId === 'pi' || providerId === 'rotom') host.piRunDiagnostics.record(runId, 'main_preparing', { mainDone: false, mainSettled: false })
       const diffPreviewer = createRunDiffPreviewer({
         runId, providerId, runtimeProvider, cwd, turnCapture: turnDiffCapture,
         sessionCapture: sessionBaselineCapture, sessionBaselineOrigin, turnChangeJournal,
@@ -92,7 +94,7 @@ export async function startRun(
           appSessionStore().record({
             providerId, agentProfileId, runtimeProvider, runId,
             externalSessionId: sessionId, cwd: catalogCwd, prompt: displayPrompt
-          })
+          }, 'settlement')
         } catch (error) {
           console.warn('[scry] native session catalog update deferred:', runId, error)
         }
@@ -156,7 +158,7 @@ export async function startRun(
       // digest. The first two are named here; the digest is resolved from the Provider identity.
       const projectionKeys = managedConversation?.conversationId
         ? [managedConversation.conversationId]
-        : [runId]
+        : [...new Set([runId, ...(options.ledgerRunId ? [options.ledgerRunId] : [])])]
       const sessionScope = (sessionId: string) => ({
         sessionKey: managedConversation?.conversationId
           ? conversationAttentionKey(managedConversation.conversationId)
@@ -192,9 +194,13 @@ export async function startRun(
           adoptProviderSessionInjection(provisionalScope, sessionScope(nativeSessionId))
         }
       }
+      // Session tools may be unavailable even when the history endpoint is running.
+      // Keep an already-reserved restart note and its single-use receipt intact.
+      const projectInput = orchestration?.sessionTools && adapter.historicalContext && options.ledgerRunId && !options.restartNote
+        ? managedConversation?.projectInput?.(options.ledgerRunId) : undefined
       const runtimeStartup = await startRunProviderAndRegister({
         ...(orchestration ? { orchestration } : {}),
-        options,
+        options: projectInput ? { ...options, restartNote: { text: projectInput.text } } : options,
         providerId,
         runtimeProvider,
         providerRegistry,
@@ -210,7 +216,7 @@ export async function startRun(
         attachments,
         codexHookTrust,
         openCodePluginTrust,
-        managedInputTextHash,
+        managedInputTextHash: projectInput?.inputTextHash ?? managedInputTextHash,
         displayPrompt,
         handle,
         steering,
@@ -275,7 +281,15 @@ export async function startRun(
         turnDiffCapture, sessionBaselineReady, markReady: () => firstTextPerf.mark('git_baseline_ready'),
         runProvider: async () => {
           if (!host.observeNativeTranscript || !cwd) return runProvider()
-          const finish = await host.observeNativeTranscript({ runId, ledgerRunId: options.ledgerRunId, providerId, cwd, resume })
+          const legacyRotomProfiles = createPiProfileRuntime({ userDataDir: storageUserDataDir() })
+          const legacyRotom = providerId === 'pi' && await isLegacyRotomReadProfile(agentProfileId, async (id) => {
+            const profile = await legacyRotomProfiles.resolveLegacyRotomProfile(id)
+            return profile ? { id: profile.id } : undefined
+          })
+          const finish = await host.observeNativeTranscript({
+            runId, ledgerRunId: options.ledgerRunId, providerId, cwd, resume,
+            ...(legacyRotom ? { legacyRotom: true } : {})
+          })
           let sessionId: string | undefined
           try {
             const result = await runProvider()

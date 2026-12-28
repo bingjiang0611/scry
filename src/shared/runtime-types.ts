@@ -1,6 +1,13 @@
 import type { ModelPrice } from './model-price.js'
-import type { ProviderId } from './provider.js'
 import type { PreparedWorkspace, WorkspaceStartSelection } from './workspace-selection.js'
+
+export const PROVIDER_IDS = ['claude', 'codex', 'qoder', 'opencode', 'pi', 'rotom', 'antigravity'] as const
+export type ProviderId = typeof PROVIDER_IDS[number]
+const PROVIDER_ID_SET: ReadonlySet<string> = new Set(PROVIDER_IDS)
+
+export function isProviderId(value: unknown): value is ProviderId {
+  return typeof value === 'string' && PROVIDER_ID_SET.has(value)
+}
 
 export type AgentDataUpdated =
   | { kind: 'session_messaging' }

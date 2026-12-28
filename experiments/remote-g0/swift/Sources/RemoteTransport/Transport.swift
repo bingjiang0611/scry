@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import NIOCore
 import NIOPosix
 import NIOHTTP1
@@ -13,9 +14,42 @@ enum ProbeError: Error { case invalidArguments, invalidFrame, oversized, disconn
 public enum RelayPathSignature {
   public static func make(status: String, isExpensive: Bool, isConstrained: Bool,
                           supportsDNS: Bool, supportsIPv4: Bool, supportsIPv6: Bool,
-                          usedInterfaceTypes: [String]) -> String {
+                          usedInterfaceTypes: [String],
+                          localAddresses: [String] = activeLocalAddresses()) -> String {
     let interfaces = usedInterfaceTypes.joined(separator: ",")
-    return "status=\(status)|expensive=\(isExpensive)|constrained=\(isConstrained)|dns=\(supportsDNS)|ipv4=\(supportsIPv4)|ipv6=\(supportsIPv6)|interfaces=\(interfaces)"
+    let addresses = normalizedAddresses(localAddresses)
+    return "status=\(status)|expensive=\(isExpensive)|constrained=\(isConstrained)|dns=\(supportsDNS)|ipv4=\(supportsIPv4)|ipv6=\(supportsIPv6)|interfaces=\(interfaces)|addresses=\(addresses)"
+  }
+
+  /// Distinct active non-loopback addresses without extra permissions. Two Wi-Fi networks with the
+  /// same interface type but different subnets (or assigned addresses) produce different signatures.
+  public static func activeLocalAddresses() -> [String] {
+    var head: UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&head) == 0 else { return [] }
+    defer { freeifaddrs(head) }
+    var addresses: [String] = []
+    var cursor = head
+    while let entry = cursor {
+      defer { cursor = entry.pointee.ifa_next }
+      guard let address = entry.pointee.ifa_addr else { continue }
+      let flags = Int32(entry.pointee.ifa_flags)
+      guard flags & IFF_UP != 0, flags & IFF_RUNNING != 0, flags & IFF_LOOPBACK == 0 else { continue }
+      let family = address.pointee.sa_family
+      guard family == UInt8(AF_INET) || family == UInt8(AF_INET6) else { continue }
+      var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+      let length = socklen_t(address.pointee.sa_len)
+      guard getnameinfo(address, length, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+      addresses.append(String(decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
+    }
+    return addresses
+  }
+
+  private static func normalizedAddresses(_ addresses: [String]) -> String {
+    addresses
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+      .sorted()
+      .joined(separator: ",")
   }
 }
 

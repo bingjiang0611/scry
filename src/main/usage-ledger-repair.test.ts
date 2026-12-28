@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { TraceEvent } from '../shared/trace'
 import { sdkUsageLedgerRowsFromItems } from './billing-ledger'
-import { USAGE_LEDGER_COLS } from './span-ledger'
+import { buildUsageAnalytics, DDL_V1, DDL_V2, DDL_V4, DDL_V6, DDL_V13, DDL_V14, USAGE_ANALYTICS_COSTS_SQL, USAGE_ANALYTICS_TOKENS_SQL, USAGE_LEDGER_COLS } from './span-ledger'
 import { repairMissingUsageLedger } from './usage-ledger-repair'
+
+type SqliteStmt = {
+  run: (...p: unknown[]) => unknown
+  all: (...p: unknown[]) => unknown
+}
+type SqliteDb = { prepare: (sql: string) => SqliteStmt; close: () => void }
+type NodeSqlite = { DatabaseSync: new (path: string) => SqliteDb }
+
+const nodeSqlite = (await import('node:sqlite').catch(() => null)) as NodeSqlite | null
+const sqliteIt = nodeSqlite ? it : it.skip
 
 describe('S7 / S9: Antigravity 缺失费用在 billing-ledger 与 usage-ledger-repair 中保持 null 且不伪标 sdk_estimate/inferred', () => {
   it('sdkUsageLedgerRowsFromItems: Antigravity 无费用时 cost=null、currency=null、costUnit=token，且绝不标 sdk_estimate 或 inferred', () => {
@@ -107,6 +117,42 @@ describe('S7 / S9: Antigravity 缺失费用在 billing-ledger 与 usage-ledger-r
       expect(obj.cost_unit).toBe('token')
       expect(obj.cost_source).not.toBe('sdk_estimate')
       expect(obj.confidence).not.toBe('inferred')
+    }
+  })
+
+  sqliteIt('repairMissingUsageLedger: 修复后的 Rotom usage 读回归属仍是 Rotom 而不是 Pi', () => {
+    const db = new nodeSqlite!.DatabaseSync(':memory:')
+    try {
+      for (const stmt of [...DDL_V1, ...DDL_V2, ...DDL_V13, ...DDL_V14, ...DDL_V4, ...DDL_V6]) db.prepare(stmt).run()
+      const ts = 1_795_000_000_000
+      db.prepare(`INSERT INTO session_refs (
+        scry_session_id, provider_id, runtime_provider, cwd, external_session_id, preview, created_ts, updated_ts
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run('sess-rotom', 'rotom', 'pi_rpc', '/repo', 'external-rotom', '', ts, ts)
+      db.prepare(`INSERT INTO spans (
+        id, session_id, run_id, ts_start, kind, stage, model,
+        tokens_in, tokens_out, cache_read_tokens, cache_creation_tokens, cost_usd
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        'span-rotom', 'sess-rotom', 'run-rotom', ts, 'harness', 'result', 'gpt-5', 100, 20, 5, 0, 1
+      )
+
+      repairMissingUsageLedger(db as unknown as Parameters<typeof repairMissingUsageLedger>[0])
+
+      const tokens = db.prepare(USAGE_ANALYTICS_TOKENS_SQL).all(ts - 1_000, ts + 1_000)
+      const costs = db.prepare(USAGE_ANALYTICS_COSTS_SQL).all(ts - 1_000, ts + 1_000)
+      expect(tokens).toEqual([expect.objectContaining({ provider: 'unknown', providerId: 'rotom', runtimeProvider: 'pi_rpc' })])
+      expect(costs).toEqual([expect.objectContaining({ provider: 'unknown', providerId: 'rotom' })])
+      const analytics = buildUsageAnalytics({
+        nowMs: ts,
+        rangeDays: 30,
+        tokens: tokens as unknown as Parameters<typeof buildUsageAnalytics>[0]['tokens'],
+        costs: costs as unknown as Parameters<typeof buildUsageAnalytics>[0]['costs']
+      })
+      expect(analytics.byAgent).toEqual(expect.arrayContaining([
+        expect.objectContaining({ agent: 'rotom', inputTokens: 100, outputTokens: 20, costUsd: 1 })
+      ]))
+      expect(analytics.byAgent.some((row) => row.agent === 'pi')).toBe(false)
+    } finally {
+      db.close()
     }
   })
 })

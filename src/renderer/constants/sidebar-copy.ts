@@ -1,5 +1,7 @@
+import { SHORT_PROVIDER_LABELS } from './provider-copy'
+
 export const SIDEBAR_SESSION_COPY = {
-  providers: { claude: 'Claude', codex: 'Codex', qoder: 'Qoder', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity' },
+  providers: SHORT_PROVIDER_LABELS,
   legacy: '历史?',
   noPreview: '(无预览)',
   unread: '有新结果，未查看',
@@ -29,6 +31,7 @@ export const SIDEBAR_RUN_COPY = {
 } as const
 
 export const SIDEBAR_CONVERSATION_COPY = {
+  untitled: '未命名会话',
   actions: '对话操作',
   conversationActions: (title: string) => `对话操作：${title}`,
   moreGlyph: '···',

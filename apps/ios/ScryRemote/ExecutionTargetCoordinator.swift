@@ -87,6 +87,7 @@ final class ExecutionTargetCoordinator {
   private var gatewayIdentity: String?
   private var gatewayLabel = ConnectionCopy.gatewayHost
   private var stores: [ExecutionTargetScope: RemoteRunStore] = [:]
+  @ObservationIgnored var onSessionAssigned: ((RemoteRunStore.SessionIdentity, String) -> Void)?
   private var rebuilding = false
   private var foregroundEligible = false
   private var discoveryTask: Task<Void, Never>?
@@ -110,6 +111,7 @@ final class ExecutionTargetCoordinator {
   private static let retainedLimit = 64
   #if DEBUG
   var targetCatalogFixture: (() async throws -> G0Transport.ExecutionTargetCatalog)?
+  var clearHistoryCacheWait: (() async throws -> Void)?
   #endif
 
   init(connections: RemoteConnectionStore = RemoteConnectionStore(), historyDisk: RemoteHistoryCache = RemoteHistoryCache(), defaults: UserDefaults? = nil,
@@ -134,6 +136,12 @@ final class ExecutionTargetCoordinator {
     ExecutionTargetScope(gatewayHostId: connections.load()?.hostId ?? "local", label: gatewayLabel, gatewayIdentity: gatewayIdentity)
   }
   var selectedStore: RemoteRunStore { store(for: selectedScope) }
+  var toolPanelScope: ExecutionTargetScope {
+    switch homeFilter {
+    case .all: return selectedScope.isLocal ? localScope : selectedScope
+    case let .target(scope): return scope
+    }
+  }
   var newTaskStore: RemoteRunStore { store(for: newTaskScope) }
   var targetScopes: [ExecutionTargetScope] { [localScope] + discoveredTargets }
   var visibleScopes: [ExecutionTargetScope] {
@@ -200,6 +208,10 @@ final class ExecutionTargetCoordinator {
 
   private func observe(_ store: RemoteRunStore, scope: ExecutionTargetScope) {
     let revision = authorityRevision
+    store.onSessionAssigned = { [weak self, weak store] previous, external in
+      guard let self, let store, self.authorityRevision == revision, self.stores[scope] === store else { return }
+      self.onSessionAssigned?(previous, external)
+    }
     // Only the materialized home-session projection needs an explicit observer.
     // SwiftUI tracks nested questions/outbox/lifecycle reads directly. Forwarding
     // object-wide changes here would reintroduce stream-wide invalidations.
@@ -367,7 +379,12 @@ final class ExecutionTargetCoordinator {
   func clearAllState() async throws {
     guard !recoveryUnavailable else { throw RemoteRunStore.ConnectionReplacementError.recoveryUnavailable }
     guard !hasPendingWork else { throw RemoteRunStore.ConnectionReplacementError.pendingWork }
+    // Remove only the descriptor owned by the pairing this cleanup started for.
+    let descriptorKey = self.descriptorKey
     for store in stores.values { try store.clearAllState() }
+    #if DEBUG
+    if let clearHistoryCacheWait { try await clearHistoryCacheWait() }
+    #endif
     try await localStore.clearHistoryCache()
     if let descriptorKey { defaults.removeObject(forKey: descriptorKey) }
   }
