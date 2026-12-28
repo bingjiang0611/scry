@@ -3,10 +3,11 @@
 ## Sub-features
 
 - 项目主对话可按目标使用现有会话工具。只有人工发起、会话间消息已开启且当前 Provider 实际获得分派工具时才追加协调说明。普通会话、子任务和自动唤醒不继承说明。跨轮列表最多显示 32 项，查看不领取结果，不赋予新的审批或停止权。
+- 协调者从最多 32 条任务中查看 6 条摘要。待处理事项优先，其次匹配公开标题，匹配分数不授权。续派使用当轮 `continueThread`，只接受同一项目下空闲、已完成、原授权和原生绑定仍有效的直属工作线程。每次获得新的 `taskId`，原执行对话和上下文保持不变。
 - 标题先脱敏。对话里发过许多任务后，仍能看到较早任务的下级问题和消息审批。已撤权或接管的会话不能把用户仍需处理的问题挤出协调说明。
 
 - 普通发送：`scry_session_send` 给已有会话追加消息，支持自动、立即、排队、插话、重启模式；目标保留自己的目录和上下文。它不是受管委派任务，不建任务卡、不产生受管唤醒，也不能用任务选择器读取或随协作任务一起停止。
-- 受管委派：`scry_session_delegate` 每次新建一个独立受管子会话；子会话首轮只收到 `task` 正文，不带父历史、摘要或父续接标识。默认继承发起会话 cwd；返回 `taskId`/`parentRunId`/`sessionKey`/首次 `runId`/阶段和已解析目标。同 `clientRequestId` 同参幂等复用，异参冲突；受理不等于建档、开跑或完成。
+- 受管委派：`scry_session_delegate` 默认新建一个独立受管子会话；子会话首轮只收到 `task` 正文，不带父历史、摘要或父续接标识。默认继承发起会话 cwd；返回 `taskId`/`parentRunId`/`sessionKey`/首次 `runId`/阶段和已解析目标。同 `clientRequestId` 同参幂等复用，异参冲突；受理不等于建档、开跑或完成。
 - 授权与撤销：同工作区普通发送首次也由宿主自动签发 grant（`actor=system`、`source=auto`），不弹窗，也不显示成用户批准；只有旧版遗留的待审批请求仍交用户决定，新发送不进入旧审批流，会话消息关闭或显式撤销后拒绝。受管委派同样由宿主自动记录来源；目标权限不得超过发起方，不支持的权限档位直接拒绝，不擅自提权（含跨 Provider 全权限，须双方都支持）。显式撤销阻断新委派、尚未建档的委派完成和受管唤醒，即使经过开关重置、事件保留清理或重启；仅能证明为自动撤销的 grant 不阻断；V30 前缺证据的历史撤销记为 `unknown`，按显式撤销失败关闭。
 - 消息卡与协作状态：目标会话显示「跨会话消息」卡（目标、模式、投递状态、跳数、队列位置），来源会话显示「来自…的 agent」徽标。协作树显示当前/其他协作根与运行状态；等待中/已失联独立显示，不推断为完成；停止整组协作只停受管任务树，没有活动任务时不显示停止按钮；成员带 `taskId`（首个 ledger runId）、`parentRunId`/`grantId` 时显示公开短后缀，标题和任务文本去除脱敏占位与裸宿主路径。
 - 结果交付与唤醒：默认异步，每个终态结果立即尝试唤醒父会话；父会话忙则排队，同父运行已有排队唤醒时合并引用，唤醒启动后冻结该代，迟到结果进入下一代。`mode=wait` 直接返回结果且不再额外唤醒；独立 `wait` 返回 `read_result` 时释放 waiter，未 read 的结果转异步唤醒，已 read 仍确认并取消排队唤醒；等待超时、调用中断或进程重启后，未消费结果转异步唤醒（启动同步会重新排队）。停止、撤销或用户接管后取消未发唤醒；临时归档只挂起未发唤醒并在恢复后重建，显式撤销才永久阻断；子任务提问/审批立即作为阻塞项返回并撤掉旧通知；多个阻塞并存时只返回并消费尚未通知的下一个阻塞项，外层 `blocker` 与 `task.blocker` 一致；运行停止或后台未决时结果保持 unknown，不推断完成。任务自身运行已结束但仍 blocked/waiting（子任务未结束或后台未决）时结果只算进度：不写成完成唤醒、不标已送达，等阻塞解除/后台结束进入终态后才交付和确认；并发等待同一阻塞时只有一个 waiter 能消费该通知。保留清理裁剪准入事件后，已证实开始的唤醒仍保留 started/delivered，未派发即停止（含 steer 未确认的队列停止）不得当作已启动或已送达。
@@ -14,10 +15,13 @@
 
 ## How to get to it (user POV)
 
-给已有会话追加工作，由 Agent 调 `scry_session_send`；要求独立执行会话，由受管 Agent 调 `scry_session_delegate`，再由父会话的 `wait`/`read` 取结果或接收异步唤醒。目标会话的对话流出现消息卡，来源会话里点来源徽标可跳转。
+在项目主对话发出具体改动，再补充同一功能的修改。主对话应优先续用相关的已完成线程。直接提问、只讨论方案或汇总进度可原地回答。指定新线程时另开。
+
+给已有会话追加普通消息，由 Agent 调 `scry_session_send`；要求独立执行会话，由受管 Agent 调 `scry_session_delegate`，再由父会话的 `wait`/`read` 取结果或接收异步唤醒。目标会话的对话流出现消息卡，来源会话里点来源徽标可跳转。
 
 ## 怎么验证
 
+- 在 `host-process-delegation.test.ts` 核对第二次修改恢复首轮原生会话，桌面与配对端看到一条线程、两轮输出。用 `session-delegation-flow.test.ts` 检查并发重试只提交一次、旧任务号不能领取和独立唤醒。用 `project-chat-followup-view.test.ts` 排除普通消息和无关会话。
 - 运行 `npx vitest run src/daemon/host-process-delegation.test.ts src/daemon/project-chat-tasks.test.ts src/main/conversation-project-input.test.ts`。由桌面和配对端读取同一项目，分派三个受控任务。一个任务等待提问时，其余两项应完成。读取任务列表和历史后，原运行仍可领取结果。单独停止等候项，另两项保留完成状态。
 
 - 用真实回环 MCP 确认首次读取前撤权或用户接管时，`result` 和 `task.result` 都只保留状态和投递证据，不给正文或翻页信息。已确认的同一版本仍能重读。
@@ -31,7 +35,7 @@
 - `host-process-mcp-injection.test.ts` 核对目标原生会话实际收到消息。自动准入或处理遗留审批时，新的运行必须和仓库信任快照一起落盘。写入失败时不得派发或留下半条运行，已有回执不能用新配置补授权。
 - 渲染验证：`collaboration-model.test.ts`、`SidebarProjects.collaboration.test.tsx`、`session-messaging-header.test.tsx` 走真实协作模型和组件渲染（不是旧 IPC stub smoke），只证明组件与协作树投影，不证明 daemon 送达。
 - 真实一轮：`npm run build && node scripts/session-messaging-real-turn-smoke.mjs`。它会调用真实 Provider，消耗额度，只在获授权时运行；不能替代受管委派路径的验收。
-- 核对副作用：普通发送在目标会话新建 run 或进入队列表，并记录宿主 `actor=system` 的 `source=auto` grant；受管委派完成后才生成带来源谱系的子对话 JSON、自动 grant、子会话/首个 run 与 `provider.run.start` outbox。显式撤销发生在建档前：委派完成失败，不写子对话 JSON，也不建子会话、首个 run、outbox 或唤醒；已建档（stage ready）后显式撤销父准入授权不回滚已有子对话/会话/run/outbox，但尚未发送的受管首轮派发和未发受管唤醒会被拦下或取消；仅普通消息 grant 的撤销只影响后续新发送，自动撤销（父正常结束或补偿）不阻断已获准的首轮派发。`wait`/`read` 确认结果后取消排队唤醒，重启后按原任务与首次 `runId` 读回未消费结果或重新排队。
+- 核对副作用：普通发送在目标会话新建 run 或进入队列表，并记录宿主 `actor=system` 的 `source=auto` grant；首次受管委派完成后才生成带来源谱系的子对话 JSON、自动 grant、子会话/首个 run 与 `provider.run.start` outbox。显式撤销发生在建档前：委派完成失败，不写子对话 JSON，也不建子会话、首个 run、outbox 或唤醒；已建档（stage ready）后显式撤销父准入授权不回滚已有子对话/会话/run/outbox，但尚未发送的受管首轮派发和未发受管唤醒会被拦下或取消；仅普通消息 grant 的撤销只影响后续新发送，自动撤销（父正常结束或补偿）不阻断已获准的首轮派发。`wait`/`read` 确认结果后取消排队唤醒，重启后按原任务与首次 `runId` 读回未消费结果或重新排队。
 - 检查目标忙碌时是 queued 并带回执，投递开始只算 started；没有回执时显示未知，不自动重发。普通发送 run 的 intent 为 `session-message:`，用 `taskId` 读取应报 `target_not_allowed`，也不产生受管唤醒。
 
 ## Gotchas

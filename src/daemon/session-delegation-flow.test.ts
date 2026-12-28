@@ -1,9 +1,10 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
+import { bindNativeSession } from '../host-runtime/orchestration/native-session-bindings'
 import {
   buildWakeRecords,
   hasActiveDelegationWaiter,
@@ -12,6 +13,7 @@ import {
 } from './session-delegation-delivery'
 import { delegationReservation, executeDelegationCreateEffect } from './session-delegation'
 import { ConversationStore } from '../main/conversation-store'
+import { projectChatTasks, projectCoordinatorNote } from './project-chat-tasks'
 import { startDaemonInjectionService, type DaemonInjectionService } from './mcp/injection-service'
 import type { SessionMessagingAuthority } from './mcp/session-messaging-wiring'
 
@@ -227,6 +229,104 @@ afterEach(async () => {
 })
 
 describe('delegation end to end through the daemon MCP endpoint', () => {
+  it.each(['full_access', 'default'] as const)('returns related project work with a new receipt and wake under %s', async mode => {
+    const { id: root, cwd } = await store.openProjectMain(dir)
+    const session = { provider: 'codex', profile: null, cwd, sessionKey: root }
+    exec('session.create', 'project', { ...session, conversationId: root })
+    const start = (runId: string) => exec('run.submit', runId, {
+      ...session, runId, claimMode: 'immediate', dispatchImmediately: true, permissionMode: runId === 'project-first' ? 'default' : mode
+    })
+    start('project-first')
+    const endpoint = (await service!.ensure({
+      providerId: 'codex', providerSessionKey: 'project-provider', sessionKey: root
+    }))!
+    const invoke = (tool: string, args: Record<string, unknown>) => call(endpoint.url!, endpoint.credential, tool, args)
+    const original = await invoke('scry_session_delegate', {
+      clientRequestId: 'first', title: '工作台定时任务入口', task: '把定时任务放在工作台'
+    })
+    expect(original).toMatchObject({ status: 'accepted', stage: 'ready' })
+    const child = String(original.sessionKey)
+    const initial = String(original.taskId)
+    const doc = (await store.read(child))!
+    await store.begin(child, {
+      commandId: initial, runId: 'app-first', expectedRevision: doc.revision,
+      target: { providerId: 'codex', continuationKey: 'native-key' },
+      payloadHash: sha256Hex('first'), items: [], selectedItems: []
+    })
+    await store.settle(child, 'app-first', {
+      status: 'accepted', nativeSessionId: 'native-original', outcome: 'completed', nativeItems: []
+    }, [])
+    bindNativeSession(sink, { sessionId: 'native-original', provider: 'codex', profile: null, cwd }, child)
+    settleRun(initial, 'first outcome')
+    expect(await invoke('scry_session_read', { taskId: initial })).toMatchObject({ confirmed: true })
+    settleRun('project-first')
+    start('project-second')
+    const note = projectCoordinatorNote(sink, root, cwd, 'project-second')!
+    expect(note).not.toContain('native-original')
+    expect(note).not.toContain(child)
+    const continueThread = /"continueThread":"([a-f0-9]{32})"/.exec(note)?.[1]
+    expect(continueThread).toBeDefined()
+    const request = { clientRequestId: 'more', task: '再调整这个入口的图标', continueThread }
+    expect(await invoke('scry_session_delegate', { ...request, providerId: 'codex' })).toMatchObject({ code: 'invalid_request' })
+    expect(await invoke('scry_session_delegate', { ...request, continueThread: 'a'.repeat(32) }))
+      .toMatchObject({ code: 'target_not_allowed' })
+    // Pause the first caller before it reads the child. The faster retry can
+    // commit and begin the next conversation turn before that read resumes.
+    const read = store.read.bind(store)
+    let paused = false
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const held = vi.spyOn(store, 'read').mockImplementation(async id => {
+      if (id === child && !paused) {
+        paused = true
+        await gate
+      }
+      return read(id)
+    })
+    const slow = invoke('scry_session_delegate', request)
+    let reply
+    try {
+      await expect.poll(() => paused).toBe(true)
+      reply = await invoke('scry_session_delegate', request)
+      expect(reply).toMatchObject({ status: 'accepted', target: { permissionMode: 'default' } })
+      await store.begin(child, {
+        commandId: String(reply.taskId), runId: 'app-next', expectedRevision: (await read(child))!.revision,
+        target: { providerId: 'codex', continuationKey: 'native-key' },
+        payloadHash: sha256Hex('more'), items: [], selectedItems: []
+      })
+    } finally {
+      held.mockRestore()
+      release()
+    }
+    const retry = await slow
+    expect(reply, JSON.stringify(reply)).toMatchObject({ status: 'accepted', sessionKey: child, parentRunId: 'project-second' })
+    const taskId = String(reply.taskId)
+    expect(retry).toMatchObject({ taskId, sessionKey: child })
+    expect(taskId).not.toBe(initial)
+    const run = sink.getRun(taskId)!
+    const effect = sink.handle.db.prepare("SELECT payload FROM orch_outbox WHERE kind='provider.run.start' AND run_id=?")
+      .get(taskId) as { payload: string }
+    expect(JSON.parse(sink.bodyStore.readBody(JSON.parse(effect.payload).body).toString())).toMatchObject({
+      resume: 'native-original', prompt: request.task
+    })
+    expect(run.grantId).toBe(sink.getRun(initial)?.grantId)
+    expect(await invoke('scry_session_delegate', request)).toMatchObject({ taskId })
+    expect(await invoke('scry_session_delegate', { ...request, task: 'changed' })).toMatchObject({ code: 'command_payload_conflict' })
+    expect(await invoke('scry_session_delegate', { clientRequestId: request.clientRequestId, task: request.task }))
+      .toMatchObject({ code: 'command_payload_conflict' })
+    expect(await invoke('scry_session_delegate', { ...request, clientRequestId: 'overlap' })).toMatchObject({ code: 'target_not_allowed' })
+    expect(await invoke('scry_session_read', { taskId: initial })).toMatchObject({ code: 'target_not_allowed' })
+    expect(projectChatTasks(sink, root, cwd).tasks).toMatchObject([{ taskId: initial, conversationId: child, status: 'waiting' }])
+    settleRun(taskId, 'second outcome')
+    expect(buildWakeRecords(sink, 'project-second').some(w => w.refs.some(k => k.startsWith('result:' + taskId + '@')))).toBe(true)
+    expect(await invoke('scry_session_read', { taskId })).toMatchObject({ confirmed: true, result: { text: 'second outcome' } })
+    expect(projectChatTasks(sink, root, cwd).tasks).toMatchObject([{ taskId: initial, conversationId: child, delivery: 'confirmed' }])
+    expect(await invoke('scry_session_delegate', { ...request, clientRequestId: 'stale' })).toMatchObject({ code: 'target_not_allowed' })
+    expect(sink.listSessionRunsAfter(child, 0).map(item => item.runId)).toEqual([initial, taskId])
+    exec('session_message.revoke', 'revoke-project-grant', { grantId: run.grantId })
+    expect(projectCoordinatorNote(sink, root, cwd, 'project-second')).not.toContain('"continueThread"')
+  })
+
   it('defaults to async delivery and lets a task read confirm the queued wake', async () => {
     const result = await rpc('scry_session_delegate', {
       clientRequestId: 'async-default', task: '整理构建日志', title: '构建日志', providerId: 'claude'

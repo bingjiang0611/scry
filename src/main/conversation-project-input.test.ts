@@ -36,7 +36,7 @@ async function prepare(project: boolean, providerId: 'codex' | 'claude', text: s
 it('keeps the typed message and replay identity intact while proving the actual project input', async () => {
   const { prepared, managed, service, request, starts, coordinator } = await prepare(true, 'codex', 'project note')
   const note = managed.projectInput?.('ledger-run')
-  expect(coordinator).toHaveBeenCalledWith(request.conversationId, fixture.cwd, 'ledger-run')
+  expect(coordinator).toHaveBeenCalledWith(request.conversationId, fixture.cwd, 'ledger-run', request.prompt)
   expect(note?.text).toBe('project note')
   const outgoing = 'project note\n\noriginal input'
   expect(note?.inputTextHash).toBe(hash(outgoing))

@@ -1,6 +1,6 @@
 import 'reflect-metadata'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanupTempDirs } from './host-process.fixtures'
@@ -161,6 +161,51 @@ async function startNativeParent(
 }
 
 describe('a daemon conversation delegates through its injected MCP session tools', () => {
+  it('resumes a related change in one thread, with separate run receipts visible across devices', async () => {
+    const spy = createRunSpy()
+    const daemon = await startTestDaemon()
+    try {
+      const inputs = join(daemon.root, 'followup-inputs')
+      vi.stubEnv('SCRY_ELECTRON_SMOKE_INPUTS', inputs)
+      const peer = await pairTestOwner(daemon)
+      const cwd = daemon.workspace
+      const { rootId } = (await peer({ op: 'projectChat', cwd })).projectChat as ProjectChatSnapshot
+      const first = await startHeldParent(daemon, spy, 'side chat hold 移动定时任务到工作台', rootId)
+      const created = await callMcp(first.request.orchestration!, 'scry_session_delegate', {
+        title: '工作台定时任务入口', task: 'side chat report entry', clientRequestId: randomUUID(), mode: 'wait'
+      })
+      expect(created.value).toMatchObject({ status: 'accepted', wait: { task: { status: 'completed' } } })
+      await daemon.request({ op: 'stop', runId: first.parentRunId })
+      await waitForSettledLocalRuns(daemon)
+      const second = await startHeldParent(daemon, spy, 'side chat hold 再改一下定时任务的图标', rootId)
+      const calls = () => readFileSync(inputs, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+      const prompt = calls().find(c => c.outgoingPrompt.includes('再改一下定时任务的图标'))?.outgoingPrompt
+      const continueThread = /"continueThread":"([a-f0-9]{32})"/.exec(prompt)?.[1]
+      expect(continueThread, prompt).toBeDefined()
+      const update = await callMcp(second.request.orchestration!, 'scry_session_delegate', {
+        continueThread, task: 'side chat report icon', clientRequestId: randomUUID(), mode: 'wait'
+      })
+      expect(update.value).toMatchObject({ status: 'accepted', sessionKey: created.value.sessionKey,
+        parentRunId: second.parentRunId, wait: { task: { status: 'completed' } } })
+      expect(update.value.taskId).not.toBe(created.value.taskId)
+      const work = calls().filter(c => c.outgoingPrompt.startsWith('side chat report'))
+      expect(work).toHaveLength(2)
+      expect(work[1].resume).toBe(work[0].sessionId)
+      const remote = (await peer({ op: 'projectChat', cwd, rootId })).projectChat
+      expect(remote.tasks).toMatchObject([{ conversationId: created.value.sessionKey, status: 'completed', delivery: 'confirmed' }])
+      expect((await daemon.localOp('conversation', 'projectChat', [{ cwd, rootId }])).result).toEqual(remote)
+      const detail = await peer({ op: 'projectHistory', cwd, rootId, conversationId: created.value.sessionKey })
+      expect(detail.page).toMatchObject({ totalTurns: 2, turns: [
+        { items: [{ text: 'codex side chat reply: entry' }] }, { items: [{ text: 'codex side chat reply: icon' }] }
+      ] })
+      await daemon.request({ op: 'stop', runId: second.parentRunId })
+      await waitForSettledLocalRuns(daemon)
+    } finally {
+      vi.unstubAllEnvs()
+      await daemon.dispose()
+    }
+  }, 60_000)
+
   it('shows the same project tasks on both clients without acknowledging results or opening unrelated conversations', async () => {
     const spy = createRunSpy()
     const daemon = await startTestDaemon()

@@ -14,8 +14,9 @@ import {
   type DecisionResult,
   type OrchestratorReadView
 } from './orchestrator-handlers'
-import type { AgentCommandIdentity, DelegationProjectionRow, PendingOrchestrationEvent, SessionMessageLimitIncrement } from './types'
-import { INLINE_BODY_MAX_BYTES, isAgentActor } from './types'
+import type { AgentCommandIdentity, DelegationProjectionRow, PendingOrchestrationEvent, RunProjectionRow, SessionMessageLimitIncrement } from './types'
+import { INLINE_BODY_MAX_BYTES, isAgentActor, isPeerActor, LOCAL_USER_ACTOR } from './types'
+import { isProjectFollowup } from './run-metadata'
 import { isTerminalRunLifecycle } from './run-transitions'
 import { grantExplicitlyRevoked } from './event-sink-queries'
 
@@ -344,18 +345,67 @@ export function delegationDispatchBlocker(
   return undefined
 }
 
-/**
- * Re-reads the parent of a delegated first run immediately before its pending provider.run.start
- * dispatches, including after the delegation row was removed with the parent session. Non-delegated
- * runs and later runs in the child session are not reserved first dispatches and stay untouched.
- */
-export function recheckDelegatedFirstRunBeforeDispatch(
+function followupBlocker(
   view: OrchestratorReadView,
-  runId: string
+  run: RunProjectionRow,
+  verifyBinding: (task: RunProjectionRow, parent: RunProjectionRow) => boolean
+): DelegationDispatchBlocker | undefined {
+  const invalid = { reason: 'invalid_target', code: 'target_not_allowed', message: '续派目标已变化' } as const
+  const child = run.sessionKey ? view.getSession(run.sessionKey) : undefined
+  const parent = run.parentRunId ? view.getRun(run.parentRunId) : undefined
+  const root = parent?.sessionKey ? view.getSession(parent.sessionKey) : undefined
+  if (!root || root.conversationId !== root.sessionKey || root.parentSessionKey || root.lineage ||
+      !parent || parent.parentRunId || parent.grantId || parent.intentSeq >= run.intentSeq ||
+      (parent.origin !== 'local' && parent.origin !== 'remote') ||
+      (parent.ownerActor !== LOCAL_USER_ACTOR && !isPeerActor(parent.ownerActor))) return invalid
+  const blocker = delegationDispatchBlocker(view, {
+    parentSessionKey: root.sessionKey, parentRunId: parent.runId, target: { cwd: run.cwd ?? '' }
+  })
+  if (blocker) return blocker
+  if (!child || child.conversationId !== child.sessionKey || child.archivedAt !== null ||
+      child.parentSessionKey !== root.sessionKey || child.lineage?.kind !== 'delegated' ||
+      typeof child.lineage.taskId !== 'string' || child.lineage.source?.sessionKey !== root.sessionKey ||
+      typeof child.lineage.source.runId !== 'string' || child.cwd !== run.cwd ||
+      child.provider !== run.provider || child.profile !== run.profile ||
+      (child.activeRunId && child.activeRunId !== run.runId) || run.stopState ||
+      run.origin !== 'agent' || !isAgentActor(run.ownerActor)) return invalid
+  const first = view.getRun(child.lineage.taskId)
+  if (!first || first.sessionKey !== child.sessionKey || first.origin !== 'agent' ||
+      first.parentRunId !== child.lineage.source.runId || first.lifecycle !== 'settled' ||
+      view.getRun(child.lineage.source.runId)?.sessionKey !== root.sessionKey ||
+      first.intentSeq >= run.intentSeq || first.cwd !== run.cwd || first.provider !== run.provider ||
+      first.profile !== run.profile || first.permissionMode !== run.permissionMode ||
+      !run.permissionMode || !parent.permissionMode ||
+      !permissionEffectWithinCaller(parent.provider, parent.permissionMode, run.provider, run.permissionMode)) return invalid
+  const grant = run.grantId ? view.getGrant?.(run.grantId) : undefined
+  if (!grant || grant.grantId !== first.grantId || grant.revokedAt !== null ||
+      grant.callerSessionKey !== root.sessionKey || grant.targetSessionKey !== child.sessionKey ||
+      !view.isMessagingEnabled?.(child.sessionKey) || !view.isMessagingEnabled(root.sessionKey)) {
+    return { reason: 'session_message_not_granted', code: 'target_not_allowed', message: '续派授权已失效' }
+  }
+  // A completed user turn still owns the conversation, even after its active pointer cleared.
+  if (!view.listSessionRunsAfter || view.listSessionRunsAfter(root.sessionKey, parent.intentSeq + 1)
+    .some(row => row.lifecycle !== 'queued' && (row.origin === 'local' || row.origin === 'remote'))) {
+    return { reason: 'invalid_target', code: 'caller_not_active', message: '发起会话已被用户接管' }
+  }
+  for (const row of view.listSessionRunsAfter(child.sessionKey, first.intentSeq + 1)) {
+    if (row.runId === run.runId) continue
+    if (!isProjectFollowup(row.intentCommandId) || row.origin !== 'agent' || row.lifecycle !== 'settled' ||
+        row.grantId !== grant.grantId || row.intentSeq > run.intentSeq) return invalid
+  }
+  return verifyBinding(run, parent) ? undefined : invalid
+}
+
+/** Recheck only pending direct delegations. Ordinary messages in the child retain their own policy. */
+export function recheckDelegatedRunBeforeDispatch(
+  view: OrchestratorReadView,
+  runId: string,
+  verifyFollowupBinding: (task: RunProjectionRow, parent: RunProjectionRow) => boolean
 ): DelegationDispatchBlocker | undefined {
   const run = view.getRun(runId)
   if (!run) return undefined
   if (run.lifecycle !== 'recorded' && run.lifecycle !== 'queued') return undefined
+  if (isProjectFollowup(run.intentCommandId)) return followupBlocker(view, run, verifyFollowupBinding)
   const session = run.sessionKey ? view.getSession(run.sessionKey) : undefined
   const lineage = session?.lineage?.kind === 'delegated' && session.lineage.taskId === runId
     ? session.lineage

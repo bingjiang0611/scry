@@ -184,8 +184,8 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       return forkOperations.forkManagedConversation(input)
     },
     startAppRun: routeMessageStart((request, managedConversation) => conversationSend.startAppRun(request, { managedConversation })),
-    projectCoordinator: (rootId, cwd, ledgerRunId) =>
-      userDataAuthority ? projectCoordinatorNote(userDataAuthority, rootId, cwd, ledgerRunId) : undefined,
+    projectCoordinator: (rootId, cwd, ledgerRunId, prompt) =>
+      userDataAuthority ? projectCoordinatorNote(userDataAuthority, rootId, cwd, ledgerRunId, prompt) : undefined,
     homeDir: workspace.homeDir,
     resolveKnownProjectDirectory: workspace.resolveKnownProjectDirectory,
     projection: catalogProjection,
