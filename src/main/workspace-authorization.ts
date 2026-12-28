@@ -19,14 +19,14 @@ export function knownProjectDirectoryIfPresent(resolveDirectory: (cwd: string) =
 }
 
 export function knownProjectDirectory(
-  cwd: string, candidates: Iterable<string>, isPreparedWorktree?: (canonical: string) => boolean
+  cwd: string, candidates: Iterable<string>, isPreparedTarget?: (canonical: string) => boolean
 ): string {
   const canonical = canonicalExistingDirectory(cwd)
   const known = [...candidates].some((candidate) => {
     try { return canonicalExistingDirectory(candidate) === canonical } catch { return false }
   })
   // A prepare journal grants only its own canonical target, never a path prefix.
-  if (!known && !isPreparedWorktree?.(canonical)) throw new Error('工作目录尚未通过 Scry 目录选择器授权')
+  if (!known && !isPreparedTarget?.(canonical)) throw new Error('工作目录尚未通过 Scry 目录选择器授权')
   return canonical
 }
 

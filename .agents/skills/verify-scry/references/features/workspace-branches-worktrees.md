@@ -29,6 +29,7 @@
 - 从快照新建工作树，在 Git 启动前取消时不执行目录或分支清理。用 `workspace-prepare.test.ts` 和 `workspace-abort-cleanup.test.ts` 核对并发创建的同名、同提交分支仍存在。
 - 结果未知时先只读核对准备状态；不能在未知时重新发送或再造一个工作区。
 - 分别验证本地目录、远端工作区、已有 worktree（列表标题不再每行重复「之前的 worktree」）、非 Git 目录和带未提交修改的工作区。
+- 从 linked worktree 项目把仓库主检出选为已有 worktree 目标后，主检出仍是项目，可正常置顶/重命名/移除，且准备日志证明的主检出可直接启动会话（不必先记为项目）；只有真正的 linked worktree 与 Scry 新建目录算工作目录。用 `workspace-prepare.test.ts`、`workspace-runtime.test.ts` 和 `host-process-remote-session-actions.test.ts` 核对旧准备日志、授权、远端项目操作和隐藏路径拒绝。
 
 ## Gotchas
 

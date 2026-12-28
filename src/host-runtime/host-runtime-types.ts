@@ -72,6 +72,7 @@ export type RemoteHostRuntime = {
   projectStore?: () => ReturnType<typeof createProjectStore>
   recentStore?: () => ReturnType<typeof createRecentFoldersStore>
   isPreparedWorktree?: (canonical: string) => boolean
+  projectRemovedAt?: (canonical: string) => number | undefined
   knownProjectDirectories: () => Set<string>
   remoteProjectRoots: () => string[]
   resolveRemoteProjectDirectory: (cwd: string) => string

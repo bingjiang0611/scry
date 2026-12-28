@@ -187,6 +187,7 @@ export function createDaemonRemoteAssembly(deps: DaemonRemoteAssemblyDeps) {
     projectStore: workspace.projectStore,
     recentStore: workspace.recentStore,
     isPreparedWorktree: workspace.isPreparedWorktree,
+    projectRemovedAt: workspace.projectRemovedAt,
     knownProjectDirectories: workspace.knownProjectDirectories,
     remoteProjectRoots: workspace.remoteProjectRoots,
     resolveRemoteProjectDirectory: workspace.resolveRemoteProjectDirectory,
