@@ -64,16 +64,16 @@
 
 ### Provider 或 run-control 改动
 
-Claude 是主要路径；Codex、Qoder、OpenCode、Pi 仍是实验性路径。不要为统一 UI 假装 capability parity。
+Claude 是主要路径。Codex、Qoder、OpenCode、Pi 仍是实验性路径。完整列表以 [`PROVIDER_IDS`](../../src/shared/runtime-types.ts) 为准，逐项核对[能力与权限](../../.agents/skills/verify-scry/references/features/providers-models-permissions.md)。共用运行时不代表 Profile、会话归属或授权可以互换。
 
 - adapter 不支持的能力返回明确的 degraded/unavailable envelope。
 - run controls、审批、session、fork、model、MCP、Hook、Skill、usage 和 resume 语义逐 Provider 决定。
-- Pi 没有 MCP 状态 API，就不要探测或推断。
+- Pi 和 Rotom 没有 MCP 运行状态 API，只读快照，不探测或推断在线状态。
 - OpenCode 不支持某种审批模式时，不要把另一个 Provider 的选项硬塞进去。
 - 切换 Provider、模型、权限模式或恢复 session 后，不能沿用不属于当前 runtime 的陈旧能力/审批状态。
 - MCP 配置值与 App 自己的凭据不进 Provider 命令行参数（`ps` 对本机其他用户可见）：Claude、Qoder 用 `private-mcp-config.ts` 的 0600 私有文件传 `--mcp-config`；Codex 的静态 header 走 app-server 环境变量与 `env_http_headers`。新增传参路径或升级 SDK 时用 `*-mcp-argv.test.ts` 的参数记录器核对；做不到的逐 Provider 记为已知问题，不静默删减服务。
 
-- Claude、Codex、Qoder、OpenCode、Pi 分别支持什么？不支持时 UI/Envelope 如何表示？
+- 受影响的 Provider 实际支持什么？不支持时 UI/Envelope 如何表示？旧 Profile 和同号原生会话会否被另一个 Provider 接管？
 - new/resume/fork/stop/permission/question/error 是否保持 provider-specific identity？
 - model、effort、permission mode 是否在恢复后显式重设，避免沿用旧 session 状态？
 - CLI/SDK wire fixture 是否覆盖重复、乱序、partial、cancelled 和 unknown 事件？

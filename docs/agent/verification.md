@@ -61,19 +61,15 @@ npm run build
 - **分层验证**：开发中先跑受影响测试；候选稳定后集中执行所需全量 coverage、UI、构建和安装。列清已有流水线包含的检查，避免手动重复；不得跳过强制门禁。定稿后有修改，按影响补验，不一律全重跑，也不一律沿用旧结果。
 - **证据跟随版本**：记录 revision、相关 dirty diff、产物、环境、命令、范围、退出码、耗时及完整日志路径。复用前核对改动是否影响该证据；旧通过不能冒充当前端到端通过。复盘区分实测与估算、累计耗时与并行墙钟时间，不编造耗时或次数。
 - **提前检查约束**：先确认实际仓库、分支、工作区、路径、package scripts 和文件大小；读回当前状态，不沿用旧会话结论。单文件超过 20KB 时 pre-commit 只提醒、不拦提交；新代码仍优先按职责拆分，不压缩代码凑大小。
-- **先按影响选择验证范围**：以本次实际改动为准，不因仓库已有并行 WIP 扩大验证。说明文档、设计方案和 Agent 指导文件属于纯文档；可执行脚本、构建/运行配置及参与产物生成的内容按代码处理，不只看文件扩展名。混合改动按受影响的代码路径验证。
+- **按影响选择验证范围**　只看本次实际改动。说明文档和设计方案可走纯文档检查。Agent 规则、工作流、Hook、Skill 和 CI 另做对应验证。可执行脚本、构建或运行配置、参与产物生成的内容按代码处理。混合改动按受影响的路径验证。
 
 默认选择能证明本次改动的最小验证，不把完整发布门禁作为每次小改动的前置条件。仅当用户要求预览、改动涉及 UI/交互或需要真实 App 验证时，启动包含当前改动的开发版本；CLI、脚本和非界面逻辑改动不默认启动。用户明确要求不启动时遵循请求。供用户检查时使用正常用户数据和工作区；自动化测试、破坏性验证或用户明确要求隔离时才使用临时数据。
 
 ### 纯文档或 Agent 配置
 
-- **纯文档/Agent 指导文件**：仅对本次改动运行 `git diff --check`，核对涉及的引用路径、命令、合同与边界；默认不跑 unit、typecheck、覆盖率、性能或发布 gate，不构建、打包、安装 App/CLI，不升版本。用户明确要求额外验证或产物时才执行相应流程。
-
-```bash
-git diff --check
-```
-
-同时核对 Markdown、引用路径、命令、Provider/安全边界与版本示例。纯文档不构建 App/CLI、不升版本。
+- **纯文档**　运行 `git diff --check`，暂存后用 `git diff --cached --check`。核对链接、命令、版本示例和安全边界。默认不跑全量测试、构建、安装或升版本。
+- **项目规则与指令入口**　按[指令加载](instruction-loading.md)维护唯一正文，运行 `npm run test:unit -- scripts/agent-instructions.test.ts` 检查符号链接、技能位置、CLI 参数和相对链接。手工核对规则与实现是否一致。涉及 Hook、Skill、CI 或可执行配置时，另验实际触发路径。
+- 两种情况都遵循[提交前自审与 PR 审查跟进](../../.agents/AGENTS.md#提交前自审与-pr-审查跟进)。
 
 ### 普通代码改动
 
@@ -147,9 +143,22 @@ git diff --check
 ### 本机升级与 Pi 联调
 
 - **升级前先比对来源**：拉取并记录目标 `origin/main` 的 SHA，对照上次安装记录，检查本机是否带有尚未合入的修复。若升级会移除修复且用户未指定取舍，说明影响并确认是否保留。用户选择仅本机组合构建时，在独立检出中合成并记录各来源 SHA 和最终提交，不推送组合提交、不代合 PR。
-- **同版本也要验构建**：macOS 安装优先用 `scry-macos-install`。按候选提交的 `package.json` 核对命令。Electron 打包会重建原生模块，与 Node 单测并行时使用独立检出，各自安装依赖。保留通过验包的 ZIP、SHA-256 和验证日志。替换前复查 `activeRuns` 为 0 并校验冷备份，安装后比对 `app.asar` 摘要、签名 CDHash 和已安装应用内 `Contents/Resources/bin/scry-host status --json` 返回的 `daemon.build`，确认桌面已连接、`remoteEnabled` 符合预期。
-- **按实际入口联调**：核对交互终端和宿主各自解析的启动器、Node 版本及内置扩展版本。用已安装的 Bridge 和目标 Pi/Rotom 在隔离的持久化会话中实测 `ping`、`probeIdle`、`readTasks`。遇到 `session_mismatch` 时对照 Pi 当前 UUID 与完整会话文件路径，禁止按文件名、截断值或模糊匹配放宽会话隔离。
-- **分开验证任务完成与结果交付**：空会话握手只证明协议可用。Rotom 的 `accepted` 只表示 Pi 已接收通知。改动后台任务时，按 [ADR 043](../adr/043-pi-native-continuation-and-task-terminal.md) 确认任务期间仍可聊天，分别测试前台吸收通知和独立原生续跑。冷启动后核对任务卡只归发起轮次，用户消息和用量不重复。任务从活动快照消失时按 ID 回查终态，不得推断成功，也不得因缺少 `nativeTurnId` 补发 prompt。
+- **macOS 本机升级**　按下方[构建、验包与安装](#macos-本机安装)执行。同版本也要核对实际构建。
+- **按实际入口联调**：核对交互终端和宿主各自解析的启动器、Node 版本及内置扩展版本。用已安装的 Bridge 和目标 Pi/Rotom 在隔离的持久化会话中实测 `ping`、`probeIdle`、`readTasks`。遇到 `session_mismatch` 时核对目标 Provider、Profile、当前 UUID 与完整会话文件路径，禁止按文件名、截断值或模糊匹配放宽会话隔离。
+- **分开验证任务完成与结果交付**：空会话握手只证明协议可用。通知回执 `accepted` 只表示接收方已受理，另查任务终态与结果交付。改动后台任务时，按 [ADR 043](../adr/043-pi-native-continuation-and-task-terminal.md) 确认任务期间仍可聊天，分别测试前台吸收通知和独立原生续跑。冷启动后核对任务卡只归发起轮次，用户消息和用量不重复。任务从活动快照消失时按 ID 回查终态，不得推断成功，也不得因缺少 `nativeTurnId` 补发 prompt。
+
+#### macOS 本机安装
+
+按 `~/.agents/skills/scry-macos-install/SKILL.md` 执行。先核对来源和授权，保留通过验包的 ZIP、SHA-256 和验证日志。
+
+1. 在冻结提交的独立干净检出里按 `package.json` 构建。依次运行 `npm ci`、`npm run build`、`node scripts/run-electron-builder.mjs`。没有 `build:cli` 时不自行找替代。Electron 打包会重建原生模块，与 Node 单测并行时使用独立检出，各自安装依赖。
+2. 用 `validate-app.sh` 验包，要求 `smokeExit=0`。不得跳过验包、修改源码或重签名绕过失败。
+3. 先运行 `install-app.sh` 只读预检，再用 `--apply`。替换前复查 `activeRuns=0` 并校验冷备份。`cold-backup.py` 处理约 20 GB、64 万个文件时可能耗时数分钟，不要中断。
+4. 核对 `/Applications/Scry.app` 的 `app.asar` 摘要、签名 CDHash 和 `codesign --verify --deep --strict`。用 `open -g /Applications/Scry.app` 确认 GUI 启动。运行已安装应用内的 `Contents/Resources/bin/scry-host status --json`，比对 `daemon.build`，确认桌面已连接、`activeRuns=0` 和 `remoteEnabled` 符合原设置。原先启用远程访问时应为 `true`。
+
+**新 CDHash 首次启动被 SIGKILL**　若 agent shell 直接启动新签名 App 时停在 `_dyld_start`，约 11 秒后出现 `signal=SIGKILL` 和「等待 Electron CDP target 超时」，先排查 macOS provenance/syspolicyd。旧 CDHash 能启动不足以判定新包损坏。不要开启 Developer Mode、关闭 SIP 或重做构建。
+
+用 `launchctl submit` 从 launchd 启动一次。保持相同的临时 `HOME`、`userData` 和测试环境，包括 `SCRY_TEST_APP=1`、`SCRY_TEST_LOGIN_START_LABEL`、`SCRY_TEST_LOGIN_START_DIR`、`SCRY_TEST_LOGIN_START_UNIT`、`SCRY_ELECTRON_SMOKE_PROVIDER=1`、`SCRY_DAEMON_SMOKE_PROVIDER=1`、`SCRY_DAEMON_CREDENTIAL_PLAINTEXT=1` 和 `SCRY_REMOTE_HOST=0`。等 `/json/list` 出现类型为 `page`、标题为 `Scry` 的目标后，用 `launchctl remove` 移除本次测试任务，再重跑 `validate-app.sh`。
 
 ## 版本、打包、安装与发布
 
