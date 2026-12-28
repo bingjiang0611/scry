@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { creditUsageEvidence, isCreditUsageEvidence, QoderCreditCollector } from './credit-usage'
+import { creditSourcesMatchProvider, creditUsageEvidence, isCreditUsageEvidence, QoderCreditCollector } from './credit-usage'
 import { aggregateTurnEvidence } from '../shared/turn-capture/aggregate'
 import { qoderCreditRequests } from './qoder-credit-requests'
 import type { TraceEvent } from './trace'
@@ -68,5 +68,12 @@ describe('Qoder credit usage contract', () => {
     const evidence = aggregateTurnEvidence({ events: [result, credit, credit] })
     expect(evidence.usage.value).toMatchObject({ inputTokens: 4, costUsd: 1.25, credits: { value: { amount: 2, knownRequests: 1 } } })
     expect(aggregateTurnEvidence({ events: [credit] }).usage.value).toMatchObject({ credits: creditUsage, costUsd: undefined })
+  })
+
+  it('accepts Pi RPC credit observation for both Pi and Rotom identities', () => {
+    expect(creditSourcesMatchProvider('pi', ['pi_qoder_credit_observation'])).toBe(true)
+    expect(creditSourcesMatchProvider('rotom', ['pi_qoder_credit_observation'])).toBe(true)
+    expect(creditSourcesMatchProvider('rotom', ['qoder_sdk'])).toBe(false)
+    expect(creditSourcesMatchProvider('qoder', ['pi_qoder_credit_observation'])).toBe(false)
   })
 })

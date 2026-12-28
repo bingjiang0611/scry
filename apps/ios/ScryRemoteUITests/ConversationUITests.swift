@@ -194,14 +194,16 @@ final class ConversationUITests: XCTestCase {
     let input = app.descendants(matching: .any)["message-input"]
     XCTAssertFalse(app.buttons["发送"].isEnabled)
     input.tap()
-    input.typeText("Review the current changes\nKeep evidence visible")
+    let draft = "Review the current changes\nKeep evidence visible"
+    input.typeText(draft)
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["发送"].isEnabled)
     XCTAssertTrue(app.buttons["发送"].isHittable)
     XCTAssertLessThan(app.buttons["发送"].frame.maxY, app.keyboards.firstMatch.frame.minY)
     capture("composer-keyboard")
     app.buttons["收起键盘"].tap()
-    XCTAssertFalse(app.keyboards.firstMatch.exists)
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 1), "键盘没有收起")
+    XCTAssertEqual(input.value as? String, draft)
     let model = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "模型 ")).firstMatch
     XCTAssertGreaterThanOrEqual(model.frame.height, 44)
     model.tap()
@@ -213,7 +215,8 @@ final class ConversationUITests: XCTestCase {
     choice.tap()
     XCTAssertTrue(picker.label.contains("示例模型 A"))
     app.otherElements["PopoverDismissRegion"].tap()
-    XCTAssertTrue((input.value as? String)?.contains("Keep evidence visible") == true)
+    XCTAssertEqual(input.value as? String, draft)
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
     capture("composer-model-selected")
   }
 
@@ -307,12 +310,18 @@ final class ConversationUITests: XCTestCase {
                    "最早一轮的用户输入"]
     var seen = Set<String>()
     var promptLabel: String?
-    let scroll = app.scrollViews.firstMatch
+    let scroll = app.scrollViews["conversation-scroll"]
+    let longPrompt = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "用户输入末尾")).firstMatch
     for _ in 0..<24 {
-      for marker in markers where app.staticTexts[marker].isHittable { seen.insert(marker) }
-      let longPrompt = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "用户输入末尾")).firstMatch
-      if longPrompt.isHittable { promptLabel = longPrompt.label }
-      if seen.count == markers.count { break }
+      let viewport = scroll.frame.intersection(app.frame)
+      func visible(_ element: XCUIElement) -> Bool {
+        element.exists && !element.frame.intersection(viewport).isEmpty && element.isHittable
+      }
+      for marker in markers where !seen.contains(marker) && visible(app.staticTexts[marker]) {
+        seen.insert(marker)
+      }
+      if promptLabel == nil && visible(longPrompt) { promptLabel = longPrompt.label }
+      if seen.count == markers.count && promptLabel != nil { break }
       scroll.swipeDown()
     }
     XCTAssertEqual(seen, Set(markers), "所有轮次和长回复应直接出现在连续滚动中")
@@ -381,18 +390,30 @@ final class ConversationUITests: XCTestCase {
       XCTAssertTrue(app.staticTexts["文件树扫描太慢"].isHittable, "单元格应解析粗体而不是显示星号")
       XCTAssertFalse(app.staticTexts["|---|:---:|---:|"].exists)
       XCTAssertTrue(app.staticTexts["表格之后的正文"].isHittable)
-      let firstColumn = app.staticTexts["问题"].frame
+      let first = app.staticTexts["问题"]
+      let firstColumn = first.frame
+      let last = app.staticTexts["判断"]
+      let lastCell = app.staticTexts["两者争用磁盘 IO"]
       // Inline code remains part of the SwiftUI Text, including its full cell label.
       let longCell = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "reload_tree.bg.scan")).firstMatch
       XCTAssertGreaterThan(longCell.frame.height, 40, "长单元格应换行而不是截断")
       capture("markdown-\(route)-left")
       table.swipeLeft()
-      XCTAssertTrue(app.staticTexts["判断"].isHittable, "宽表格必须能横向滑动到最后一列")
-      XCTAssertTrue(app.staticTexts["两者争用磁盘 IO"].isHittable)
-      XCTAssertLessThan(app.staticTexts["问题"].frame.minX, firstColumn.minX)
+      // XCTest may report the app idle before the horizontal scroll has decelerated.
+      // One gesture must reveal both cells and move the first column.
+      let revealed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        last.isHittable && lastCell.isHittable && first.frame.minX < firstColumn.minX
+      }, object: table)
+      XCTAssertEqual(XCTWaiter.wait(for: [revealed], timeout: 2), .completed,
+        "\(route) 宽表格必须能横向滑动到最后一列。首列 \(firstColumn) → \(first.frame)，末列 \(last.frame)，表格 \(table.frame)")
+      XCTAssertTrue(last.isHittable)
+      XCTAssertTrue(lastCell.isHittable)
+      XCTAssertLessThan(first.frame.minX, firstColumn.minX)
       capture("markdown-\(route)-right")
       table.swipeRight()
-      XCTAssertTrue(app.staticTexts["问题"].isHittable)
+      let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in first.isHittable }, object: table)
+      XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 2), .completed, "\(route) 应能滑回首列")
+      XCTAssertTrue(first.isHittable)
     }
   }
 

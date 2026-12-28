@@ -7,7 +7,10 @@ import { upsertSessionRow } from './projection-session-create'
 import type { OrchestrationEventRow } from './types'
 import { applyQueueEvent } from './projection-queue'
 import { applySessionMessageProjection } from './projection-session-messaging'
-import { ensureSessionForRun } from './projection-session-run'
+import { applySessionDelegationProjection } from './projection-session-delegation'
+import { claimSessionRun, ensureSessionForRun } from './projection-session-run'
+import { DELEGATION_WAKE_COMMAND_PREFIX } from './run-metadata'
+import { normalizeManagedWakeCancelReason } from './schema'
 
 export {
   mapInteractionRow,
@@ -20,6 +23,7 @@ export {
 export function applyEventToProjection(db: Database.Database, event: OrchestrationEventRow): void {
   const p = event.payload
   if (p.redacted === true) return
+  if (applySessionDelegationProjection(db, event)) return
   if (applySessionMessageProjection(db, event)) return
   switch (event.type) {
     case 'run.intent_recorded': {
@@ -28,8 +32,9 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
           run_id, session_key, owner_actor, scope, origin, provider, profile, cwd,
           prompt_preview, lifecycle, stop_state, output_seq, intent_seq, body,
           settled_at, recovered_at, outcome, rev_seq, parent_run_id,
-          intent_command_id, intent_at, intent_detail_sha256, permission_mode, hop, grant_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'recorded', NULL, NULL, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`
+          intent_command_id, intent_at, intent_detail_sha256, permission_mode, hop, grant_id,
+          model_id, model_provider_id, effort, delegation_refs
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'recorded', NULL, NULL, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         event.runId,
         event.sessionKey,
@@ -50,7 +55,13 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
         typeof p.permissionMode === 'string' ? p.permissionMode : null,
         // V24: the chain travels with the run, so attribution reads it instead of guessing.
         typeof p.hop === 'number' && Number.isSafeInteger(p.hop) && p.hop >= 0 ? p.hop : 0,
-        typeof p.grantId === 'string' && p.grantId.length > 0 ? p.grantId : null
+        typeof p.grantId === 'string' && p.grantId.length > 0 ? p.grantId : null,
+        typeof p.modelId === 'string' && p.modelId.length > 0 ? p.modelId : null,
+        typeof p.modelProviderId === 'string' && p.modelProviderId.length > 0 ? p.modelProviderId : null,
+        typeof p.effort === 'string' && p.effort.length > 0 ? p.effort : null,
+        Array.isArray(p.delegationRefs) && p.delegationRefs.every((ref) => typeof ref === 'string')
+          ? canonicalJson(p.delegationRefs)
+          : null
       )
       ensureSessionForRun(db, event, p)
       return
@@ -59,6 +70,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
     case 'run.queued':
     case 'run.queue_edited':
     case 'run.queue_steering':
+    case 'run.queue_steer_accepted':
     case 'run.queue_steer_restored':
     case 'run.queue_steer_unknown':
     case 'run.queue_held':
@@ -69,6 +81,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
 
     case 'run.admitted':
     case 'run.dispatched': {
+      claimSessionRun(db, event)
       const lifecycle = event.type === 'run.admitted' ? 'admitted' : 'dispatched'
       db.prepare('UPDATE orch_p_run SET lifecycle = ?, rev_seq = ? WHERE run_id = ?').run(
         lifecycle,
@@ -155,8 +168,8 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
       return
 
     case 'run.rolled_back': {
-      db.prepare("UPDATE orch_p_run SET lifecycle = 'rolled_back', rolled_back_at = ?, rev_seq = ? WHERE run_id = ?")
-        .run(Number(p.rolledBackAt ?? event.at), event.seq, event.runId)
+      db.prepare("UPDATE orch_p_run SET lifecycle = 'rolled_back', rolled_back_at = ?, terminal_seq = ?, cancel_reason = NULL, rev_seq = ? WHERE run_id = ?")
+        .run(Number(p.rolledBackAt ?? event.at), event.seq, event.seq, event.runId)
       return
     }
 
@@ -198,11 +211,19 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
       const outcomeJson = p.outcome ? canonicalJson(p.outcome) : null
       const settledAt = p.settledAt === undefined ? null : (p.settledAt as number | null)
       const recoveredAt = p.recoveredAt === undefined ? null : (p.recoveredAt as number | null)
+      // Retention can prune the terminal event while the row remains, so readers must not rely on
+      // the event log for the result version or the wake cancellation reason. Only a managed wake
+      // keeps structural control tokens; an arbitrary cancellation reason is not copied onto the row.
+      const cancelReason = event.type === 'run.cancelled' && typeof p.reason === 'string'
+        ? normalizeManagedWakeCancelReason(p.reason)
+        : null
       db.prepare(
         `UPDATE orch_p_run
-         SET lifecycle = ?, settled_at = ?, recovered_at = ?, outcome = ?, app_run_id = COALESCE(app_run_id, ?), rev_seq = ?
+         SET lifecycle = ?, settled_at = ?, recovered_at = ?, outcome = ?, app_run_id = COALESCE(app_run_id, ?),
+             terminal_seq = ?, cancel_reason = CASE WHEN COALESCE(intent_command_id, '') GLOB ? THEN ? ELSE NULL END,
+             rev_seq = ?
          WHERE run_id = ?`
-      ).run(lifecycle, settledAt, recoveredAt, outcomeJson, typeof p.appRunId === 'string' ? p.appRunId : null, event.seq, event.runId)
+      ).run(lifecycle, settledAt, recoveredAt, outcomeJson, typeof p.appRunId === 'string' ? p.appRunId : null, event.seq, `${DELEGATION_WAKE_COMMAND_PREFIX}*`, cancelReason, event.seq, event.runId)
       if (event.sessionKey) {
         const histFlag = p.historicalBackfill === true ? 1 : 0
         db.prepare(
@@ -464,7 +485,8 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
           projectSessionBinding(db, {
             sessionKey, provider: typeof p.provider === 'string' ? p.provider : null,
             profile: typeof p.profile === 'string' ? p.profile : null, cwd: event.cwd ?? null,
-            catalog: { nativeSessionId: p.nativeSessionId }, at: event.at
+            catalog: { nativeSessionId: p.nativeSessionId }, at: event.at,
+            ...(typeof p.legacyRotomFrom === 'string' ? { legacyRotomFrom: p.legacyRotomFrom } : {})
           })
         }
       }
@@ -480,6 +502,9 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
       )
       return
     }
+    case 'delegation.consumed':
+      // Consumption is recorded in the event and its command receipt; no run row changes.
+      return
     case 'run.provider_settled':
     case 'effect.voided':
     case 'host.started':

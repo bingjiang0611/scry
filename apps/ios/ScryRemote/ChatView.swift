@@ -87,6 +87,7 @@ struct ChatView: View {
     }
 #if DEBUG
     .onAppear {
+      if scenePhase == .active, run.failNextPreviewControlsRead { run.retryProviderControls() }
       if draft.isEmpty, ProcessInfo.processInfo.arguments.contains("-uiMockSlash") { composer.wrappedValue.text = "/" }
     }
 #endif
@@ -144,6 +145,7 @@ struct ChatView: View {
       return .init(text: ConnectionCopy.chooseTaskContext)
     }
     if !runBusy, let notice = run.providerControlsNotice {
+      if run.requiresPermissionChoice { return .init(text: notice, tone: .warning) }
       return .init(text: notice, busy: run.providerControlsLoading,
                    action: run.providerControlsLoading ? nil : .init(title: run.controlsReady ? ConnectionCopy.refreshProviderControls : (run.restoredControlsBlockSend ? ConnectionCopy.useProviderDefaults : ConnectionCopy.retry),
                                                                    perform: { if run.restoredControlsBlockSend, run.useProviderDefaultsForRestoredControls() { return }; run.retryProviderControls() }))
@@ -168,7 +170,7 @@ struct ChatView: View {
                       onModel: { run.chooseModel($0) },
                       effortOptions: run.effortOptions, selectedEffort: run.chosenEffort,
                       onEffort: { run.chooseEffort($0) },
-                      permissionOptions: run.chosenProvider?.permissions ?? [], selectedPermission: run.permissionMode,
+                      permissionOptions: run.permissionOptions, selectedPermission: run.permissionMode,
                       permissionIssue: run.permissionSelectionIssue,
                       onPermission: { run.choosePermission($0) },
                       slashCommands: run.slashCommands, slashCommandsLoading: run.slashCommandsLoading,

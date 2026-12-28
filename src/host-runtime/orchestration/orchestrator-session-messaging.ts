@@ -82,8 +82,9 @@ export function decideSessionMessageRevoke(
   if (!view.getGrant) return { kind: 'rejected', reason: 'orchestration_write_indeterminate', sticky: false, writeReceipt: false }
   const grant = view.getGrant(cmd.payload.grantId)
   if (!grant) return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
-  // Revoking twice is the same state; the second call records nothing new.
-  if (grant.revokedAt !== null) {
+  const automatic = cmd.payload.automatic === true
+  // Explicit evidence takes precedence over automatic and unproven legacy revocations.
+  if (grant.revokedAt !== null && (automatic || grant.revocationSource === 'explicit')) {
     return acceptDecision(cmd, [], [], { grantId: grant.grantId, revokedAt: grant.revokedAt })
   }
   return acceptDecision(
@@ -93,7 +94,7 @@ export function decideSessionMessageRevoke(
         type: 'session_message.grant_revoked',
         stream: `session:${grant.callerSessionKey}`,
         sessionKey: grant.callerSessionKey,
-        payload: { grantId: grant.grantId, revokedAt: cmd.at, ...(cmd.payload.automatic ? { automatic: true } : {}) }
+        payload: { grantId: grant.grantId, revokedAt: cmd.at, ...(automatic ? { automatic: true } : {}) }
       })
     ],
     [],

@@ -72,6 +72,7 @@ export const workspaceCopy = {
   firstSendOnly: 'Worktree 只能用于新会话的首次发送。',
   inspect: '只读核查',
   unknown: '先前准备或启动结果未知；不能重复发送，请先只读核查。',
+  acknowledgedUnknown: '此操作已人工核查。请重新选择工作区后发送，原请求不会重试。',
   prepared: '工作区已准备，尚未启动；再次发送将复用它。',
   registered: '此请求已启动。请打开对应会话，或明确重新选择新会话工作区。',
   openRun: '打开已启动会话',

@@ -52,6 +52,8 @@ export interface BeginConversationTurn {
    * compares against the fresh plan instead of a resume plan that would cover everything already.
    */
   freshSession?: boolean
+  /** Managed legacy Pi/Rotom binding this turn migrates to the requested Rotom identity. */
+  legacyBindingId?: string
   syncedThroughOrdinal?: number | null
   /**
    * First user text of this dispatch. A conversation whose title is still unset takes
@@ -147,7 +149,8 @@ export async function beginConversationTurn(
     }
     requireValue(!conversation.archivedAt, '对话已存档，请先恢复')
     requireValue(conversation.revision === request.expectedRevision, '对话已变化，请重新预览')
-    const plan = await planHistory(ledger.userData, conversation, request.target, request.syncedThroughOrdinal, request.freshSession)
+    const plan = await planHistory(ledger.userData, conversation, request.target, request.syncedThroughOrdinal,
+      request.freshSession, request.legacyBindingId)
     if (plan.kind === 'blocked') throw new Error(plan.reason)
     const bindingId = plan.kind === 'resume' ? plan.bindingId : undefined
     const snapshot = conversation.sideChat?.snapshot
@@ -200,7 +203,23 @@ export async function beginConversationTurn(
     const history = request.preparedHistory ?? (handoff
       ? await prepareConversationHistory(ledger.userData, conversation, importedItems, omitted.items, omitted.ranges)
       : undefined)
-    const boundId = bindingId ?? randomUUID()
+    let boundId = bindingId
+    if (plan.kind === 'resume' && request.legacyBindingId !== undefined) {
+      requireValue(plan.bindingId === request.legacyBindingId, '旧绑定迁移计划已变化，请重新预览')
+      const legacy = conversation.bindings.find((candidate) => candidate.id === request.legacyBindingId)
+      requireValue(legacy?.nativeSessionId !== undefined && legacy.retiredReason === undefined && legacy.providerId === 'pi',
+        '旧绑定已变化，请重新预览')
+      const occupied = conversation.bindings.find((candidate) => !candidate.retiredReason &&
+        candidate.providerId === request.target.providerId && candidate.agentProfileId === request.target.agentProfileId)
+      requireValue(occupied === undefined, '旧绑定迁移目标已被占用，未合并')
+      const migratedId = randomUUID()
+      legacy.retiredReason = '已迁移至 Rotom 新身份；历史保持只读'
+      conversation.bindings.push({
+        ...request.target, id: migratedId, nativeSessionId: legacy.nativeSessionId, migratedFrom: legacy.id
+      })
+      boundId = migratedId
+    }
+    boundId ??= randomUUID()
     if (plan.kind === 'fresh') conversation.bindings.push({ ...request.target, id: boundId })
     const turn: DispatchedConversationTurn = {
       origin: 'dispatch', ordinal: conversation.turns.length + 1, runId: request.runId, bindingId: boundId,

@@ -4,7 +4,7 @@ import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadInstance } from './registry.mjs'
-import { chatAnswer, chatDelete, chatRead, chatRewind, chatSend, chatSteer, chatWait } from './chat.mjs'
+import { chatAnswer, chatControls, chatDelete, chatRead, chatRewind, chatSend, chatSteer, chatWait } from './chat.mjs'
 import { parseUiKey, uiAnswer, uiClick, uiConsole, uiKey, uiRpc, uiSend, uiSnapshot } from './ui.mjs'
 
 vi.mock('./registry.mjs', async importOriginal => ({ ...await importOriginal<typeof import('./registry.mjs')>(), loadInstance: vi.fn() }))
@@ -149,7 +149,11 @@ function composerFixture() {
     window, document, schedule, (fn: () => void) => timers.delete(fn))
   const base = rpc.getMockImplementation()!
   rpc.mockImplementation((method, ...args) => {
-    if (method === 'detectFast') return [{ id: 'pi:work', agentProfileId: 'work' }]
+    if (method === 'detectFast') return [
+      { id: 'pi:work', agentProfileId: 'work' },
+      { id: 'pi:rotom', agentProfileId: 'pi:rotom' },
+      { id: 'rotom:default', agentProfileId: 'rotom:default' }
+    ]
     if (method === 'conversations.read') {
       renderer.beforeRead()
       const userText = renderer.sent.at(-1)
@@ -566,6 +570,39 @@ describe('managed chat', () => {
       message: expect.stringContaining('Active conversation') })
     expect(renderer.sent).toEqual([])
     expect(methods()).toEqual(['conversations.read'])
+  })
+
+  it('uses the same registered Rotom identity to read controls and send over RPC', async () => {
+    const rotom = { providerId: 'rotom', agentProfileId: 'rotom:default' }
+    const base = rpc.getMockImplementation()!
+    rpc.mockImplementation((method, ...args) => {
+      if (method === 'detectFast') return [
+        { id: 'pi:rotom', agentProfileId: 'pi:rotom' },
+        { id: 'rotom:default', agentProfileId: 'rotom:default' }
+      ]
+      if (method === 'runControls') return { models: [] }
+      if (method === 'conversations.preview') return {
+        conversationId: convId, revision: 2, target: { ...rotom, continuationKey: 'verified-profile' },
+        continuation: { kind: 'fresh' }, missingItems: []
+      }
+      return base(method, ...args)
+    })
+    await expect(chatControls({ ...options, provider: 'rotom' })).resolves.toMatchObject({ context: rotom })
+    await expect(chatSend({ ...request, provider: undefined, profile: 'rotom:default', wait: false }))
+      .resolves.toMatchObject({ runId, sendStatus: 'accepted' })
+    expect(rpc.mock.calls.find(([m]) => m === 'conversations.preview')?.[2]).toMatchObject(rotom)
+    expect(rpc.mock.calls.find(([m]) => m === 'conversations.send')?.[1]).toMatchObject(rotom)
+  })
+
+  it('sends through a selected Rotom profile without resolving the old Pi alias', async () => {
+    const renderer = composerFixture()
+    renderer.agentId = 'rotom:default'
+    renderer.binding = { id: 'binding', providerId: 'rotom', agentProfileId: renderer.agentId }
+    await expect(chatSend({ ...request, via: 'ui', provider: 'rotom', wait: false })).resolves.toMatchObject({
+      runId, sendStatus: 'accepted'
+    })
+    expect(renderer.sent).toEqual([request.prompt])
+    expect(methods()).not.toContain('conversations.send')
   })
 
   it.each(['codex', 'pi:personal'])('blocks a change from pi:work to %s during send', async agentId => {

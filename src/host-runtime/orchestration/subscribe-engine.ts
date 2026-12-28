@@ -18,10 +18,10 @@ import { applyServedPageCursor, readDetailPage } from './subscribe-detail-page'
 import { mapTurnRow } from './projection-mappers'
 import type { SubscribeHub } from './subscribe-hub'
 import { deviceEventPayload, deviceHintKey, deviceOutcome, deviceTurn } from './subscribe-device-fields'
-import { readSubscribedRuns } from './subscribe-active-runs'
-import { pendingDesktopApprovals, projectSubscribeSession, readSessionsSnapshot } from './subscribe-sessions'
+import { readSubscribedRuns, subscribedRunPreview } from './subscribe-active-runs'
+import { annotateProjectMains, pendingDesktopApprovals, projectSubscribeSession, readSessionsSnapshot } from './subscribe-sessions'
 import { matchesViews } from './subscribe-view-match'
-import { ORCHESTRATION_EVENT_TYPES, PROMPT_PREVIEW_MAX_CHARS, type OrchestrationEventRow, type RunProjectionRow, type SessionProjectionRow } from './types'
+import { ORCHESTRATION_EVENT_TYPES, type OrchestrationEventRow, type RunProjectionRow, type SessionProjectionRow } from './types'
 
 export const SUBSCRIBE_MAX_WAIT_MS = 25_000
 export const SUBSCRIBE_MAX_SCAN_GAP = 4_096
@@ -249,10 +249,10 @@ export class SubscribeEngine {
         ...(event.sessionKey !== null ? { sessionKey: event.sessionKey } : {}),
         ...(event.runId !== null ? { runId: event.runId } : {}),
         ...(event.cwd !== null ? { cwd: event.cwd } : {}),
-        payload: access.scope === 'local' ? event.payload : deviceEventPayload(event.payload, access.canReadCwd),
-        ...(access.scope === 'remote' ? this.#deviceProjections(access, views, event)
-          : event.type.startsWith('run.question_') && event.runId
-            ? this.#localQuestionProjection(access, event.runId) : {}),
+        ...(access.scope === 'remote' ? this.#deviceProjections(access, views, event) : {
+          payload: event.payload,
+          ...(event.type.startsWith('run.question_') && event.runId ? this.#localQuestionProjection(access, event.runId) : {})
+        }),
         ...(access.scope === 'local' && event.evidence !== null ? { evidence: event.evidence } : {})
       }
       const itemBytes = Buffer.byteLength(JSON.stringify(item), 'utf8')
@@ -313,10 +313,6 @@ export class SubscribeEngine {
     const questions = liveMeta?.scryRunId ? this.#runQuestions?.(liveMeta.scryRunId)?.filter(request =>
       this.#sink.getInteraction(run.runId, request.questionId)?.state === 'open') : undefined
     const conversation = access.scope === 'local' && questions?.length && run.sessionKey ? this.#sink.getSession(run.sessionKey)?.conversationId : undefined
-    const promptPreview =
-      access.scope === 'remote' && run.promptPreview
-        ? run.promptPreview.slice(0, PROMPT_PREVIEW_MAX_CHARS)
-        : run.promptPreview
     return {
       runId: run.runId,
       ...(appRunId ? { scryRunId: appRunId } : {}),
@@ -332,7 +328,7 @@ export class SubscribeEngine {
       provider: run.provider,
       profile: run.profile,
       cwd: run.cwd,
-      promptPreview,
+      ...subscribedRunPreview(run, access.scope),
       lifecycle: run.lifecycle,
       stopState: run.stopState,
       outputSeq: liveMeta ? Math.max(liveMeta.outputSeq, run.outputSeq ?? 0) : run.outputSeq,
@@ -355,20 +351,23 @@ export class SubscribeEngine {
 
   #deviceProjections(
     access: SubscribeAccess, views: ReadonlySet<SubscribeView>, event: OrchestrationEventRow
-  ): Pick<SubscribeEventItem, 'sessionRow' | 'runRow'> {
-    const result: Pick<SubscribeEventItem, 'sessionRow' | 'runRow'> = {}
+  ): Pick<SubscribeEventItem, 'sessionRow' | 'runRow' | 'payload'> {
+    const includeRun = views.has('activeRuns') || views.has('detail')
+    const run = event.runId && (includeRun || event.payload.promptPreview || event.payload.userTextPreview)
+      ? this.#sink.getRun(event.runId) : undefined
+    const result: Pick<SubscribeEventItem, 'sessionRow' | 'runRow' | 'payload'> = {
+      payload: deviceEventPayload(event.payload, access.canReadCwd, run)
+    }
     if (views.has('sessions') && event.sessionKey) {
       const session = this.#sink.getSession(event.sessionKey)
       if (session && access.canReadCwd(session.cwd)) {
         result.sessionRow = projectSubscribeSession(session, access.canReadCwd, access.scope, pendingDesktopApprovals(this.#sink.handle.db))
+        annotateProjectMains(this.#sink.handle.db, [result.sessionRow])
       } else if (event.type === 'session.deleted' || event.type === 'session.withdrawn') {
         result.sessionRow = null
       }
     }
-    if ((views.has('activeRuns') || views.has('detail')) && event.runId) {
-      const run = this.#sink.getRun(event.runId)
-      if (run && access.canReadCwd(run.cwd)) result.runRow = this.#projectRun(run, access)
-    }
+    if (includeRun && run && access.canReadCwd(run.cwd)) result.runRow = this.#projectRun(run, access)
     return result
   }
 
@@ -393,7 +392,7 @@ export class SubscribeEngine {
     const page = readDetailPage(this.#sink.handle.db, session.sessionKey, cursor)
     const turns = page.rows.map(raw => {
       const turn = mapTurnRow(raw)
-      return access.scope === 'local' ? turn : deviceTurn(turn)
+      return access.scope === 'local' ? turn : deviceTurn(turn, turn.author === 'agent' ? this.#sink.getRun(turn.runId) : undefined)
     })
     return {
       turns,

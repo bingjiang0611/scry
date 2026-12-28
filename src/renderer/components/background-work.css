@@ -125,6 +125,44 @@
 .background-work-evidence dd { margin: 0; color: var(--dim); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .background-work-evidence code,
 .background-work-evidence time { font-family: var(--font-mono); font-size: inherit; }
+.background-work-attempts {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border3);
+  font-size: var(--text-compact-size);
+}
+.background-work-attempts-title {
+  margin: 0 0 var(--space-2);
+  color: var(--dim2);
+}
+.background-work-attempt-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.background-work-attempt {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  color: var(--dim);
+  line-height: 1.6;
+}
+.background-work-attempt-name,
+.background-work-attempt-model {
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.background-work-attempt[data-attempt-success='false'] .background-work-attempt-result { color: var(--bad); }
+.background-work-attempt[data-attempt-success='true'] .background-work-attempt-result { color: var(--dim); }
+.background-work-attempt-exit,
+.background-work-attempt-coverage,
+.background-work-attempt-usage {
+  color: var(--dim2);
+  font-variant-numeric: tabular-nums;
+}
 .background-work-inspect {
   margin-top: 8px;
   padding-top: 12px;

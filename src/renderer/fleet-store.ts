@@ -191,6 +191,8 @@ let sessionDetailSeq = 0
 let fleetEntrySeq = 0
 let historySeq: Record<string, number> = {}
 let storeGeneration = 0
+const pendingStops = new Map<string, string>()
+const pendingManualRuns = new Map<string, { sameHost: () => boolean; result: Promise<FleetManualRunResult> }>()
 
 function set(next: Partial<FleetState>): void {
   state = { ...state, ...next }
@@ -248,6 +250,8 @@ export function fleetSessionsSnapshot(): FleetState['sessions'] {
 /** Test seam: drop all fleet state and re-read the stored locale. */
 export function resetFleetStore(): void {
   storeGeneration += 1
+  pendingStops.clear()
+  pendingManualRuns.clear()
   schedulesSeq += 1
   // A reply issued before reset must never match a new request.
   sessionsSeq += 1
@@ -499,23 +503,24 @@ export async function deleteFleetSchedule(schedule: Schedule): Promise<FleetActi
     })
     schedulesSeq += 1
     historySeq[schedule.id] = (historySeq[schedule.id] ?? 0) + 1
-    const wasLoading = state.schedules.status === 'loading'
     const histories = { ...state.histories }
     delete histories[schedule.id]
-    const wasPresent = state.schedules.items.some((item) => item.id === schedule.id)
+    const items = state.schedules.items.filter((item) => item.id !== schedule.id)
+    const wasPresent = items.length < state.schedules.items.length
+    const reload = state.schedules.status === 'loading' || (items.length === 0 && state.schedules.cursor !== null)
     set({
       schedules: {
         ...state.schedules,
-        status: wasLoading ? 'loading' : state.schedules.status,
-        items: state.schedules.items.filter((item) => item.id !== schedule.id),
+        status: reload ? 'loading' : state.schedules.status,
+        items,
         total: wasPresent ? Math.max(0, state.schedules.total - 1) : state.schedules.total,
         loadingMore: false
       },
       histories
     })
-    // An in-flight refresh may be loading a different filter; invalidate it and
-    // read the current filter again instead of marking the old page ready.
-    if (wasLoading) await refreshFleetSchedules()
+    // The old page may belong to a different filter or have more rows beyond
+    // its cursor. The empty state has no load-more action.
+    if (reload) await refreshFleetSchedules()
     return { ok: true, value: true }
   } catch (error) {
     return { ok: false, error: fleetErrorReason(error) }
@@ -524,87 +529,138 @@ export async function deleteFleetSchedule(schedule: Schedule): Promise<FleetActi
   }
 }
 
+function matchesManualRun(attempt: FleetManualRun, run: ScheduleRun): boolean {
+  const prior = attempt.result?.ok ? attempt.result.value : null
+  return typeof run?.id === 'string' && run.id.trim().length > 0 && run.scheduleId === attempt.scheduleId && run.trigger === 'manual' &&
+    run.clientRequestId === attempt.clientRequestId && run.origin?.kind === 'user' && run.origin.surface === 'desktop' &&
+    (!prior || (run.id === prior.id && prior.origin.kind === 'user' && run.origin.machineId === prior.origin.machineId))
+}
+
+const terminalStatuses = new Set<ScheduleRun['status']>(['succeeded', 'failed', 'stopped', 'skipped'])
+
 function observeManualRun(attempt: FleetManualRun, runs: ScheduleRun[]) {
   if (attempt.result?.ok === false && attempt.result.code === 'model_permission_unsupported') return { attempt, runs }
   const prior = attempt.result?.ok ? attempt.result.value : null
-  const matches = runs.filter((run) =>
-    typeof run?.id === 'string' && run.id.trim() && run.scheduleId === attempt.scheduleId && run.trigger === 'manual' &&
-    run.clientRequestId === attempt.clientRequestId && run.origin?.kind === 'user' && run.origin.surface === 'desktop' &&
-    (!prior || (run.id === prior.id && prior.origin.kind === 'user' && run.origin.machineId === prior.origin.machineId))
-  )
+  const matches = runs.filter((run) => matchesManualRun(attempt, run))
   if (matches.length !== 1) return { attempt, runs }
   // A terminal run is immutable. A late replica may still return the pre-terminal row.
-  if (prior && ['succeeded', 'failed', 'stopped', 'skipped'].includes(prior.status)) {
-    return { attempt, runs: runs.map((row) => row === matches[0] ? prior : row) }
+  const incoming = matches[0]
+  if (prior && terminalStatuses.has(prior.status)) {
+    return { attempt, runs: runs.map(row => row === incoming ? prior : row) }
   }
-  return { attempt: { ...attempt, result: { ok: true as const, value: matches[0] } }, runs }
+  // Execution metadata and the stop receipt can arrive on different machines.
+  // Keep both until a terminal status settles the original request.
+  const value = prior?.stopReason && !incoming.stopReason && !terminalStatuses.has(incoming.status)
+    ? { ...incoming, stopReason: prior.stopReason } : incoming
+  return {
+    attempt: { ...attempt, result: { ok: true as const, value } },
+    runs: value === incoming ? runs : runs.map(row => row === incoming ? value : row)
+  }
 }
 
-function trackManualRun(attempt: FleetManualRun, showNotice: boolean): void {
+function trackManualRun(attempt: FleetManualRun, showNotice: boolean, receipt?: ScheduleRun): void {
   const { scheduleId } = attempt
   const history = state.histories[scheduleId]
+  const runs = receipt && history
+    ? history.runs.map(row => matchesManualRun(attempt, row) ? receipt : row)
+    : undefined
   set({
     manualRun: showNotice ? attempt : state.manualRun,
     histories: history
-      ? { ...state.histories, [scheduleId]: { ...history, manualRun: attempt } }
+      ? { ...state.histories, [scheduleId]: { ...history, manualRun: attempt, runs: runs ?? history.runs } }
       : state.histories
   })
 }
 
-export async function runFleetScheduleNow(scheduleId: string): Promise<FleetManualRunResult> {
-  const key = fleetBusyKeys.run(scheduleId)
-  const intent = { scheduleId, clientRequestId: newClientRequestId('run') }
-  const initial = { ...intent, result: null }
+function scheduleActionScope() {
   const generation = storeGeneration
   const port = fleetPort()
   const page = historySeq
   const sameHost = () => generation === storeGeneration && port === fleetPort()
-  trackManualRun(initial, true)
-  setBusy(key, true)
-  try {
-    let run: ScheduleRun | undefined
-    let failure: FleetFailure = { ok: false, error: '' }
-    try {
-      run = (await request({ op: 'schedule.run', ...intent })).run
-    } catch (cause) {
-      failure = fleetFailure(cause)
-    }
-    const foreground = state.manualRun?.scheduleId === scheduleId
-    const tracked = foreground ? state.manualRun : state.histories[scheduleId]?.manualRun
-    const current = tracked?.clientRequestId === intent.clientRequestId
-    const { attempt } = observeManualRun(current ? tracked : initial, run ? [run] : [])
-    const result = attempt.result ?? failure
-    if (!sameHost() || page !== historySeq || (tracked && !current)) return { ...intent, ...result }
-    trackManualRun({ ...intent, result }, foreground)
-    if (!result.ok && result.code === 'model_permission_unsupported') return { ...intent, ...result }
-    if (foreground && result.ok) await refreshFleetSchedules()
-    if (sameHost() && page === historySeq && state.histories[scheduleId]?.manualRun?.clientRequestId === intent.clientRequestId) {
-      await refreshFleetHistory(scheduleId)
-    }
-    return { ...intent, ...result }
-  } finally {
-    if (sameHost()) setBusy(key, false)
-  }
+  return { sameHost, samePage: () => sameHost() && page === historySeq }
 }
 
-export async function stopFleetRun(scheduleId: string, runId: string): Promise<FleetActionResult<ScheduleRun>> {
+export function runFleetScheduleNow(scheduleId: string): Promise<FleetManualRunResult> {
+  const key = fleetBusyKeys.run(scheduleId)
+  const pending = pendingManualRuns.get(key)
+  if (pending?.sameHost()) return pending.result
+  const { sameHost, samePage } = scheduleActionScope()
+  // Reserve before notifying store subscribers. A second activation shares
+  // the receipt, including an unknown outcome, instead of submitting again.
+  let start!: (request: Promise<FleetManualRunResult>) => void
+  const result = new Promise<FleetManualRunResult>(resolve => { start = resolve })
+  pendingManualRuns.set(key, { sameHost, result })
+  start(launchManualRun(scheduleId, samePage).finally(() => {
+    if (pendingManualRuns.get(key)?.result !== result) return
+    pendingManualRuns.delete(key)
+    if (sameHost()) setBusy(key, false)
+  }))
+  return result
+}
+
+async function launchManualRun(scheduleId: string, samePage: () => boolean): Promise<FleetManualRunResult> {
+  const intent = { scheduleId, clientRequestId: newClientRequestId('run') }
+  const initial = { ...intent, result: null }
+  trackManualRun(initial, true)
+  setBusy(fleetBusyKeys.run(scheduleId), true)
+  let run: ScheduleRun | undefined
+  let failure: FleetFailure = { ok: false, error: '' }
+  try {
+    run = (await request({ op: 'schedule.run', ...intent })).run
+  } catch (cause) {
+    failure = fleetFailure(cause)
+  }
+  const foreground = state.manualRun?.scheduleId === scheduleId
+  const tracked = foreground ? state.manualRun : state.histories[scheduleId]?.manualRun
+  const current = tracked?.clientRequestId === intent.clientRequestId
+  const { attempt } = observeManualRun(current ? tracked : initial, run ? [run] : [])
+  const result = attempt.result ?? failure
+  if (!samePage() || (tracked && !current)) return { ...intent, ...result }
+  trackManualRun({ ...intent, result }, foreground)
+  if (!result.ok && result.code === 'model_permission_unsupported') return { ...intent, ...result }
+  if (foreground && result.ok) await refreshFleetSchedules()
+  if (samePage() && state.histories[scheduleId]?.manualRun?.clientRequestId === intent.clientRequestId) {
+    await refreshFleetHistory(scheduleId)
+  }
+  return { ...intent, ...result }
+}
+
+export async function stopFleetRun(scheduleId: string, runId: string): Promise<FleetActionResult<ScheduleRun> | null> {
   const key = fleetBusyKeys.stop(runId)
+  const { sameHost, samePage } = scheduleActionScope()
+  const clientRequestId = newClientRequestId('stop')
+  pendingStops.set(key, clientRequestId)
+  const current = () => samePage() && pendingStops.get(key) === clientRequestId
   setBusy(key, true)
   try {
-    const result = await request({
-      op: 'schedule.stop',
-      scheduleId,
-      runId,
-      clientRequestId: newClientRequestId('stop')
-    })
-    if (state.histories[scheduleId] && state.histories[scheduleId].status !== 'idle') {
-      await refreshFleetHistory(scheduleId)
+    const { run } = await request({ op: 'schedule.stop', scheduleId, runId, clientRequestId })
+    if (!current()) return null
+    const history = state.histories[scheduleId]
+    const foreground = state.manualRun?.scheduleId === scheduleId
+    const manual = foreground ? state.manualRun : history?.manualRun
+    let result: FleetActionResult<ScheduleRun> = { ok: false, error: '' }
+    if (run?.id === runId && run.scheduleId === scheduleId) {
+      if (manual?.result?.ok && manual.result.value.id === runId) {
+        // The next first page may omit this older run. Pin the original manual
+        // identity and the host's actual status before attempting the refresh.
+        if (matchesManualRun(manual, run)) {
+          const observed = observeManualRun(manual, [run])
+          trackManualRun(observed.attempt, foreground, observed.runs[0])
+          result = { ok: true, value: observed.runs[0] }
+        }
+      } else {
+        result = { ok: true, value: run }
+      }
     }
-    return { ok: true, value: result.run }
+    if (history && history.status !== 'idle') await refreshFleetHistory(scheduleId)
+    return current() ? result : null
   } catch (error) {
-    return { ok: false, error: fleetErrorReason(error) }
+    return current() ? { ok: false, error: fleetErrorReason(error) } : null
   } finally {
-    setBusy(key, false)
+    if (pendingStops.get(key) === clientRequestId) {
+      pendingStops.delete(key)
+      if (sameHost()) setBusy(key, false)
+    }
   }
 }
 

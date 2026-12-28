@@ -64,6 +64,27 @@ final class HistoryTurnsPageTests: XCTestCase {
     XCTAssertNil(decoded.turns[0].discardedAt)
   }
 
+  // The host emits `rotom_native` for a Rotom session's native transcript and
+  // keeps `pi_native` for Pi. A page carries the source and background summary
+  // together, so refusing either makes the whole history unreadable.
+  func testRotomNativePageWithRotomBackgroundValidates() throws {
+    let json = #"{"turns":[{"userText":"real question","items":[{"kind":"output","text":"real answer"}]}],"# +
+      #""offset":0,"totalTurns":1,"hasOlder":false,"snapshot":"source-version","source":"rotom_native","# +
+      #""completeness":"complete","background":{"source":"rotom","state":"working","count":1,"tasks":[{"name":"worker","kind":"subagent"}],"truncated":false}}"#
+    let page = try JSONDecoder().decode(G0Transport.RunHistoryTurnsPage.self, from: Data(json.utf8))
+    XCTAssertEqual(page.source, "rotom_native")
+    XCTAssertEqual(page.background?.source, "rotom")
+    XCTAssertNoThrow(try page.validated(before: nil, limit: 3, expectedSnapshot: nil))
+  }
+
+  func testEveryHostHistorySourceIsAccepted() throws {
+    let sources = ["active_memory", "indexed_archive", "index_rebuild", "monolithic", "claude_transcript", "pi_native", "rotom_native"]
+    for source in sources {
+      let completeness = source == "active_memory" ? "partial" : "complete"
+      XCTAssertNoThrow(try page(source: source, completeness: completeness).validate(), source)
+    }
+  }
+
   func testInvalidBoundsAndProvenanceFailClosed() throws {
     XCTAssertThrowsError(try page(offset: -1).validate())
     XCTAssertThrowsError(try page(total: 0).validate())

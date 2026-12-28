@@ -188,6 +188,69 @@ describe('app-store', () => {
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
+  it('keeps settlement recovery for a failed terminal write, late binding and a subsequent run', () => {
+    const dir = tempDir()
+    try {
+      const request = { providerId: 'claude' as const, runtimeProvider: 'claude_sdk' as const,
+        externalSessionId: 'native', cwd: '/repo', prompt: 'task', runId: 'run-1' }
+      const blocked = createAppSessionStore(dir, () => { throw new Error('cannot project') })
+      expect(() => blocked.record({ ...request, lastRunOutcome: 'interrupted' })).toThrow('cannot project')
+      const store = createAppSessionStore(dir)
+      store.record(request, 'settlement')
+      expect(store.load()).toMatchObject([{ sessionId: 'native', runId: 'run-1' }])
+      expect(store.load()[0].lastRunOutcome).toBeUndefined()
+      store.record({ ...request, lastRunOutcome: 'interrupted' })
+      const rebound = { ...request, externalSessionId: 'late-id' }
+      store.record(rebound, 'settlement')
+      expect(store.load()).toMatchObject([{ sessionId: 'late-id', lastRunOutcome: 'interrupted' }])
+      store.record({ ...rebound, runId: 'run-2' }, 'settlement')
+      expect(store.load()).toMatchObject([{ sessionId: 'late-id', runId: 'run-2' }])
+      expect(store.load()[0].lastRunOutcome).toBeUndefined()
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it.each(['missing', 'invalid'])('recovers a late session ID and outcome after the settled primary becomes %s', fault => {
+    const dir = tempDir()
+    try {
+      const request = { providerId: 'codex' as const, runtimeProvider: 'codex_cli' as const,
+        cwd: '/repo', prompt: 'task', runId: 'run' }
+      const bound = { ...request, externalSessionId: 'native' }
+      const store = createAppSessionStore(dir)
+      const primary = join(dir, 'app-sessions.json')
+      store.recordPending(request)
+      store.record({ ...bound, lastRunOutcome: 'interrupted' })
+      const original = store.load()
+      const primaryInode = statSync(primary).ino
+      store.record(bound, 'settlement')
+      const backupInode = statSync(primary + '.bak').ino
+      store.record(bound, 'settlement')
+      expect(statSync(primary).ino).toBe(primaryInode)
+      expect(statSync(primary + '.bak').ino).toBe(backupInode)
+      if (fault === 'missing') unlinkSync(primary)
+      else writeFileSync(primary, '{broken')
+      const recovered = createAppSessionStore(dir)
+      expect(recovered.health()).toMatchObject({ status: 'degraded', source: 'backup' })
+      expect(recovered.load()).toEqual(original)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('repairs a corrupt primary at settlement even when the backup already contains the terminal row', () => {
+    const dir = tempDir()
+    try {
+      const request = { providerId: 'codex' as const, runtimeProvider: 'codex_cli' as const,
+        externalSessionId: 'native', cwd: '/repo', prompt: 'task', runId: 'run' }
+      const store = createAppSessionStore(dir)
+      store.record({ ...request, lastRunOutcome: 'failed' })
+      const original = store.load()
+      store.save([...original, { sessionId: 'other', cwd: '/repo', preview: '', ts: 20 }])
+      writeFileSync(join(dir, 'app-sessions.json'), '{broken')
+      expect(store.health()).toMatchObject({ status: 'degraded', source: 'backup' })
+      store.record(request, 'settlement')
+      expect(createAppSessionStore(dir).health()).toMatchObject({ status: 'ready', source: 'primary' })
+      expect(createAppSessionStore(dir).load()).toEqual(original)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
   it('keeps one catalog row per native session when discovery arrives without its Agent profile', () => {
     const dir = tempDir()
     try {

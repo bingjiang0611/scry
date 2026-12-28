@@ -90,7 +90,12 @@ export async function exercise() {
   check(piDone.querySelector('.background-work-name').textContent === 'worker', 'Pi child identity changed after turn completion')
   check(piDone.querySelector('.background-work-state').textContent === '等待结果', 'Pi child task no longer reports its observed waiting state')
   check(!piDone.querySelector('button'), 'Pi task exposed a stop control after the main turn completed')
-  return { compactDisclosure: true, viewport: [innerWidth, innerHeight], waitingWithoutSkeleton: true, stopAcknowledgmentNotTerminal: true, targetedStop: true, quietNotFailure: true, resumeAndArchive: true, unknownVersion: true, piWaitAndResume: true }
+  click('#rotom-run')
+  await wait(() => status() === '等待子 Agent')
+  check(document.querySelector('.background-work-provider').textContent === 'Rotom', 'Rotom Provider attribution missing')
+  check(document.querySelector('.background-work-state').textContent === '运行中', 'Running Rotom subtask is not reported as running')
+  check(!document.querySelector('.background-work-panel').innerText.includes('等待结果'), 'Running subtask was shown as waiting for a result')
+  return { compactDisclosure: true, viewport: [innerWidth, innerHeight], waitingWithoutSkeleton: true, stopAcknowledgmentNotTerminal: true, targetedStop: true, quietNotFailure: true, resumeAndArchive: true, unknownVersion: true, piWaitAndResume: true, rotomRunning: true }
 }
 
 export async function exerciseCompactCard(win) {
@@ -178,9 +183,15 @@ export async function exerciseCompactCard(win) {
     await win.webContents.executeJavaScript(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`)
     win.setSize(640, 700)
     await settle()
-    const layout = await evaluate(() => {
+    const layout = await evaluate(async () => {
       const card = document.querySelector('.background-work-task')
       const header = card.querySelector('.background-work-head')
+      // Under reduced motion the card inherits an animated color from its
+      // turn. Two frames can still show the previous theme or a blend.
+      const transitions = document.getAnimations().filter(animation =>
+        animation instanceof CSSTransition && animation.effect?.target?.contains(card) &&
+        ['color', 'background-color'].includes(animation.transitionProperty))
+      await Promise.all(transitions.map(animation => animation.finished))
       return {
         surface: getComputedStyle(document.body).backgroundColor,
         foreground: getComputedStyle(card).color,
@@ -191,7 +202,8 @@ export async function exerciseCompactCard(win) {
     check(!layout.overflow && layout.focus, `${theme} narrow card overflows or lost keyboard focus`)
     colors.push(layout)
   }
-  check(colors[0].surface !== colors[1].surface && colors[0].foreground !== colors[1].foreground, 'Light and dark themes did not use distinct project surfaces')
+  check(colors[0].surface !== colors[1].surface && colors[0].foreground !== colors[1].foreground,
+    `Light and dark themes did not use distinct project surfaces: ${JSON.stringify(colors)}`)
   win.setSize(960, 800)
   await settle()
   return { nativeDisclosure: true, keyboardCollapse: true, nativeTargetedStop: true, rejectionAllowsUserRetry: true, transportUnknownLocked: true, piUnavailableControlHidden: true, onlyIdAndReceipt: true, longNameEllipsis: true, narrowThemes: ['light', 'dark'] }

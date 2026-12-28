@@ -22,7 +22,7 @@ export const SOURCE_FILES = [
   'scripts/fixtures/concurrency-trace-host.ts',
   'scripts/fixtures/concurrency-trace-workload.ts',
   'scripts/owned-app-processes.mjs',
-  'scripts/session-concurrency-electron.mjs'
+  'scripts/electron-debug-port.mjs', 'scripts/session-concurrency-electron.mjs'
 ]
 
 export const UNAVAILABLE = {

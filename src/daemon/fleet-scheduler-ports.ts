@@ -277,6 +277,7 @@ export interface FleetSchedulerDeps {
   store: FleetSchedulerStore
   clock: FleetSchedulerClock
   machines: FleetSchedulerMachines
+  initialConnectionPending?(peerId: string): boolean
   launch: FleetSchedulerLaunch
   /** Replicated history alone does not authorize dispatch, stop, or reconciliation. */
   runAuthority(run: ScheduleRun): FleetRunAuthority

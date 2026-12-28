@@ -4,7 +4,8 @@ import type { ActiveRun, TraceEvent } from '@shared/trace'
 import { type WorkspaceOpenRequest } from './WorkspacePanel'
 import { createRemoteWorkbench } from '../remote-workbench'
 import type { RightSurfaceAction } from '../right-surface'
-import type { DesktopRemoteContext, DesktopRemoteHistory, DesktopRemoteIntent, DesktopRemoteRunStatus, DesktopRemoteLiveRun, RemoteProviderRef } from '@shared/desktop-remote'
+import type { DesktopRemoteContext, DesktopRemoteIntent, DesktopRemoteRunStatus, DesktopRemoteLiveRun, RemoteProviderRef } from '@shared/desktop-remote'
+import type { RemoteHistoryEvidence } from '../remote-project-history'
 import type { WorkspaceStartSelection } from '@shared/workspace-selection'
 import type { Turn } from '../format'
 import { updateComposerDraft, type ComposerDraft, type ComposerDraftAttachment } from '../composer-drafts'
@@ -34,7 +35,7 @@ import { errorText, remoteDraftKey } from './RemoteChatShared'
 
 const EMPTY_DRAFT_ATTACHMENTS: ComposerDraftAttachment[] = []
 
-export function useRemoteChatFoundation({ connectionId, cwd, session, preparedHistory, draftStore, queueStore, surface }: Pick<RemoteChatProps, 'connectionId' | 'cwd' | 'session' | 'preparedHistory' | 'draftStore' | 'queueStore' | 'surface'>) {
+export function useRemoteChatFoundation({ connectionId, cwd, project, session, preparedHistory, draftStore, queueStore, surface }: Pick<RemoteChatProps, 'connectionId' | 'cwd' | 'project' | 'session' | 'preparedHistory' | 'draftStore' | 'queueStore' | 'surface'>) {
   const api = bridge()
   const workbench = useMemo(() => createRemoteWorkbench(api, connectionId, cwd), [api, connectionId, cwd])
   useEffect(() => () => workbench.dispose(), [workbench])
@@ -51,7 +52,10 @@ export function useRemoteChatFoundation({ connectionId, cwd, session, preparedHi
   const catalogEntry = useRemoteCatalog(connectionId)
   const catalog = catalogEntry?.catalog
   const catalogReady = catalog !== undefined && !catalogEntry?.stale && !catalogEntry?.error
+  const owner = project?.task ?? project?.snapshot
+  const projectTarget = project?.target
   const [providerSelection, setProviderSelection] = useState(() => {
+    if (owner?.providerId) return desktopProviderKey({ id: owner.providerId, agentProfileId: owner.agentProfileId })
     if (session) return desktopProviderKey({ id: session.providerId, agentProfileId: session.agentProfileId })
     const saved = readRemoteProviderKey(connectionId)
     const first = catalog?.providers.find(item => item.available && desktopProviderKey(item) === saved) ??
@@ -83,14 +87,15 @@ export function useRemoteChatFoundation({ connectionId, cwd, session, preparedHi
   const initializedControlsContext = useRef<string | undefined>(undefined)
   const [turns, setTurns] = useState<Turn[]>(() => preparedHistory?.status === 'ready' ? historyTurns(preparedHistory.history) : [])
   const [selected, setSelected] = useState<TraceEvent | null>(null)
-  const [historyEvidence, setHistoryEvidence] = useState<Pick<DesktopRemoteHistory, 'status' | 'reason' | 'hasOlder' | 'before' | 'snapshot' | 'detailCursor'> | null>(preparedHistory?.status === 'ready' ? preparedHistory.history : null)
+  const [historyEvidence, setHistoryEvidence] = useState<RemoteHistoryEvidence | null>(preparedHistory?.status === 'ready' ? preparedHistory.history : null)
   const [historyLoading, setHistoryLoading] = useState(preparedHistory?.status === 'loading')
   const [historyRevision, setHistoryRevision] = useState(0)
-  const [activeRun, setActiveRun] = useState<ActiveRun | null>(null)
-  const traceViewRef = useRef<RemoteTraceView | null>(null)
-  const showTrace = useCallback((view: RemoteTraceView | null): void => {
-    traceViewRef.current = view
-    setActiveRun(view?.run ?? null)
+  const [live, setLive] = useState<{ run: ActiveRun; ledgerRunId?: string } | null>(null)
+  const activeRun = live?.run ?? null
+  const traceViewRef = useRef<(RemoteTraceView & { ledgerRunId?: string }) | null>(null)
+  const showTrace = useCallback((view: RemoteTraceView | null, ledgerRunId?: string): void => {
+    traceViewRef.current = view ? { ...view, ledgerRunId } : null
+    setLive(view ? { run: view.run, ledgerRunId } : null)
   }, [])
   const [runStatus, setRunStatus] = useState<(DesktopRemoteRunStatus & { runId: string }) | null>(null)
   const [foreignRun, setForeignRun] = useState<DesktopRemoteLiveRun | null>(null)
@@ -119,9 +124,15 @@ export function useRemoteChatFoundation({ connectionId, cwd, session, preparedHi
   const generation = useRef(0)
   const openingLatest = useRef(true)
   const followLatest = useRef(true)
+  const deferredProjectHistory = useRef(false)
+  const flushProjectHistory = useCallback(() => {
+    if (!deferredProjectHistory.current || !followLatest.current) return
+    deferredProjectHistory.current = false
+    setHistoryRevision(current => current + 1)
+  }, [])
   const provider = catalog?.providers.find((item) => desktopProviderKey(item) === providerSelection)
   const providerId = provider?.id ?? ''
-  const context = useMemo<DesktopRemoteContext>(() => ({ cwd, providerId, ...(provider?.agentProfileId ? { agentProfileId: provider.agentProfileId } : {}), ...(sessionId ? { externalSessionId: sessionId } : {}) }), [cwd, provider?.agentProfileId, providerId, sessionId])
+  const context = useMemo<DesktopRemoteContext>(() => ({ cwd, providerId, ...(projectTarget ? { projectChat: projectTarget } : {}), ...(provider?.agentProfileId ? { agentProfileId: provider.agentProfileId } : {}), ...(sessionId ? { externalSessionId: sessionId } : {}) }), [cwd, provider?.agentProfileId, providerId, sessionId, projectTarget])
   const presentedHistoryContext = useRef<DesktopRemoteContext | null>(null)
   const controlContextKey = JSON.stringify([cwd, providerSelection])
   const contextKey = JSON.stringify([providerSelection, sessionId ?? ''])
@@ -164,7 +175,7 @@ export function useRemoteChatFoundation({ connectionId, cwd, session, preparedHi
   const pollRef = useRef<(() => Promise<void>) | undefined>(undefined)
   const adoptingSession = useRef(false)
   const adoptedIntent = useRef<DesktopRemoteIntent | undefined>()
-  const draftKey = remoteDraftKey(connectionId, cwd, sessionId)
+  const draftKey = remoteDraftKey(connectionId, cwd, sessionId, projectTarget)
   const readInput = () => draftStore.getSnapshot().get(draftKey)?.input ?? ''
   const input = useSyncExternalStore(draftStore.subscribe, readInput, readInput)
   const readDraftAttachments = () => draftStore.getSnapshot().get(draftKey)?.attachments ?? EMPTY_DRAFT_ATTACHMENTS
@@ -229,6 +240,7 @@ export function useRemoteChatFoundation({ connectionId, cwd, session, preparedHi
     previousContextKey.current = contextKey
     openingLatest.current = true
     followLatest.current = true
+    deferredProjectHistory.current = false
     contextGeneration.current += 1
     const preserveAdoptedRun = adoptingSession.current
     adoptingSession.current = false
@@ -286,7 +298,7 @@ export function useRemoteChatFoundation({ connectionId, cwd, session, preparedHi
   }, [api, catalogReady, catalog?.providerDiscovery, connected, controlsVisible, connectionId, controlContextKey, cwd, provider?.agentProfileId, provider?.available, provider?.observedAt, provider?.metadataRevision, providerId, providerControlsRevision])
 
 
-  return { api, workbench, fileRequest, setFileRequest, workspaceDirty, setWorkspaceDirty, dispatchSurface, connections, connectionRefreshing, readError, connection, connected, host, catalogEntry, catalog, catalogReady, providerSelection, setProviderSelection, sessionId, setSessionId, controls, setControls, selectedProvider, setSelectedProvider, selectedProviderContextKey, setSelectedProviderContextKey, providerControlsError, setProviderControlsError, providerControlsLoading, setProviderControlsLoading, providerControlsRevision, setProviderControlsRevision, controlsVisible, setControlsVisible, initializedControlsContext, turns, setTurns, selected, setSelected, historyEvidence, setHistoryEvidence, historyLoading, setHistoryLoading, historyRevision, setHistoryRevision, activeRun, setActiveRun, traceViewRef, showTrace, runStatus, setRunStatus, foreignRun, setForeignRun, foreignRunRef, intents, setIntents, status, setStatus, error, setError, pollError, setPollError, pollFresh, setPollFresh, historyError, setHistoryError, historyOlderLoading, setHistoryOlderLoading, submitting, setSubmitting, pendingWorktree, pendingWorktreeRef, setPendingWorktree, connecting, setConnecting, resolvingIntentId, setResolvingIntentId, unknownReceiptError, setUnknownReceiptError, generation, openingLatest, followLatest, provider, providerId, context, presentedHistoryContext, preparedHistoryContext, controlContextKey, contextKey, catalogSession, sessionActive, traceDelta, previousContextKey, contextGeneration, pollSequence, pollInFlight, pollRef, adoptingSession, adoptedIntent, draftKey, input, draftAttachments, releaseAttachments, updateDraft, queueKey, queue, editingMessageId, setEditingMessageId, movedMessageId, setMovedMessageId, slashCmds, setSlashCmds, slashReason, setSlashReason, slashLoading, setSlashLoading, slashRevision, setSlashRevision, slashSel, setSlashSel, slashHidden, setSlashHidden, submissionInFlight, slashOpen }
+  return { api, project, owner, workbench, fileRequest, setFileRequest, workspaceDirty, setWorkspaceDirty, dispatchSurface, connections, connectionRefreshing, readError, connection, connected, host, catalogEntry, catalog, catalogReady, providerSelection, setProviderSelection, sessionId, setSessionId, controls, setControls, selectedProvider, setSelectedProvider, selectedProviderContextKey, setSelectedProviderContextKey, providerControlsError, setProviderControlsError, providerControlsLoading, setProviderControlsLoading, providerControlsRevision, setProviderControlsRevision, controlsVisible, setControlsVisible, initializedControlsContext, turns, setTurns, selected, setSelected, historyEvidence, setHistoryEvidence, historyLoading, setHistoryLoading, historyRevision, setHistoryRevision, activeRun, traceLedgerRunId: live?.ledgerRunId, traceViewRef, showTrace, runStatus, setRunStatus, foreignRun, setForeignRun, foreignRunRef, intents, setIntents, status, setStatus, error, setError, pollError, setPollError, pollFresh, setPollFresh, historyError, setHistoryError, historyOlderLoading, setHistoryOlderLoading, submitting, setSubmitting, pendingWorktree, pendingWorktreeRef, setPendingWorktree, connecting, setConnecting, resolvingIntentId, setResolvingIntentId, unknownReceiptError, setUnknownReceiptError, generation, openingLatest, followLatest, deferredProjectHistory, flushProjectHistory, provider, providerId, context, presentedHistoryContext, preparedHistoryContext, controlContextKey, contextKey, catalogSession, sessionActive, traceDelta, previousContextKey, contextGeneration, pollSequence, pollInFlight, pollRef, adoptingSession, adoptedIntent, draftKey, input, draftAttachments, releaseAttachments, updateDraft, queueKey, queue, editingMessageId, setEditingMessageId, movedMessageId, setMovedMessageId, slashCmds, setSlashCmds, slashReason, setSlashReason, slashLoading, setSlashLoading, slashRevision, setSlashRevision, slashSel, setSlashSel, slashHidden, setSlashHidden, submissionInFlight, slashOpen }
 }
 
 export type FoundationState = ReturnType<typeof useRemoteChatFoundation>

@@ -280,7 +280,9 @@ struct ToolPanelView: View {
             .background(Palette.warn.opacity(0.12), in: Capsule())
         }
       }
-      Text(ConnectionCopy.analyticsCostNote).font(.system(size: 11)).foregroundStyle(Palette.dim2)
+      if let note = ConnectionCopy.analyticsCostNote(analytics.totals) {
+        Text(note).font(.system(size: 11)).foregroundStyle(Palette.dim2)
+      }
       Text("\(analytics.fromDay) – \(analytics.toDay) · \(analytics.totals.turns) 轮")
         .font(.system(size: 11)).foregroundStyle(Palette.dim2)
     }
@@ -289,16 +291,18 @@ struct ToolPanelView: View {
   }
 
   private func tokenGrid(_ totals: G0Transport.ToolPanelPayload.Totals) -> some View {
-    let values: [(String, Double?, Int)] = [
-      ("输入", totals.inputTokens, totals.tokenKnownRows),
-      ("输出", totals.outputTokens, totals.tokenKnownRows),
-      ("缓存读", totals.cacheReadTokens, totals.tokenKnownRows),
-      ("缓存写", totals.cacheWriteTokens, totals.tokenKnownRows),
-      ("推理", totals.reasoningTokens, totals.tokenKnownRows)
+    let values: [(String, Double?)] = [
+      ("输入", totals.inputTokens),
+      ("输出", totals.outputTokens),
+      ("缓存读", totals.cacheReadTokens),
+      ("缓存写", totals.cacheWriteTokens),
+      ("推理", totals.reasoningTokens)
     ]
     return VStack(alignment: .leading, spacing: 8) {
-      Text(ConnectionCopy.analyticsTokenCoverage).font(.system(size: 11, weight: .bold)).tracking(0.6)
+      Text(ConnectionCopy.analyticsTokenUsage).font(.system(size: 11, weight: .bold)).tracking(0.6)
         .foregroundStyle(Palette.dim)
+      Text(ConnectionCopy.analyticsTokenCoverage(totals.tokenKnownRows))
+        .font(.system(size: 12)).foregroundStyle(Palette.dim2)
       ForEach(Array(values.enumerated()), id: \.offset) { _, item in
         HStack {
           Text(item.0).font(.system(size: 13)).foregroundStyle(Palette.fg)
@@ -309,10 +313,17 @@ struct ToolPanelView: View {
             Text(ConnectionCopy.hostEvidenceMissing(item.0 + " Token"))
               .font(.system(size: 12)).foregroundStyle(Palette.dim2)
           }
-          Text("\(totals.tokenKnownRows)/\(totals.turns)")
-            .font(.system(size: 10)).foregroundStyle(Palette.dim2)
-            .lineLimit(1).minimumScaleFactor(0.8).frame(width: 64, alignment: .trailing)
         }
+      }
+    }
+  }
+
+  private func modelHeading(_ row: G0Transport.ToolPanelPayload.ModelRow) -> some View {
+    let labels = ConnectionCopy.analyticsModelLabels(row)
+    return VStack(alignment: .leading, spacing: 2) {
+      Text(labels.title).font(.system(size: 12)).foregroundStyle(Palette.fg).lineLimit(1)
+      if let detail = labels.detail {
+        Text(detail).font(.system(size: 10)).foregroundStyle(Palette.dim2).fixedSize(horizontal: false, vertical: true)
       }
     }
   }
@@ -324,8 +335,7 @@ struct ToolPanelView: View {
           .foregroundStyle(Palette.dim)
         ForEach(Array(analytics.byModel.enumerated()), id: \.offset) { _, row in
           HStack(spacing: 8) {
-            Text(modelLabel(row)).font(.system(size: 12)).foregroundStyle(Palette.fg).lineLimit(1)
-              .frame(width: 110, alignment: .leading)
+            modelHeading(row).frame(width: 124, alignment: .leading)
             GeometryReader { geo in
               if let cost = row.costUsd, cost > 0 {
                 RoundedRectangle(cornerRadius: 3)
@@ -333,7 +343,7 @@ struct ToolPanelView: View {
                   .frame(width: max(2, geo.size.width * (cost / maxCost)))
               }
             }.frame(height: 8).accessibilityHidden(true)
-            costText(row.costUsd)
+            costText(row.costUsd, approximate: row.approximate == true)
           }
         }
       }
@@ -343,11 +353,19 @@ struct ToolPanelView: View {
   @ViewBuilder private func byProvider(_ analytics: G0Transport.ToolPanelPayload.Analytics) -> some View {
     if !analytics.byProvider.isEmpty {
       VStack(alignment: .leading, spacing: 6) {
-        Text(ConnectionCopy.analyticsByProvider).font(.system(size: 11, weight: .bold)).tracking(0.6)
+        Text(ConnectionCopy.analyticsByProvider(analytics))
+          .font(.system(size: 11, weight: .bold)).tracking(0.6)
           .foregroundStyle(Palette.dim)
-        ForEach(analytics.byProvider, id: \.provider) { row in
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityAddTraits(.isHeader)
+        ForEach(analytics.byProvider, id: \.identityKey) { row in
           HStack {
-            Text(ConnectionCopy.providerLabel(row.provider)).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.fg)
+            VStack(alignment: .leading, spacing: 2) {
+              Text(ConnectionCopy.providerLabel(row.provider)).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.fg)
+              if let identity = rowIdentity(provider: row.provider, agent: row.agent, gateway: row.gateway) {
+                Text(identity).font(.system(size: 10)).foregroundStyle(Palette.dim2).lineLimit(1)
+              }
+            }
             Spacer()
             Text("\(row.turns) 轮").font(.system(size: 11)).foregroundStyle(Palette.dim2)
             costText(row.costUsd)
@@ -355,6 +373,13 @@ struct ToolPanelView: View {
         }
       }
     }
+  }
+
+  private func rowIdentity(provider: String, agent: String?, gateway: String?) -> String? {
+    var parts: [String] = []
+    if let agent = agent, agent != provider { parts.append(ConnectionCopy.providerLabel(agent)) }
+    if let gateway = gateway, gateway != provider, gateway != agent { parts.append(gateway) }
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
   }
 
   @ViewBuilder private func dailyChart(_ analytics: G0Transport.ToolPanelPayload.Analytics) -> some View {
@@ -398,14 +423,10 @@ struct ToolPanelView: View {
           .foregroundStyle(Palette.dim)
         ForEach(Array(analytics.byModel.enumerated()), id: \.offset) { _, row in
           HStack(spacing: 6) {
-            Text(modelLabel(row)).font(.system(size: 12)).foregroundStyle(Palette.fg)
-              .lineLimit(1)
-            if row.approximate == true {
-              Text(ConnectionCopy.analyticsApprox).font(.system(size: 10)).foregroundStyle(Palette.dim2)
-            }
+            modelHeading(row)
             Spacer(minLength: 4)
             Text("\(row.turns) 轮").font(.system(size: 10)).foregroundStyle(Palette.dim2)
-            costText(row.costUsd)
+            costText(row.costUsd, approximate: row.approximate == true)
           }
         }
         if analytics.byModelTruncated {
@@ -506,23 +527,23 @@ struct ToolPanelView: View {
     .accessibilityElement(children: .combine)
   }
 
-  // Mac rows are `provider ＋ model`; qoder's credits belong to the provider.
-  private func modelLabel(_ row: G0Transport.ToolPanelPayload.ModelRow) -> String {
-    row.provider == "qoder" ? ConnectionCopy.providerLabel("qoder") : (row.model ?? ConnectionCopy.unattributed)
-  }
-
   // A positive cost below a cent is not zero; the Mac prints `<$0.01` and so do we.
   private static func usd(_ value: Double) -> String {
     if value > 0 && value < 0.01 { return "<$0.01" }
     return usdFormatter.string(from: NSNumber(value: value)) ?? ""
   }
 
-  private func costText(_ costUsd: Double?) -> some View {
-    Text(costUsd.map(Self.usd) ?? ConnectionCopy.hostEvidenceMissing(ConnectionCopy.analyticsCost))
-      .font(.system(size: 11))
-      .foregroundStyle(costUsd == nil ? Palette.dim2 : Palette.dim)
-      .multilineTextAlignment(.trailing)
-      .frame(minWidth: 84, alignment: .trailing)
+  private func costText(_ costUsd: Double?, approximate: Bool = false) -> some View {
+    HStack(spacing: 3) {
+      if approximate {
+        Text(ConnectionCopy.analyticsApprox).font(.system(size: 10)).foregroundStyle(Palette.dim2)
+      }
+      Text(costUsd.map(Self.usd) ?? ConnectionCopy.hostEvidenceMissing(ConnectionCopy.analyticsCost))
+        .font(.system(size: 11))
+        .foregroundStyle(costUsd == nil ? Palette.dim2 : Palette.dim)
+        .multilineTextAlignment(.trailing)
+    }
+    .frame(minWidth: 84, alignment: .trailing)
   }
 
   private static let usdFormatter: NumberFormatter = {

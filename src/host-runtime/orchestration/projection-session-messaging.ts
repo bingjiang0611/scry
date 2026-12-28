@@ -71,9 +71,14 @@ export function applySessionMessageProjection(db: Database.Database, event: Orch
     }
 
     case 'session_message.grant_revoked': {
+      const automatic = p.automatic === true
+      const source = automatic ? 'automatic' : 'explicit'
       db.prepare(
-        'UPDATE orch_p_session_message_grant SET revoked_at=?, block_requests=? WHERE grant_id=? AND revoked_at IS NULL'
-      ).run(Number(p.revokedAt ?? event.at), p.automatic ? 0 : 1, String(p.grantId))
+        `UPDATE orch_p_session_message_grant
+            SET revoked_at=?, block_requests=?, revocation_source=?
+          WHERE grant_id=?
+            AND (revoked_at IS NULL OR (revocation_source IS NOT 'explicit' AND ?='explicit'))`
+      ).run(Number(p.revokedAt ?? event.at), automatic ? 0 : 1, source, String(p.grantId), source)
       return true
     }
 

@@ -2,14 +2,14 @@
 
 勿手改。路由变更后运行 `node scripts/daemon-ipc-matrix.mjs --write`，由 `scripts/daemon-ipc-matrix.test.ts` 校验。
 
-- 生产特权 IPC channel：237 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
-- main 95，split 8，forward 23，new-op 111
+- 生产特权 IPC channel：243 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
+- main 97，split 8，forward 23，new-op 115
 - 新增 op 的请求、响应、授权与调用方范围见 [P3-ipc-ops](P3-ipc-ops.md)；设计正文见 [P3 §13](P3-batch4-design.md)
-- 统一对话（`conversation:*`，共 20 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
-- 桌面远程客户端（`desktopRemote:*`，共 35 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
+- 统一对话（`conversation:*`，共 21 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
+- 桌面远程客户端（`desktopRemote:*`，共 37 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
 - 工作台行（`desktopWorkbench` 转发的 workspace / sourceControl，与 App 终端 op `terminal`，共 31 行）见 [P3-ipc-matrix-workbench](P3-ipc-matrix-workbench.md)
 - 跨会话消息（`sessionMessaging:*`，共 5 行）见 [P3-ipc-matrix-session-messaging](P3-ipc-matrix-session-messaging.md)
-- 工作区文件与选择（`workspace:*` / `workspaceSelection:*`，共 11 行）见 [P3-ipc-matrix-workspace](P3-ipc-matrix-workspace.md)
+- 工作区文件、项目与选择（共 22 行）见 [P3-ipc-matrix-workspace](P3-ipc-matrix-workspace.md)
 
 ## 判定规则
 
@@ -37,9 +37,8 @@
 | `agent:billingState` | new-op | `billing:billingState` | analytics | — | 计费账本在 daemon 持有的 scry.db 里 |
 | `agent:cancelMcpSnapshot` | new-op | `mcp:cancelMcpSnapshot` | providers | — | 实时检测在 daemon 进程内登记，取消必须到同一进程；走 control lane，不排在被取消的 long 请求之后 |
 | `agent:catalogHealth` | new-op | `sessionStore:catalogHealth` | navigation | — | 会话账本在 daemon |
-| `agent:chooseFolder` | split | `workspaceSelection:chooseFolder` | navigation | main: 原生目录选择框与窗口的当前工作区（同 agent:setCwd）留在 main；daemon 只收选择框给出的路径，校验 canonical 目录并 rememberProject，App 在 daemon 回答后再选中该目录 | 选择框与持久化分开 |
 | `agent:clipboardImage` | main | `—` | — | — | 剪贴板 |
-| `agent:continueAfterRestart` | new-op | `restartNote:continueAfterRestart` | controls | — | C4 显式继续由宿主提交并驱动派发；提示只能被消耗一次 |
+| `agent:continueAfterRestart` | new-op | `restartNote:continueAfterRestart` | controls | — | 显式继续时由宿主重验授权，受理后提示只能消费一次 |
 | `agent:deleteArchivedSessions` | new-op | `sessionPurge:deleteArchivedSessions` | navigation | — | 批量删除要重放既有 preview/指纹语义 |
 | `agent:deleteSession` | new-op | `sessionLifecycle:deleteSession` | navigation | — | App 语义：空 cwd 会话、确认后可删未存档会话、确认框在 App；设备的 sessionAction/sessionDelete 规则不同，不复用 |
 | `agent:detect` | new-op | `providerCatalog:detect` | providers | — | 本机要安装路径、版本与兼容判定；远程设备的 providers 元数据不变 |
@@ -59,7 +58,6 @@
 | `agent:invalidateProviderContext` | new-op | `providerContext:invalidateProviderContext` | providers | — | Provider 运行时在 daemon |
 | `agent:listArchivedSessions` | new-op | `sessionStore:listArchivedSessions` | navigation | — | 会话账本在 daemon |
 | `agent:listCommands` | new-op | `providerCommands:listCommands` | providers | — | 设备 op commands 丢掉 CapabilityEnvelope（unavailable 会变成空列表）；本机要完整 envelope |
-| `agent:listProjects` | new-op | `projectStore:listProjects` | navigation | — | 项目目录需单一写者 |
 | `agent:listSessions` | new-op | `sessionStore:listSessions` | navigation | — | 本机拿 App 自己的完整会话目录；远程设备的 sessionsPage 投影不变 |
 | `agent:listSkills` | new-op | `skills:listSkills` | providers | — | daemon 才能读 Provider 的 skill 目录 |
 | `agent:llmPerformanceHistory` | new-op | `llmPerformance:llmPerformanceHistory` | analytics | — | usage JSONL 与 run 状态由 daemon 写 |
@@ -72,24 +70,18 @@
 | `agent:providerDescriptors` | new-op | `providerCatalog:providerDescriptors` | providers | — | 本机要完整 descriptors（含 controls 与默认模型） |
 | `agent:quotas` | new-op | `usage:quotas` | analytics | — | 本机后台服务按各 Agent 的登录身份读取额度，不接受渲染端提供的路径或凭据；可选 providerId 只按白名单筛选要读的 Agent |
 | `agent:reauthenticateMcp` | new-op | `mcp:reauthenticateMcp` | providers | — | MCP 与 trust gate 都在 daemon；Provider 认证队列也在 daemon，App 不能在自己进程里另行认证 |
-| `agent:recentFolders` | split | `projectStore:recentFolders` | navigation | main: 窗口只渲染；列表来自 daemon 的授权输入，main 不打开该 store | 授权输入单一写者 |
 | `agent:recorderContentPage` | new-op | `recorderContent:recorderContentPage` | evidence | — | recorder 记录写在工作区里，由 daemon 读 |
 | `agent:releaseQueuedRun` | new-op | `checkpoints:releaseQueuedRun` | controls | — | D1 挂起的队列只能由宿主放行；是否可放行由权威判定 |
 | `agent:removePiProfile` | new-op | `piProfile:removePiProfile` | providers | — | Provider 配置随 adapter 一起迁移 |
-| `agent:removeProject` | new-op | `projectStore:removeProject` | navigation | — | 设备也读项目目录，必须单一写者 |
 | `agent:removeQueuedRun` | new-op | `hostQueue:removeQueuedRun` | controls | — | D1 删除队列条目是宿主的写：设备 stop 只认台账里的 run，排队条目会被当成没在跑 |
-| `agent:removeRecentFolder` | split | `projectStore:removeRecentFolder` | navigation | main: 窗口只发请求；删除由 daemon 执行并回新的最近目录列表 | 授权输入单一写者 |
-| `agent:renameProject` | new-op | `projectStore:renameProject` | navigation | — | 设备也读项目目录，必须单一写者 |
 | `agent:renameSession` | new-op | `sessionLifecycle:renameSession` | navigation | — | App 语义：空 cwd 会话、确认后可删未存档会话、确认框在 App；设备的 sessionAction/sessionDelete 规则不同，不复用 |
 | `agent:reorderQueuedRun` | new-op | `hostQueue:reorderQueuedRun` | controls | — | D1 队列在宿主：调序是一次带 receipt 的宿主写入，App 不能只改本地列表 |
-| `agent:restartNote` | new-op | `restartNote:restartNote` | navigation | — | C4 重启提示存在宿主：App 只问有没有待续做的后台任务 |
+| `agent:restartNote` | new-op | `restartNote:restartNote` | navigation | — | 宿主分别确认是否还有后台任务提示，以及能否按原授权继续 |
 | `agent:revealProject` | main | `—` | — | — | 原生 showItemInFolder |
 | `agent:rewindRun` | new-op | `checkpoints:rewindRun` | controls | — | G6 倒回对话会作废这一轮及之后的运行，只能由持有投影与交接游标的宿主执行 |
 | `agent:rollbackRun` | new-op | `checkpoints:rollbackRun` | controls | — | D5 倒回会改工作树，只能由持有 git 与检查点的宿主执行 |
 | `agent:runCheckpoint` | new-op | `checkpoints:runCheckpoint` | controls | — | D5 有没有可倒回的检查点由宿主回答；App 不能再靠猜，宿主拒绝时才给原因 |
 | `agent:runControls` | new-op | `providerCatalog:runControls` | providers | — | 本机按用户权限模式取 run controls；远程设备受 SCRY_REMOTE_PERMISSION_MODE 约束的路径不变 |
-| `agent:setCwd` | split | `workspaceSelection:setCwd` | navigation | main: 窗口选择留在 main，按发出顺序生效；daemon 按自己的已知项目校验目录、回 canonical 路径，不落盘 | 窗口选择与已知项目授权分开 |
-| `agent:setProjectPinned` | new-op | `projectStore:setProjectPinned` | navigation | — | 设备也读项目目录，必须单一写者 |
 | `agent:setSessionArchived` | new-op | `sessionLifecycle:setSessionArchived` | navigation | — | App 语义：空 cwd 会话、确认后可删未存档会话、确认框在 App；设备的 sessionAction/sessionDelete 规则不同，不复用 |
 | `agent:setSessionPinned` | new-op | `sessionLifecycle:setSessionPinned` | navigation | — | App 语义：空 cwd 会话、确认后可删未存档会话、确认框在 App；设备的 sessionAction/sessionDelete 规则不同，不复用 |
 | `agent:start` | forward | `submit` | — | 不同：远程用 SCRY_REMOTE_PERMISSION_MODE、走 resolveRemoteProjectDirectory、detail 字段更少；本机用用户权限模式（含 full_access）并允许空 cwd 会话。按 grant scope 选策略，两者都不缩水 | 既有 submit（带 intentId） |

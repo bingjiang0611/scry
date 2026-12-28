@@ -1,6 +1,7 @@
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import type { ActiveRun } from '../../shared/trace'
-import { isCommandId, type AgentQuestionResponse, type AgentStartRequest } from '../../shared/runtime'
+import { isCommandId } from '../../shared/runtime-input'
+import type { AgentQuestionResponse, AgentStartRequest } from '../../shared/runtime-types'
 import type { RunRegistry } from '../run-registry'
 import type { RunTraceRouter } from '../run-trace-router'
 import { unreadSessionsAnswerWhenKnown, type DockBadgeState } from '../dock-badge'

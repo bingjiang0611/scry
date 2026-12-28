@@ -143,6 +143,9 @@ describe('InnerMtlsHost lane framing and targets', () => {
     const submit = { op: 'submit', intentId, detail: routing({ prompt: 'check once' }) }
     const status = { op: 'intentStatusAtLog', intentId }
     await expect(relay(status)).resolves.toEqual({ error: 'unknown_intent' })
+    // A gateway without a cached receipt must still check the execution host.
+    expect(lookups).toHaveLength(1)
+    expect(submissions).toEqual([])
     await expect(relay(submit)).resolves.toMatchObject({ error: 'target_delivery_unknown' })
     expect(start).not.toHaveBeenCalled()
     await client.dispose()
@@ -154,9 +157,9 @@ describe('InnerMtlsHost lane framing and targets', () => {
     expect(receipt).toMatchObject({ status: 'unknown', origin: { phoneIntentId: intentId } })
     const downstream = receipt.intentId
     expect(downstream).not.toBe(intentId)
-    expect(lookups).toEqual([downstream])
-    await expect(relay(status)).resolves.toEqual({ error: 'unknown_receipts_pending' })
     expect(lookups).toEqual([downstream, downstream])
+    await expect(relay(status)).resolves.toEqual({ error: 'unknown_receipts_pending' })
+    expect(lookups).toEqual([downstream, downstream, downstream])
     await expect(relay({ ...status, knownLogId: 'other-log' })).resolves.toEqual({ error: 'orchestration_log_changed' })
     await expect(relay({ op: 'resolveIntent', intentId: downstream })).resolves.toEqual({ error: 'invalid_target_request' })
     await expect(relay({ ...submit, intentId: randomUUID() })).resolves.toEqual({ error: 'unknown_receipts_pending' })

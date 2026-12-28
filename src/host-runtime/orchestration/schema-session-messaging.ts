@@ -45,3 +45,46 @@ export const ORCH_DDL_V25: readonly string[] = [
   'ALTER TABLE orch_p_session_message_grant ADD COLUMN block_requests INTEGER NOT NULL DEFAULT 0',
   'UPDATE orch_p_session_message_grant SET block_requests=1 WHERE revoked_at IS NOT NULL'
 ]
+
+/**
+ * F51: `block_requests` is mutable (a messaging toggle resets it) and V25 set it on every revoked
+ * row, so it cannot prove why a grant was revoked. The event log is the only evidence, and
+ * delegation checks need that reason to survive retention and restart: only a revocation whose
+ * events prove automatic (with no explicit proof) is stored as automatic; any explicit proof is
+ * explicit; a revoked row whose evidence did not survive stays unknown and fails closed.
+ * A malformed payload or one without a readable grant id proves nothing about any grant: the read
+ * is guarded so it neither aborts the migration nor poisons the correlated proof checks.
+ */
+export const ORCH_DDL_V30: readonly string[] = [
+  'ALTER TABLE orch_p_session_message_grant ADD COLUMN revocation_source TEXT',
+  `UPDATE orch_p_session_message_grant
+      SET revocation_source = 'automatic'
+    WHERE revoked_at IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM orch_event
+         WHERE type = 'session_message.grant_revoked'
+           AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.grantId') END
+             = orch_p_session_message_grant.grant_id
+           AND COALESCE(CASE WHEN json_valid(payload) THEN json_extract(payload, '$.automatic') END, 0) = 1
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM orch_event
+         WHERE type = 'session_message.grant_revoked'
+           AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.grantId') END
+             = orch_p_session_message_grant.grant_id
+           AND COALESCE(CASE WHEN json_valid(payload) THEN json_extract(payload, '$.automatic') END, 0) <> 1
+      )`,
+  `UPDATE orch_p_session_message_grant
+      SET revocation_source = 'explicit'
+    WHERE revoked_at IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM orch_event
+         WHERE type = 'session_message.grant_revoked'
+           AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.grantId') END
+             = orch_p_session_message_grant.grant_id
+           AND COALESCE(CASE WHEN json_valid(payload) THEN json_extract(payload, '$.automatic') END, 0) <> 1
+      )`,
+  `UPDATE orch_p_session_message_grant
+      SET revocation_source = 'unknown'
+    WHERE revoked_at IS NOT NULL AND revocation_source IS NULL`
+]

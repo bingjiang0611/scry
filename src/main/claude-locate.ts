@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { ProviderHealth } from '../shared/provider.js'
+import type { PiAgentProfile } from './pi-agent-profiles'
 import { isExperimentalProviderEnabled } from '../shared/experimental-providers.js'
 import { CODEX_APP_BIN, selectClaudeBinCandidate, selectCodexBinCandidate, selectQoderBinCandidate } from './agent-cli-selection'
 import { resolveCommandOnPath } from './command-path'
@@ -68,7 +69,7 @@ function fastAgentPath(id: string, bin: string): string | undefined {
   // Pi launchers are commonly installed by nvm or under ~/.local/bin. Finder/Dock apps
   // inherit launchd's minimal PATH, so process PATH alone disagrees with the full async
   // detector and can advertise pi:rotom in the UI but fail to resolve it when sending.
-  if (id === 'pi:default' || id === 'pi:rotom') return onProcessPath || which(bin)
+  if (id === 'pi:default' || id === 'pi:rotom' || id === 'rotom:default') return onProcessPath || which(bin)
   return onProcessPath
 }
 
@@ -149,24 +150,18 @@ export async function probeCliVersion(
   }
 }
 
-async function agentVersionAsync(
-  id: string,
-  path: string,
-  env?: NodeJS.ProcessEnv
-): Promise<AgentVersionProbe> {
+async function agentVersionAsync(id: string, path: string): Promise<AgentVersionProbe> {
   if (id === 'codex') {
     const bundled = await appBundleVersionAsync(path)
     if (bundled) return { version: bundled, health: { state: 'ready', transport: 'App bundle', lastOkAt: Date.now() } }
   }
-  return probeCliVersion(
-    path,
-    id === 'qoder' ? ['-v'] : ['--version'],
-    id.startsWith('pi:') ? { env, timeout: PI_VERSION_PROBE_TIMEOUT_MS } : env ? { env } : {}
-  )
+  return probeCliVersion(path, id === 'qoder' ? ['-v'] : ['--version'])
 }
 
 export interface DetectedAgent {
   id: string
+  /** Exact local registration key for the explicit remove action. Absent for PATH entries. */
+  registrationId?: string
   name: string
   bin: string
   path: string
@@ -182,7 +177,7 @@ const KNOWN_AGENTS: Array<{ id: string; name: string; bin: string }> = [
   { id: 'qoder', name: 'Qoder', bin: 'qodercli' },
   { id: 'opencode', name: 'OpenCode', bin: 'opencode' },
   { id: 'pi:default', name: 'Pi', bin: 'pi' },
-  { id: 'pi:rotom', name: 'Pi · Rotom', bin: 'rotom' },
+  { id: 'rotom:default', name: 'Rotom', bin: 'rotom' },
   { id: 'antigravity', name: 'Antigravity', bin: 'agy' }
 ]
 
@@ -228,11 +223,8 @@ async function resolveCodexBinAsync(): Promise<string | undefined> {
 }
 
 export async function detectAgents(options: {
-  versionProbeEnv?: (
-    agent: { id: string; name: string; bin: string },
-    path: string
-  ) => NodeJS.ProcessEnv | undefined | Promise<NodeJS.ProcessEnv | undefined>
-} = {}): Promise<DetectedAgent[]> {
+  probePiVersion: (profile: PiAgentProfile) => Promise<AgentVersionProbe & { path: string }>
+}): Promise<DetectedAgent[]> {
   const found = await Promise.all(
     activeKnownAgents().map(async (a): Promise<DetectedAgent | null> => {
       const path =
@@ -245,8 +237,11 @@ export async function detectAgents(options: {
               ? await resolveCodexBinAsync()
               : await whichAsync(a.bin))
       if (!path) return null
-      const env = await options.versionProbeEnv?.(a, path)
-      const probe = await agentVersionAsync(a.id, path, env)
+      if (a.id.startsWith('pi:') || a.id.startsWith('rotom:')) {
+        const probe = await options.probePiVersion({ id: a.id, label: a.name, executable: path })
+        return { ...a, ...probe }
+      }
+      const probe = await agentVersionAsync(a.id, path)
       return { ...a, path, version: probe.version, health: probe.health }
     })
   )

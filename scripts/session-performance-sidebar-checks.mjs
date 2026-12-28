@@ -62,9 +62,9 @@ export async function exerciseSidebarPerformance({ webContents, pointer, read, w
   if (!await read(`document.querySelector('.sb-sess-row:nth-child(6) .sb-sesstime').textContent === document.querySelector('.session-hover-age').textContent`)) throw new Error('Memoized row age disagrees with its tooltip after idle time')
   await read(`(() => { Date.now = globalThis.originalDateNow; delete globalThis.originalDateNow; })()`)
   // Collapsing the project unmounts the owner. Reopening must not resurrect its card.
-  await click('.sb-proj-head')
+  await click('.sb-proj-toggle')
   await wait(`document.querySelector('.sb-sess') == null && document.querySelector('.session-hover-card') == null`)
-  await click('.sb-proj-head')
+  await click('.sb-proj-toggle')
   await wait(`document.querySelectorAll('.sb-sess').length === 277`)
   await read(`document.querySelector('.sb-sess-row:nth-child(7) .sb-sess').focus()`)
   await wait(`document.querySelector('.session-hover-heading strong')?.textContent === 'Question 6' && document.querySelectorAll('.session-hover-card').length === 1`)

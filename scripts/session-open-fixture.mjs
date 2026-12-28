@@ -1,18 +1,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { join } from 'node:path'
 
 export let startupProbe = { phase: 'not-started', attempts: 0 }
 
-export async function freePort() {
-  const server = createServer()
-  await new Promise((resolveReady, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolveReady))
-  const { port } = server.address()
-  await new Promise(resolveClose => server.close(resolveClose))
-  return port
-}
+export { freePort } from './electron-debug-port.mjs'
 
 export async function connect(port) {
   const deadline = Date.now() + 30_000

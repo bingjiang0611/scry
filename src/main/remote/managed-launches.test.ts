@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentStartRequest } from '../../shared/runtime'
 import type { ManagedConversationStart } from '../conversation-service-deps'
-import { ManagedLaunches, MAX_PENDING_LAUNCHES, abandonRefusedLaunch, conversationIntentId } from './managed-launches'
+import { ManagedLaunches, MAX_PENDING_LAUNCHES, abandonRefusedLaunch, claimConversationLaunch, conversationIntentId, conversationRoutingDetail } from './managed-launches'
+import { parseRouting } from './host-controller-routing'
+import { parseConversationTarget } from '../conversation-request'
 
 const request: AgentStartRequest = { prompt: 'hello', providerId: 'claude', cwd: '/w', attachments: [] }
 const managed = (runId: string) => ({ conversationId: 'c1', runId } as unknown as ManagedConversationStart)
@@ -59,6 +61,73 @@ describe('managed conversation launches', () => {
       void launches.start(request, managed(`busy-${index}`), () => ({ runId: `ledger-${index}` })).catch(() => undefined)
     }
     await expect(launches.start(request, managed('one-more'), () => ({ runId: 'x' }))).rejects.toThrow('conversation_start_busy')
+  })
+
+  it('claims a launch only when every recorded target field matches the prepared request', () => {
+    const target: AgentStartRequest = {
+      prompt: 'hello', providerId: 'rotom', agentProfileId: 'rotom:default', cwd: '/w', attachments: [],
+      model: { id: 'model-1', providerId: 'upstream' }, effort: 'high', permissionMode: 'full_access', runtimeProvider: 'pi_rpc'
+    }
+    const marker = { conversationId: 'c1', runId: 'run-1' }
+    const routing = parseRouting(conversationRoutingDetail(target, marker), 'local')
+    expect(routing).toMatchObject({
+      modelId: 'model-1', modelProviderId: 'upstream', effort: 'high', permissionMode: 'full_access', runtimeProvider: 'pi_rpc'
+    })
+    const launch = (request: AgentStartRequest) => ({
+      request,
+      managedConversation: marker as unknown as ManagedConversationStart,
+      started: vi.fn(),
+      failed: vi.fn()
+    })
+    const matching = launch(target)
+    expect(claimConversationLaunch(() => matching, routing)).toBe(matching)
+    expect(matching.failed).not.toHaveBeenCalled()
+
+    const mismatches: Array<[string, Partial<AgentStartRequest>]> = [
+      ['modelId', { model: { id: 'other-model', providerId: 'upstream' } }],
+      ['modelProviderId', { model: { id: 'model-1', providerId: 'other-upstream' } }],
+      ['effort', { effort: 'low' }],
+      ['permissionMode', { permissionMode: 'default' }],
+      ['runtimeProvider', { runtimeProvider: 'claude_sdk' }]
+    ]
+    for (const [field, override] of mismatches) {
+      const mismatched = launch({ ...target, ...override })
+      expect(() => claimConversationLaunch(() => mismatched, routing), field).toThrow('conversation_start_mismatch')
+      expect(mismatched.failed, field).toHaveBeenCalledTimes(1)
+      expect(mismatched.started, field).not.toHaveBeenCalled()
+    }
+  })
+
+  it('round-trips the largest model/effort values conversation validation accepts through routing and claim', () => {
+    const atLimit = {
+      providerId: 'opencode' as const,
+      model: { id: 'm'.repeat(128), providerId: 'u'.repeat(128) },
+      effort: 'e'.repeat(64)
+    }
+    const target = parseConversationTarget(atLimit)
+    const boundary: AgentStartRequest = {
+      prompt: 'hello', cwd: '/w', attachments: [], ...target
+    }
+    const marker = { conversationId: 'c1', runId: 'run-1' }
+    const routing = parseRouting(conversationRoutingDetail(boundary, marker), 'local')
+    expect(routing).toMatchObject({
+      modelId: atLimit.model.id, modelProviderId: atLimit.model.providerId, effort: atLimit.effort
+    })
+    const matching = { request: boundary, managedConversation: marker as unknown as ManagedConversationStart,
+      started: vi.fn(), failed: vi.fn() }
+    expect(claimConversationLaunch(() => matching, routing)).toBe(matching)
+    for (const over of [
+      { model: { ...atLimit.model, id: 'm'.repeat(129) } },
+      { model: { ...atLimit.model, id: 'm'.repeat(240) } },
+      { model: { ...atLimit.model, providerId: 'u'.repeat(129) } },
+      { model: { ...atLimit.model, providerId: 'u'.repeat(240) } },
+      { effort: 'e'.repeat(65) },
+      { effort: 'e'.repeat(240) }
+    ]) {
+      expect(() => parseConversationTarget({ ...atLimit, ...over })).toThrow('统一对话模型或 effort 参数无效')
+      expect(() => parseRouting(conversationRoutingDetail({ ...boundary, ...over }, marker), 'local'))
+        .toThrow(expect.objectContaining({ reason: 'invalid_target' }))
+    }
   })
 
   it('fails the send for a refusal of the App\'s own intent, and ignores a device naming it', async () => {

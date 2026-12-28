@@ -8,7 +8,7 @@ import '../../src/renderer/motion.css'
 // Real React and the production hook/row, with an isolated host bridge. Every restart answer waits
 // for the check to release it, so a press can be observed while it is still in flight. No Provider,
 // workspace, or user data is touched.
-type NoteAnswer = { resolved: boolean; pending: boolean }
+type NoteAnswer = { resolved: boolean; pending: boolean; canContinue?: boolean }
 type PressAnswer = { ok: boolean; reason?: string }
 type Waiter<T> = { sessionId: string; done: boolean; resolve: (value: T) => void }
 

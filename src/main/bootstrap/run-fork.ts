@@ -1,16 +1,17 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { ActiveRun } from '../../shared/trace'
 import type { DesktopRemoteForkSessionRequest } from '../../shared/desktop-remote'
-import type { AgentForkSessionResult } from '../../shared/runtime'
+import type { AgentForkSessionResult, AgentPermissionMode, NormalizedAgentStartRequest, RuntimeProvider } from '../../shared/runtime'
 import type { ConversationServiceDeps } from '../conversation-service'
 import type { NativeSessionScope } from '../conversation-store'
 import type { createAppSessionStore } from '../app-store'
 import { providerOperationKey, type ProviderOperationGate } from '../provider-operation-gate'
 import { verifyForkArchiveBoundary } from '../session-fork'
 import type { ProviderId } from '../../shared/provider'
-import type { NormalizedAgentStartRequest, RuntimeProvider } from '../../shared/runtime'
 import { AgentRuntimeError } from '../run-outcome'
 import type { ProviderRegistry } from '../providers/registry'
-import { readTraceArchiveAsync } from '../transcript-archive'
+import { readTraceArchiveAsync, type TraceArchiveTurn } from '../transcript-archive'
+import { bindRemoteHistoryContext } from '../remote/history-context'
 import { cloneForkArchiveTurns } from './archive'
 import { resolveCodexHookTrust, resolveOpenCodePluginTrust, authorizedMcpExecution, ensureMcpExecutionAuthorized } from './trust'
 import { canRestartInterruptedLocalOnlySession, type ContextAdmission } from '../context-admission'
@@ -20,6 +21,25 @@ type ForkDeps = {
   userDataDir: string
   sessionByContext: Map<string, string>
   sessionAliasesByContext: Map<string, Map<string, string>>
+}
+
+/** Browsing may recover individual turns. A native fork must preserve the complete source. */
+async function readForkSource(args: Parameters<typeof readTraceArchiveAsync>[0]) {
+  const read = async () => {
+    try {
+      return await readTraceArchiveAsync(args, undefined, true)
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'history_profile_unavailable') {
+        throw new Error('来源归档不完整，无法创建分支或编辑最后一轮。请先核对原会话。', { cause: error })
+      }
+      throw error
+    }
+  }
+  const archive = await read()
+  const recheck = async (): Promise<void> => {
+    if (!isDeepStrictEqual(await read(), archive)) throw new Error('来源归档已变化，请重新打开会话后再试')
+  }
+  return { archive, recheck }
 }
 
 export async function applyForkOrRestart(input: {
@@ -34,24 +54,25 @@ export async function applyForkOrRestart(input: {
   expectedSessionId: string | null | undefined
   forkSourceSessionId: string | undefined
   restartSourceSessionId: string | undefined
-  adapter: ReturnType<ProviderRegistry['get']>
+  providerRegistry: ProviderRegistry
   codexHookTrust: Awaited<ReturnType<typeof resolveCodexHookTrust>>
   openCodePluginTrust: Awaited<ReturnType<typeof resolveOpenCodePluginTrust>>
   mcpExecutionSnapshot: Parameters<typeof authorizedMcpExecution>[0]
   contextChangedError: () => AgentRuntimeError
 }, deps: ForkDeps): Promise<string | undefined> {
   let { resume } = input
-  const { request, providerId, agentProfileId, runtimeProvider, cwd, catalogCwd, contextKey, expectedSessionId, forkSourceSessionId, restartSourceSessionId, adapter, codexHookTrust, openCodePluginTrust, mcpExecutionSnapshot, contextChangedError } = input
+  const { request, providerId, agentProfileId, runtimeProvider, cwd, catalogCwd, contextKey, expectedSessionId, forkSourceSessionId, restartSourceSessionId, providerRegistry, codexHookTrust, openCodePluginTrust, mcpExecutionSnapshot, contextChangedError } = input
   if (request.forkLastTurn) {
     if (!forkSourceSessionId || forkSourceSessionId !== expectedSessionId) throw contextChangedError()
-    const archive = await readTraceArchiveAsync({
+    const adapter = providerRegistry.forFork(providerId, request.permissionMode)
+    const { archive, recheck } = await readForkSource({
       cwd: catalogCwd,
       sessionId: forkSourceSessionId,
       providerId,
       userDataDir: deps.userDataDir
     })
     const head = archive?.turns.at(-1)
-    if (!archive || head?.runId !== request.forkLastTurn.replaceRunId ||
+    if (!archive || head?.runId !== request.forkLastTurn.replaceRunId || head.discardedAt !== undefined ||
       head.providerTurnId !== request.forkLastTurn.replaceProviderTurnId ||
       (head.forkTurnId ?? head.providerTurnId) !== request.forkLastTurn.replaceForkTurnId) {
       throw new AgentRuntimeError('最后一条消息已变化，已拒绝从过期边界建立分支', {
@@ -60,6 +81,9 @@ export async function applyForkOrRestart(input: {
         cwd,
         nextAction: '重新打开当前会话后再编辑最后一条消息'
       })
+    }
+    if ((providerId === 'pi' || providerId === 'rotom') && head.agentProfileId !== agentProfileId) {
+      throw new Error('分支来源的 Agent Profile 不匹配')
     }
     if (request.forkLastTurn.previousProviderTurnId && request.forkLastTurn.previousForkTurnId) {
       const previous = archive?.turns.at(-2)
@@ -82,6 +106,7 @@ export async function applyForkOrRestart(input: {
       }
       const forked = await adapter.forkLastTurn.fork({
         ...request.forkLastTurn,
+        beforeFork: recheck,
         sourceSessionId: forkSourceSessionId,
         originalPrompt: head.userText,
         cwd,
@@ -92,7 +117,7 @@ export async function applyForkOrRestart(input: {
         openCodePluginTrust,
         mcpExecution: authorizedMcpExecution(mcpExecutionSnapshot)
       })
-      if (!forked.externalSessionId) throw new Error('Provider 未返回分支会话 ID')
+      if (!forked.externalSessionId || forked.externalSessionId === forkSourceSessionId) throw new Error('Provider 未返回新的分支会话 ID')
       await cloneForkArchiveTurns({
         turns: archive.turns.slice(0, -1),
         targetSessionId: forked.externalSessionId,
@@ -118,7 +143,7 @@ export async function applyForkOrRestart(input: {
     deps.sessionAliasesByContext.delete(contextKey)
   } else if (request.restartLastTurn) {
     if (!restartSourceSessionId) throw contextChangedError()
-    const archive = await readTraceArchiveAsync({
+    const { archive } = await readForkSource({
       cwd: catalogCwd,
       sessionId: restartSourceSessionId,
       providerId,
@@ -139,11 +164,21 @@ export async function applyForkOrRestart(input: {
   return resume
 }
 
+function sourceHadFullAccess(source: TraceArchiveTurn): boolean {
+  const controls = source.items.filter(event => event.runId === source.runId &&
+    event.kind === 'harness' && event.stage === 'runtime:controls' && !event.agentId && !event.parentToolUseId)
+  if (controls.length !== 1) return false
+  const input = controls[0].input
+  if (!input || typeof input !== 'object') return false
+  if ('effectivePermissionMode' in input) return input.effectivePermissionMode === 'full_access'
+  return 'permissionMode' in input && input.permissionMode === 'full_access'
+}
+
 export function createForkOperations({
   resolveKnownProjectDirectory, providerRegistry, providerOperationGate, contextAdmission,
   providerContextKey, unsettledRuns, getCurrentCwd, getStartupManagedRecovery,
   assertLegacyConversationWriteAllowed, resetSessionContext, sessionByContext,
-  invalidateSessionHistoryLoad, appSessionStore, rememberProject, recordSessionLineage
+  invalidateSessionHistoryLoad, appSessionStore, rememberProject, recordSessionLineage, configuredRemotePermissionMode
 }: {
   resolveKnownProjectDirectory: (cwd: string) => string
   providerRegistry: ProviderRegistry
@@ -159,6 +194,7 @@ export function createForkOperations({
   invalidateSessionHistoryLoad: (reason: string) => void
   appSessionStore: () => ReturnType<typeof createAppSessionStore>
   rememberProject: (cwd: string) => void
+  configuredRemotePermissionMode?: () => AgentPermissionMode | undefined
   /**
    * D3: the native fork already exists by the time this is called, so the host records its
    * lineage rather than asking a client to describe it. Absent hook = nothing to record.
@@ -179,9 +215,8 @@ export function createForkOperations({
     const { source, binding, turn, permissionMode, beforeFork } = input
     const cwd = resolveKnownProjectDirectory(source.cwd)
     const { providerId, agentProfileId } = binding
-    const adapter = providerRegistry.get(providerId)
+    const adapter = providerRegistry.forFork(providerId, permissionMode)
     if (!adapter.forkSession) throw new Error('该轮的 Provider 不支持原生分支')
-    if (providerId === 'pi' && permissionMode !== 'full_access') throw new Error('Pi 原生分支需要明确选择本机完全访问')
     const lease = providerOperationGate.acquireOperation(providerOperationKey(providerId, agentProfileId))
     if (!lease.ok) throw new Error('源 Provider 正在认证，不能创建分支')
     try {
@@ -190,7 +225,7 @@ export function createForkOperations({
           throw new Error('源 Provider 仍在运行或保存证据，请等待收敛')
         }
         if (!turn.archive) throw new Error('分支轮次缺少已提交归档')
-        const archive = await readTraceArchiveAsync({ userDataDir: storageUserDataDir(), providerId, cwd, sessionId: turn.archive.sessionId })
+        const { archive, recheck } = await readForkSource({ userDataDir: storageUserDataDir(), providerId, cwd, sessionId: turn.archive.sessionId })
         const recorded = archive?.turns.find(item => item.runId === turn.runId)
         if (!recorded?.providerTurnId) throw new Error('归档没有稳定的原生轮次边界')
         const request = {
@@ -200,12 +235,13 @@ export function createForkOperations({
         verifyForkArchiveBoundary(archive, request)
         const codexHookTrust = providerId === 'codex' ? await resolveCodexHookTrust(cwd, providerRegistry) : []
         const openCodePluginTrust = providerId === 'opencode' ? await resolveOpenCodePluginTrust(cwd) : undefined
-        const mcpSnapshot = providerId === 'pi' ? null : await ensureMcpExecutionAuthorized({ providerId, cwd }, 'run')
+        const mcpSnapshot = providerId === 'pi' || providerId === 'rotom' ? null : await ensureMcpExecutionAuthorized({ providerId, cwd }, 'run')
         const result = await adapter.forkSession!.fork({
           ...request, expectedContinuationKey: binding.continuationKey,
-          beforeFork, codexHookTrust, openCodePluginTrust, mcpExecution: authorizedMcpExecution(mcpSnapshot)
+          beforeFork: async () => { await recheck(); await beforeFork() },
+          codexHookTrust, openCodePluginTrust, mcpExecution: authorizedMcpExecution(mcpSnapshot)
         })
-        if (!result.externalSessionId) throw new Error('Provider 未返回原生分支身份')
+        if (!result.externalSessionId || result.externalSessionId === binding.nativeSessionId) throw new Error('Provider 未返回新的原生分支身份')
         recordSessionLineage?.({
           sessionKey: result.externalSessionId,
           parentSessionKey: binding.nativeSessionId!,
@@ -230,7 +266,7 @@ export function createForkOperations({
     const cwd = request.cwd ? resolveKnownProjectDirectory(request.cwd) : getCurrentCwd()
     const catalogCwd = cwd ?? ''
     const agentProfileId = request.agentProfileId
-    const adapter = providerRegistry.get(providerId)
+    const adapter = providerRegistry.forFork(providerId, request.permissionMode)
     const forkSession = adapter.forkSession
     if (!forkSession) throw new Error('当前 Provider 不支持从指定轮次创建分支')
     const lifecycleKey = providerOperationKey(providerId, agentProfileId)
@@ -241,31 +277,48 @@ export function createForkOperations({
       return await contextAdmission.run(contextKey, async () => {
         await getStartupManagedRecovery()
         await assertLegacyConversationWriteAllowed({ providerId, agentProfileId, cwd: catalogCwd, nativeSessionId: request.sourceSessionId })
-        const archive = await readTraceArchiveAsync({
+        const { archive, recheck } = await readForkSource({
           userDataDir: storageUserDataDir(),
           providerId,
           cwd: catalogCwd,
           sessionId: request.sourceSessionId
         })
         const { source, prefix } = verifyForkArchiveBoundary(archive, request)
+        const rpc = providerId === 'pi' || providerId === 'rotom'
+        if (source.discardedAt !== undefined) throw new Error('分支来源轮次已撤回')
+        if (rpc && (!agentProfileId || source.agentProfileId !== agentProfileId)) {
+          throw new Error('分支来源的 Agent Profile 不匹配')
+        }
+        const sourceRef = { providerId, agentProfileId, cwd: catalogCwd, externalSessionId: request.sourceSessionId }
+        const beforeFork = async () => {
+          await assertLegacyConversationWriteAllowed({ providerId, agentProfileId, cwd: catalogCwd, nativeSessionId: request.sourceSessionId })
+          authorize?.()
+          if (!rpc) return
+          if (appSessionStore().isArchived(sourceRef)) throw new Error('分支来源会话已存档，请先恢复')
+          if (!authorize) return
+          if (configuredRemotePermissionMode?.() !== 'full_access' || !sourceHadFullAccess(source)) {
+            throw new Error('远程分支缺少宿主或源轮次的完全访问授权')
+          }
+          bindRemoteHistoryContext({ ...sourceRef, historyScope: 'profile' }, appSessionStore().load(), resolveKnownProjectDirectory)
+        }
         const codexHookTrust = providerId === 'codex' && cwd ? await resolveCodexHookTrust(cwd, providerRegistry) : []
         const openCodePluginTrust = providerId === 'opencode' && cwd
           ? await resolveOpenCodePluginTrust(cwd)
           : undefined
-        const mcpExecutionSnapshot = providerId === 'pi'
+        const mcpExecutionSnapshot = rpc
           ? null
           : await ensureMcpExecutionAuthorized({ providerId, cwd }, 'run')
-        await assertLegacyConversationWriteAllowed({ providerId, agentProfileId, cwd: catalogCwd, nativeSessionId: request.sourceSessionId })
-        authorize?.()
+        await beforeFork()
         const forked = await forkSession.fork({
           ...request,
           cwd,
           agentProfileId,
+          beforeFork: async () => { await recheck(); await beforeFork() },
           codexHookTrust,
           openCodePluginTrust,
           mcpExecution: authorizedMcpExecution(mcpExecutionSnapshot)
         })
-        if (!forked.externalSessionId) throw new Error('Provider 未返回分支会话 ID')
+        if (!forked.externalSessionId || forked.externalSessionId === request.sourceSessionId) throw new Error('Provider 未返回新的分支会话 ID')
         await cloneForkArchiveTurns({
           turns: prefix,
           targetSessionId: forked.externalSessionId,

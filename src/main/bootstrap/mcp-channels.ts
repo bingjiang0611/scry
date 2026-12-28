@@ -41,7 +41,7 @@ export function mcpChannelHandlers(deps: McpChannelDependencies) {
   const { providerRegistry, withProviderOperation, ensureMcpExecutionAuthorized, authorizedMcpExecution, homeDir, getRuns, canonicalProviderCwd, providerOperationGate, openExternal, assertOwner } = deps
   return {
     'agent:mcpSnapshot': async (p: { context: ProviderContext; refresh?: boolean }) => {
-      if (p.context.providerId === 'pi') {
+      if (p.context.providerId === 'pi' || p.context.providerId === 'rotom') {
         return withProviderOperation(
           p.context.providerId,
           () => providerRegistry.mcpSnapshot(p.context, p.refresh === true),
@@ -75,7 +75,7 @@ export function mcpChannelHandlers(deps: McpChannelDependencies) {
     },
     'agent:testMcp': async (p: { context: ProviderContext; targetId: string }) => {
       assertOwner()
-      if (p.context.providerId === 'pi') return providerRegistry.testMcp(p.context, p.targetId)
+      if (p.context.providerId === 'pi' || p.context.providerId === 'rotom') return providerRegistry.testMcp(p.context, p.targetId)
       return withProviderOperation(p.context.providerId, async () => {
         const snapshot = await ensureMcpExecutionAuthorized(p.context, `test:${p.targetId}`, p.targetId)
         return providerRegistry.testMcp(p.context, p.targetId, authorizedMcpExecution(snapshot))
@@ -143,8 +143,8 @@ export function mcpChannelHandlers(deps: McpChannelDependencies) {
       if (providerRegistry.isDisabled(context.providerId)) {
         return capabilityUnavailable(context, 'unsupported', '该 Provider 已通过 SCRY_DISABLED_PROVIDERS 禁用')
       }
-      if (context.providerId === 'pi') {
-        return capabilityUnavailable(context, 'unsupported', 'Pi snapshot 仅返回脱敏后的有效配置与运行态，不包含 MCP Guard 所需的可执行配置和凭据指纹')
+      if (context.providerId === 'pi' || context.providerId === 'rotom') {
+        return capabilityUnavailable(context, 'unsupported', `${context.providerId === 'rotom' ? 'Rotom' : 'Pi'} snapshot 仅返回脱敏后的有效配置与运行态，不包含 MCP Guard 所需的可执行配置和凭据指纹`)
       }
       const snapshot = buildMcpExecutionSnapshot({
         providerId: context.providerId,

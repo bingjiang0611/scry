@@ -16,6 +16,7 @@ import * as observer from './observer.mjs'
 import { offlineLifecycle } from './offline.mjs'
 import { captureProcessIdentity, createInstanceLayout, listInstances, loadInstance, registryDir, removeInstanceRecord, saveInstance } from './registry.mjs'
 import * as runtime from './runtime-env.mjs'
+import { useRuntimeFixture } from './runtime-fixture'
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 const namePrefix = `lifecycle-${process.pid}-`
@@ -53,6 +54,8 @@ async function evaluateAt(port: number) {
 }
 
 describe('owned development instances', () => {
+  useRuntimeFixture(repoRoot)
+
   it.each(['app', 'daemon'] as const)('refuses %s restart if a recovering daemon appears during runtime preparation', async kind => {
     const root = mkdtempSync('/tmp/scry-dev-restart-test-')
     const layout = createInstanceLayout({ repoRoot: root, kind, homeMode: 'empty' })
@@ -354,6 +357,7 @@ describe('owned development instances', () => {
       expect(stageProviderHome({ homeDir: home, instanceRoot: root, only: 'codex', copyAuth: true, sourceEnv: { CODEX_HOME: source } }).copied).toEqual(['.codex/auth.json'])
       expect(existsSync(join(home, '.codex/sessions.jsonl'))).toBe(false)
       expect(() => stageProviderHome({ homeDir: home, instanceRoot: root, only: 'antigravity' })).toThrow('cannot use this staged login')
+      expect(() => stageProviderHome({ homeDir: home, instanceRoot: root, only: 'rotom' })).toThrow('cannot use this staged login')
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
 })

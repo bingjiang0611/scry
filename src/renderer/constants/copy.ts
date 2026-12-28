@@ -18,8 +18,11 @@ export const PI_PICKER_COPY = {
   nativePi: '原生 Pi',
   detail: (detected: boolean, version?: string) =>
     `${detected ? '系统检测' : '自定义 Profile'} · ${version ?? '版本未知'}`,
-  removeTitle: '从 Scry 移除；不会删除启动器文件',
-  removeLabel: (name: string) => `移除 Pi Profile：${name}`
+  removeTitle: '只移除这条配置，保留启动器文件和会话记录。',
+  removeLabel: (name: string) => `移除 Pi Profile：${name}`,
+  removeRotom: (name: string) => `移除 Rotom Profile：${name}`,
+  removeLegacyPi: (name: string) => `移除旧 Pi 配置：${name}`,
+  legacyRotom: (name: string) => `${name} · 来自旧 Pi 配置`
 } as const
 
 export const COMPOSER_BLOCKED_COPY = {
@@ -61,6 +64,7 @@ export const TURN_DIFF_REVIEW_COPY = {
 } as const
 
 export const META_PROMPT_COPY = {
+  targetUnavailable: '无法确认目标会话，请返回会话后重试。',
   libraryEmpty: '还没有提示词',
   libraryEmptyDetail: '新建提示词后，就能在这里预览和编辑。',
   create: '新建提示词',
@@ -130,6 +134,11 @@ export const RENDERER_FAILURE_COPY = {
   reload: '重新加载',
 } as const
 
+export const AGENT_ACTIVITY_COPY = {
+  toolResult: (name: string | undefined, terminal: boolean, failed: boolean) =>
+    `${name ?? (terminal ? '任务' : '工具')} ${failed ? '失败' : '完成'}`
+} as const
+
 export const BACKGROUND_WORK_COPY = {
   regionLabel: '后台任务',
   commandTitle: (name: string) => `后台命令 ${name}`,
@@ -137,18 +146,20 @@ export const BACKGROUND_WORK_COPY = {
   commandHint: '可以继续聊天，命令结束后会更新任务状态',
   runningCommand: '运行中',
   commandFailure: (code: number) => `失败 · 退出码 ${code}`,
+  commandExitUnknown: '退出结果未知',
   commandDuration: (elapsed: string) => `用时 ${elapsed}`,
-  provider: { pi: 'Pi', qoder: 'Qoder' },
+  provider: { pi: 'Pi', qoder: 'Qoder', rotom: 'Rotom' },
   waiting: '等待结果',
   unknown: '状态未知',
   state: {
     queued: '排队中',
-    running: '等待结果',
+    running: '运行中',
     paused: '已暂停',
     complete: '已完成',
     failed: '失败',
     stopped: '已停止',
     rejected: '已拒绝',
+    lost: '已失联',
     unknown: '状态未知'
   },
   stopping: '请求停止中…',
@@ -170,6 +181,23 @@ export const BACKGROUND_WORK_COPY = {
   kindLabel: '任务类型',
   taskId: '任务 ID',
   receipt: '回执时间',
+  modelAttempts: '模型尝试',
+  modelAttempt: (index: number) => `第 ${index} 次尝试`,
+  modelUnspecified: '模型未标明',
+  attemptSucceeded: '成功',
+  attemptFailed: '失败',
+  attemptExitCode: (code: number) => `退出码 ${code}`,
+  attemptCoverage: (coverage: string) => `用量${coverage}`,
+  usageCoverageLabel: '用量覆盖',
+  usageCoverage: { complete: '完整', partial: '部分', unavailable: '不可用' },
+  attemptUsage: {
+    input: (value: string) => `输入 ${value}`,
+    output: (value: string) => `输出 ${value}`,
+    cacheRead: (value: string) => `缓存读 ${value}`,
+    cacheWrite: (value: string) => `缓存写 ${value}`,
+    cost: (value: string) => `成本 ${value}`,
+    turns: (value: number) => `轮次 ${value}`
+  },
   age: (value: string) => `已观测 ${value}`,
   ageTitle: '自收到启动回执起计时，非精确进程运行时间',
   concurrent: (count: number) => `并发任务 ${count} 个`,
@@ -337,7 +365,7 @@ export const ARCHIVED_SESSIONS_COPY = {
   localTitle: '本机已存档会话',
   viewConversation: '查看对话',
   viewConversationLabel: (title: string) => title ? `查看对话：${title}` : '查看未命名对话',
-  deleteAllLocal: '删除全部旧版存档会话',
+  deleteAllLocal: '删除全部旧版存档会话（仅本机）',
   localEmpty: '没有本机已存档会话',
   readFailed: '没能读取本机存档',
   conversationsReadFailed: '统一对话存档目录读取失败，未显示统一对话',
@@ -347,7 +375,7 @@ export const ARCHIVED_SESSIONS_COPY = {
   clearSearch: '清除搜索',
   clearFilters: '清除筛选',
   loading: '正在读取已存档会话…',
-  deleting: '正在永久删除已存档会话',
+  deleting: '正在永久删除本机旧版存档会话',
   deleteUnavailable: '本地会话数据不可用，恢复后可重试'
 } as const
 

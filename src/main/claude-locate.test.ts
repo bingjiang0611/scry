@@ -214,7 +214,7 @@ describe('runtime CLI discovery constraints', () => {
           expect.objectContaining({ id: 'codex', path: configured.codex }),
           expect.objectContaining({ id: 'qoder', name: 'Qoder', path: configured.qodercli }),
           expect.objectContaining({ id: 'opencode', path: configured.opencode }),
-          expect.objectContaining({ id: 'pi:rotom', name: 'Pi · Rotom', path: configured.rotom })
+          expect.objectContaining({ id: 'rotom:default', name: 'Rotom', path: configured.rotom })
         ])
       )
     } finally {
@@ -245,7 +245,7 @@ describe('runtime CLI discovery constraints', () => {
       await isolated.warmShellEnv()
 
       expect(isolated.detectAgentsFast()).toEqual(expect.arrayContaining([
-        expect.objectContaining({ id: 'pi:rotom', path: rotom })
+        expect.objectContaining({ id: 'rotom:default', path: rotom })
       ]))
     } finally {
       if (previousPath === undefined) delete process.env.PATH

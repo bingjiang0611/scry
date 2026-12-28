@@ -32,7 +32,7 @@ private final class Signal: @unchecked Sendable {
   }
 }
 
-private final class Gate: @unchecked Sendable {
+final class Gate: @unchecked Sendable {
   private let enteredSignal = Signal()
   private let releaseSignal = Signal()
 
@@ -45,7 +45,7 @@ private final class Gate: @unchecked Sendable {
   func release() { releaseSignal.signal() }
 }
 
-private final class ProviderTransport: FleetTransport, @unchecked Sendable {
+final class ProviderTransport: FleetTransport, @unchecked Sendable {
   private let lock = NSLock()
   private var responses: [() async throws -> Data] = []
   private var requests: [Data] = []
@@ -79,6 +79,12 @@ private final class ProviderTransport: FleetTransport, @unchecked Sendable {
     return requests.count
   }
 
+  func payloads() -> [Data] {
+    lock.lock()
+    defer { lock.unlock() }
+    return requests
+  }
+
   private func nextResponse(for request: Data) -> () async throws -> Data {
     lock.lock()
     defer { lock.unlock() }
@@ -107,7 +113,7 @@ private func notificationPageData(unread: Int, ids: [String], readAt: Int64? = n
   return Data("{\"notifications\":[\(items)],\"total\":\(ids.count),\"unread\":\(unread)}".utf8)
 }
 
-private func notificationReadData(ids: [String], readAt: Int64) -> Data {
+func notificationReadData(ids: [String], readAt: Int64) -> Data {
   let items = ids.map { "{\"id\":\"\($0)\",\"title\":\"\($0)\",\"readAt\":\(readAt)}" }
     .joined(separator: ",")
   return Data("{\"notifications\":[\(items)]}".utf8)
@@ -162,6 +168,46 @@ private func checkManualOwnership(_ schedule: FleetSchedule, _ check: (String, B
     check("run.\(name).recoversFailure", matched.status == .failed && matched.clientRequestId == key &&
           !store.isWriteBlocked && client.requestCount() == 3)
   }
+}
+
+@MainActor
+private func checkStopDuringPaging(_ schedule: FleetSchedule, _ check: (String, Bool) -> Void) async {
+  let store = FleetStore()
+  let client = ProviderTransport()
+  store.activate(scopeID: "stop-page", client: client)
+  client.enqueueSuccess(Data("""
+  {"runs":[{"id":"r1","scheduleId":"s1","status":"running","trigger":"manual","clientRequestId":"start-1",
+            "origin":{"kind":"user","surface":"iphone"}}],"total":2,"nextCursor":"older"}
+  """.utf8))
+  await store.loadHistory(scheduleId: schedule.id)
+  let gate = Gate()
+  client.enqueue {
+    await gate.enterAndWait()
+    return Data("""
+    {"runs":[{"id":"r1","scheduleId":"s1","status":"running","sessionKey":"result","trigger":"manual",
+              "clientRequestId":"start-1","origin":{"kind":"user","surface":"iphone"}},
+             {"id":"r0","scheduleId":"s1","status":"succeeded"}],"total":2}
+    """.utf8)
+  }
+  let page = Task { await store.loadMoreHistory(scheduleId: schedule.id) }
+  await gate.waitUntilEntered()
+  let request = client.lastRequest().flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
+  check("stop.pageInFlight", request?["op"] == "schedule.history" && request?["cursor"] == "older")
+  client.enqueueSuccess(runData(.running, stop: true, requestId: "start-1"))
+  let accepted = await store.stopRun(scheduleId: schedule.id, runId: "r1")
+  check("stop.acceptedBeforePage", accepted == .run(.running) &&
+        store.history[schedule.id]?.value?.runs.first?.stopPending == true)
+  gate.release()
+  await page.value
+  let runs = store.history[schedule.id]?.value?.runs ?? []
+  check("stop.pagePreservesProgress", runs.map(\.id) == ["r1", "r0"] && runs.first?.sessionKey == "result")
+  check("stop.pageKeepsPending", runs.first?.status == .running && runs.first?.stopPending == true)
+  check("stop.pageKeepsNotice", store.notice == runs.first.map { .run($0, .stop) } && runs.first?.stopReason == "user")
+  client.enqueueSuccess(runData(.stopped, stop: true, history: true, requestId: "start-1"))
+  await store.loadHistory(scheduleId: schedule.id, keepVisible: true)
+  let ended = store.history[schedule.id]?.value?.runs.first
+  check("stop.pageThenConfirmed", ended?.status == .stopped && ended?.stopPending == false &&
+        ended?.confirmedStopReason == "user" && store.notice == ended.map { .run($0, .stop) })
 }
 
 @MainActor
@@ -292,6 +338,7 @@ private func checkRunReplies(_ check: (String, Bool) -> Void) async {
    "models":{"preferred":{"provider":"claude","model":"sonnet"}}}}
   """.utf8)) else { return check("run.decodedSchedule", false) }
   await checkManualOwnership(schedule, check)
+  await checkStopDuringPaging(schedule, check)
   await checkRunOrdering(schedule, check)
   client.enqueueSuccess(runData(.running, history: true))
   await store.loadHistory(scheduleId: schedule.id)
@@ -428,6 +475,8 @@ struct FleetProviderRefreshChecks {
       if !passed { failures += 1 }
     }
 
+    check("Rotom is independently selectable", FleetLimits.providerIds.contains("rotom") &&
+          FleetPresentation.providerLabel("rotom") == "Rotom" && FleetPresentation.providerLabel("pi") == "Pi")
     let unsupported = FleetFailure.classify(FleetTransportError.host(code: "model_permission_unsupported"))
     check("schedule.unsupportedPermissionExplained",
           unsupported.message.contains("请更换首选模型或备用模型") && !unsupported.allowsRetry && !unsupported.isIndeterminateForWrite)
@@ -804,6 +853,7 @@ struct FleetProviderRefreshChecks {
           rebindReloadNewTransport.requestCount() == 0)
 
     await checkRunReplies(check)
+    await checkFleetWriteReceipts(check)
     print("Fleet provider refresh checks: \(failures == 0 ? "all passed" : "\(failures) failed")")
     exit(failures == 0 ? 0 : 1)
   }

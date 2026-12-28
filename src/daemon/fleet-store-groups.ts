@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { FleetOrigin } from '../shared/fleet'
 import { FLEET_MAX_MACHINE_IDS } from '../shared/fleet'
 import { type FleetStoreCore, json, parseJson } from './fleet-store-core'
@@ -42,6 +43,16 @@ function readGroup(core: FleetStoreCore, groupId: string): FleetSchedulingGroup 
   return groupFromRows(row, members.map(memberFromRow))
 }
 
+// A cursor only covers the previously authorized group membership. Re-read the group's
+// history on this host, and signal its peers to do the same even if they initiate sync first.
+function membershipChanged(core: FleetStoreCore, groupId: string): void {
+  core.setMeta('sync_epoch', randomUUID())
+  core.db.prepare(
+    `UPDATE fleet_sync_peer SET pull_cursor = 0, push_cursor = 0
+     WHERE peer_id IN (SELECT machine_id FROM fleet_group_member WHERE group_id = ?)`
+  ).run(groupId)
+}
+
 export function createGroup(
   core: FleetStoreCore,
   input: { id: string; label: string; origin: FleetOrigin; members?: string[] }
@@ -72,6 +83,7 @@ export function createGroup(
     for (const machineId of [...authorized].sort()) {
       insert.run(input.id, machineId, now, core.localId, json(input.origin))
     }
+    if (authorized.size > 1) membershipChanged(core, input.id)
     core.audit({
       action: 'group.create',
       entityKind: 'group',
@@ -118,6 +130,8 @@ export function setGroupMember(
          updated_by_machine = excluded.updated_by_machine,
          origin_json = excluded.origin_json`
     ).run(groupId, machineId, authorized ? 1 : 0, now, core.localId, json(input.origin))
+    const previouslyAuthorized = group.members.some(member => member.machineId === machineId && member.authorized)
+    if (authorized !== previouslyAuthorized) membershipChanged(core, groupId)
     core.db.prepare('UPDATE fleet_group SET revision = revision + 1, updated_at = ? WHERE group_id = ?').run(now, groupId)
     core.audit({
       action: authorized ? 'group.member.authorize' : 'group.member.revoke',

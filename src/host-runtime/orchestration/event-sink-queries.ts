@@ -3,6 +3,7 @@ import { mapEventRow, mapOutboxRow, type EventSinkStatements } from './event-sin
 import { mapInteractionRow, mapReceiptRow, mapRunRow, mapSessionRow, mapTurnRow } from './projection'
 import type {
   CommandReceiptRow,
+  GrantRevocationSource,
   InteractionProjectionRow,
   OrchestrationEventRow,
   OutboxEffectRow,
@@ -103,18 +104,33 @@ export function listQueuedRunsRaw(stmts: EventSinkStatements, sessionKey: string
 }
 
 function mapGrantRow(row: Record<string, unknown>): SessionMessageGrantRow {
+  const source = row.revocation_source
   return {
     grantId: String(row.grant_id),
     callerSessionKey: String(row.caller_session_key),
     targetSessionKey: String(row.target_session_key),
     createdAt: Number(row.created_at),
-    revokedAt: row.revoked_at === null || row.revoked_at === undefined ? null : Number(row.revoked_at)
+    revokedAt: row.revoked_at === null || row.revoked_at === undefined ? null : Number(row.revoked_at),
+    revocationSource: source === 'explicit' || source === 'automatic' || source === 'unknown'
+      ? source as GrantRevocationSource
+      : null,
+    blockRequests: row.block_requests === null || row.block_requests === undefined ? 0 : Number(row.block_requests)
   }
 }
 
 export function readGrantRaw(stmts: EventSinkStatements, grantId: string): SessionMessageGrantRow | undefined {
   const row = stmts.readGrant.get(grantId) as Record<string, unknown> | undefined
   return row ? mapGrantRow(row) : undefined
+}
+
+/**
+ * Only a revocation that the durable projection proves automatic lifts the delegation block.
+ * Missing rows, unprovable legacy rows, and explicit revocations all fail closed.
+ */
+export function grantExplicitlyRevoked(
+  grant: Pick<SessionMessageGrantRow, 'revokedAt' | 'revocationSource'> | undefined
+): boolean {
+  return Boolean(grant && grant.revokedAt !== null && grant.revocationSource !== 'automatic')
 }
 
 export function findActiveGrantRaw(

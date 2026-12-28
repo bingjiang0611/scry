@@ -102,7 +102,7 @@ export type ScMutation =
 export interface ScOperation {
   id: string
   repositoryId: string
-  action: ScMutation['action'] | 'prepareWorkspace'
+  action: ScMutation['action'] | 'prepareWorkspace' | 'worktreeSnapshot'
   status: 'running' | 'succeeded' | 'failed' | 'unknown'
   startedAt: number
   acknowledged?: boolean

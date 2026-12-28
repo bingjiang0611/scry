@@ -30,7 +30,7 @@ enum FleetLimits {
   static let sessionReadMaxLimit = 50
   static let sessionReadDefaultChars = 2_000
   static let sessionReadMaxChars = 8_000
-  static let providerIds = ["claude", "codex", "qoder", "opencode", "pi", "antigravity"]
+  static let providerIds = ["claude", "codex", "qoder", "opencode", "pi", "rotom", "antigravity"]
 }
 
 enum ScheduleState: String, Codable, Equatable, Sendable {

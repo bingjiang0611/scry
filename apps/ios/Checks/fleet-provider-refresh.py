@@ -34,6 +34,7 @@ with tempfile.TemporaryDirectory(prefix='scry-fleet-provider-refresh-') as direc
          str(app / 'Fleet/FleetCopy.swift'),
          str(app / 'Fleet/FleetModels.swift'),
          str(Path(__file__).with_name('fleet-provider-refresh.swift')),
+         str(Path(__file__).with_name('fleet-write-receipts.swift')),
          '-o', str(binary)],
         check=True,
     )

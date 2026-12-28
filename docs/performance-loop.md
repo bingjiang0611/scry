@@ -39,6 +39,10 @@
 
 本地固定 harness 覆盖清单中的全部 16 个用户路径组。它调用真实 production domain/file/process 实现，并在每个场景断言内容、计数和成功 outcome；`domain` 是计算/投影，`disk` 使用临时目录中的真实 catalog/archive/workspace，`process` 使用真实本地 Git 子进程。它不把标签贴到无关基准，也不把 mock 返回计时当作能力执行。手机直连 host 请求、终端输入到回显、按键到绘制、外部应用打开、真实 Provider 和网络各跳尚不是完整动作链；它们在清单中保留独立验收任务，而不是硬编码为 0。
 
+`analytics.stats` 固定处理 240 条 Codex 记录，核对每日统计的 30 个日期桶，以及覆盖率和缓存复用两份 Provider 名单。Rotom 独立后候选必须返回 7 个唯一 Provider。旧基线可返回原有 6 个，七项对照也必须完整。此次仅调整 `providers` 计数，授权记录在 `scripts/performance-budgets.json`。每轮保留实测数量，绝对耗时和相对耗时门限不变。
+
+排查首字前编排超时，可在 ABAB 产物的 `diagnostics.batches` 中找到对应批次的 `orchestrationCommits`。每次提交的 `durationMs` 包含 `sinkDurationMs`，后者覆盖事件写入路径，无法单独证明磁盘同步耗时。两者都取自生产代码的提交回调。比较仍使用整批的实际平均耗时。
+
 ## 日常记录
 
 默认按需记录：普通启动不写性能日志；设置 `SCRY_PERF_RECORD=1` 或 `SCRY_PERF_LOG=1` 后才写入 `<Electron userData>/performance/performance-0.jsonl`，轮转文件保存在同一目录。macOS 默认目录通常是 `~/Library/Application Support/scry/performance`；以实际 userData 为准，不扫描用户会话文件。默认关闭可避免常驻 trace 采样、渲染器帧循环和磁盘刷新带来的自身开销。

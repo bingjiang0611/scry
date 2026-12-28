@@ -15,6 +15,11 @@ import { SessionDraftIndicator } from './SessionDraftIndicator'
 import { useSessionHoverCard } from './SessionHoverCard'
 import { SidebarWorktreeMark } from './SidebarWorktreeMark'
 import { rememberOrigin } from '../shared-element'
+import { visibleTitle } from '../task-title'
+
+export function sessionRowPreviewText(preview: string | undefined): string | undefined {
+  return visibleTitle(preview)
+}
 
 // 行是 wrapper + 内部 button：会话按钮里不能再嵌按钮，操作区必须是它的兄弟节点。
 export const SessionRow = memo(function SessionRow({
@@ -81,6 +86,8 @@ export const SessionRow = memo(function SessionRow({
     : null
   // Only worktree sessions grouped under another project root carry their execution cwd.
   const isWorktree = Boolean(session.cwd)
+  const previewText = sessionRowPreviewText(session.preview)
+  const title = previewText ?? copy.noPreview
   return (
     <div
       className="sb-sess-row"
@@ -108,7 +115,7 @@ export const SessionRow = memo(function SessionRow({
             session.externalSessionId,
             running ? session.runId : undefined,
             session.agentProfileId,
-            session.preview,
+            previewText,
             session.runId
           )
         }}
@@ -118,7 +125,7 @@ export const SessionRow = memo(function SessionRow({
             providerId: session.providerId, agentProfileId: session.agentProfileId, cwd,
             sessionId: session.externalSessionId ?? session.sessionId
           })} />}
-          <span className="sb-sesstext">{session.preview || copy.noPreview}</span>
+          <span className="sb-sesstext">{title || copy.noPreview}</span>
         </span>
         <span className="sb-session-meta">
           {provider}
@@ -149,13 +156,13 @@ export const SessionRow = memo(function SessionRow({
       )}
       <span className="sb-sess-acts" onMouseEnter={hover.dismiss} onFocus={hover.dismiss}>
         {onMenu && <button type="button" className="sb-act" aria-haspopup="menu"
-          title={copy.actions} aria-label={copy.sessionActions(session.preview)}
+          title={copy.actions} aria-label={copy.sessionActions(title)}
           onClick={(event) => onMenu(event, cwd, session)}>{copy.moreGlyph}</button>}
         <button
           type="button"
           className={`sb-act ${pinned ? 'on' : ''}`}
           title={pinned ? copy.unpin : copy.pin}
-          aria-label={copy.pinSession(session.preview, pinned)}
+          aria-label={copy.pinSession(title, pinned)}
           aria-pressed={pinned}
           onClick={() => onTogglePin(cwd, session)}
         >
@@ -165,7 +172,7 @@ export const SessionRow = memo(function SessionRow({
           type="button"
           className="sb-act"
           title={running ? copy.archiveRunning : copy.archive}
-          aria-label={copy.archiveSession(session.preview)}
+          aria-label={copy.archiveSession(title)}
           onClick={() => onArchive(cwd, session)}
         >
           <Icon name="archive" />

@@ -28,9 +28,14 @@ export function historicalInputPrefix(context: ProviderHistoricalContext): strin
  */
 export const INPUT_NOT_ATTEMPTED_REASON = '尚未尝试投递输入'
 
+export function withRestartNote(prompt: string, note?: string): string {
+  return note ? `${note}\n\n${prompt}` : prompt
+}
+
 export class HistoricalInput {
   private readonly prefix: string | undefined
   private receipt: ProviderInputReceipt | undefined
+  private preparedNoteInput: string | undefined
 
   constructor(private readonly request: ProviderRunRequest) {
     const context = request.historicalContext
@@ -45,16 +50,18 @@ export class HistoricalInput {
       throw new Error('原生斜杠命令不能作为可验证的普通会话输入；请先发送普通请求')
     }
     this.validateBudget(undefined, prompt)
-    const text = (this.prefix ?? '') + prompt
+    const note = this.receipt && this.request.restartNote
+    const text = (this.prefix ?? '') + withRestartNote(prompt, note?.text)
     if (this.request.expectedInputTextHash && hash(text) !== this.request.expectedInputTextHash) {
       throw new Error('原生输入需要改写原文；统一对话暂不支持此原生命令（如 Codex $skill），输入未投递')
     }
+    if (note) this.preparedNoteInput = text
     return text
   }
 
   validateBudget(modelContextWindow?: number, prompt = this.request.prompt): void {
     if (this.prefix === undefined || !this.request.historyBudget) return
-    const budget = handoffBudget({ userText: prompt, attachments: this.request.attachments, ...this.request.historyBudget,
+    const budget = handoffBudget({ userText: withRestartNote(prompt, this.request.restartNote?.text), attachments: this.request.attachments, ...this.request.historyBudget,
       ...(modelContextWindow !== undefined ? { modelContextWindow } : {}) })
     if (Buffer.byteLength(JSON.stringify(this.prefix), 'utf8') + 256 > budget) throw new Error('最终历史输入超出目标模型预算，输入未投递')
   }
@@ -63,6 +70,14 @@ export class HistoricalInput {
   attempting(text: string): void {
     if (!this.receipt) return
     if (this.prefix !== undefined && !text.startsWith(this.prefix)) throw new Error('待发送文本缺少已验证的交接历史')
+    const note = this.request.restartNote
+    if (note) {
+      if (this.receipt.status !== 'not_sent' || text !== this.preparedNoteInput) {
+        throw new Error('后台任务提示已发送或待发送文本已变化')
+      }
+      note.consume?.()
+      this.preparedNoteInput = undefined
+    }
     this.receipt = {
       contextHash: this.receipt.contextHash,
       status: 'unknown',

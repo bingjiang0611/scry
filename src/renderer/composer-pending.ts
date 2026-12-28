@@ -264,8 +264,8 @@ export async function continuePendingSubmission({ draftStore, draftKey, send }: 
   const pending = draftStore.getSnapshot().get(draftKey)?.pending
   if (!pending || pending.phase !== 'unknown' || pending.notSent) return { status: 'aborted' }
   const { providerId, permissionMode } = pending.target
-  if ((providerId !== 'claude' && providerId !== 'codex' && providerId !== 'pi' && providerId !== 'qoder' &&
-    providerId !== 'opencode' && providerId !== 'antigravity') || !isAgentPermissionMode(permissionMode)) {
+  if ((providerId !== 'claude' && providerId !== 'codex' && providerId !== 'pi' && providerId !== 'rotom' &&
+    providerId !== 'qoder' && providerId !== 'opencode' && providerId !== 'antigravity') || !isAgentPermissionMode(permissionMode)) {
     return { status: 'refused', error: '原发送目标无效；原文与图片已保留。' }
   }
   if (draftStore.flushDrafts() !== true) return { status: 'refused', error: DURABLE_WRITE_FAILED }

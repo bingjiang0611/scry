@@ -63,6 +63,7 @@ export interface SessionCatalogMetadata {
 export interface SubscribeSessionRow {
   sessionKey: string
   conversationId: string | null
+  projectMain?: true
   provider: string | null
   profile: string | null
   cwd: string | null
@@ -96,6 +97,7 @@ export interface SubscribeActiveRunRow {
   profile: string | null
   cwd: string | null
   promptPreview: string | null
+  delegationNotice?: true
   lifecycle: string
   stopState: string | null
   outputSeq: number | null

@@ -61,12 +61,13 @@ export async function observeNativeRunTranscript(
   log: (message: string) => void
 ): Promise<(sessionId: string | undefined) => Promise<void>> {
   const { providerId, cwd, resume } = input
+  const legacyRotom = input.legacyRotom === true && providerId === 'pi'
   const omit = (reason: string): void => save(Promise.resolve(unavailable(reason)))
-  if (providerId !== 'claude' && providerId !== 'pi') {
+  if (providerId !== 'claude' && providerId !== 'pi' && providerId !== 'rotom') {
     return async () => { omit('provider_has_no_native_transcript') }
   }
 
-  const lookup = (sessionId: string) => locateOwnedTranscript(homeDir, cwd, providerId, sessionId)
+  const lookup = (sessionId: string) => locateOwnedTranscript(homeDir, cwd, providerId, sessionId, legacyRotom)
   let initial: TranscriptSource | undefined
   let before: TranscriptExtent | undefined
   try {

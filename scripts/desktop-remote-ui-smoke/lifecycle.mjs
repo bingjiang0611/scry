@@ -14,8 +14,14 @@ export async function runLifecycle({ driver }) {
     await click('.sb-settings')
     await click('.settings-rail [role="tab"]', '已存档会话')
     await wait('document.querySelector(\'[data-archived-remote-session="old-native"]\') != null', 'archived remote session listed in settings')
-    check(await read('document.querySelector(".arch-head .arch-danger")?.textContent.includes("本机")'), 'Local bulk deletion does not name its scope')
+    await wait('document.querySelector(\'[data-open-archived-conversation="local-archive"]\') != null', 'local managed archive listed alongside the remote session')
     await capture('remote-archived-settings')
+    const bulk = await read(`(() => {
+      const button = document.querySelector('.settings-modal .arch-head .arch-danger')
+      return { label: button?.textContent.trim(), disabled: button?.disabled }
+    })()`)
+    check(bulk.label?.includes('本机') && bulk.label.includes('旧版存档会话'), 'Local bulk deletion does not name its scope: ' + JSON.stringify(bulk))
+    check(bulk.disabled, 'Remote and managed archives must not enable bulk deletion of local legacy sessions')
     const archiveBadge = `[...document.querySelectorAll('.settings-rail [role="tab"]')].find(tab => tab.textContent.includes('已存档会话'))?.querySelector('.tab-count')`
     const retainedArchive = `document.querySelector('[data-archived-remote-session="old-native"]') != null`
     const archiveProblem = `.arch-list .empty-state[role="alert"]`
@@ -41,6 +47,10 @@ export async function runLifecycle({ driver }) {
     await wait('document.querySelector(\'[data-archived-remote-session="old-native"]\') != null', 'rearchived remote session in settings')
     await click('button[aria-label="删除 Scry 副本"]')
     await wait('Array.from(document.querySelectorAll(".modal-head")).some(node => node.textContent.includes("Fixture desktop"))', 'delete confirmation names remote host')
+    check(await read(`Array.from(document.querySelectorAll('.modal-body')).some(body =>
+      body.textContent.includes('Remote renamed') && body.textContent.includes('工作区文件与 Provider 原始数据保留'))`),
+      'Remote deletion must name the session and the data that will be retained')
+    await capture('remote-archive-confirmation')
     await click('.modal-foot button', '取消')
     check((await fixture()).deletions.length === 0, 'Cancel deleted remote data')
     await click('button[aria-label="删除 Scry 副本"]')
@@ -53,6 +63,7 @@ export async function runLifecycle({ driver }) {
     await click('.modal-foot button', '删除 Scry 副本')
     await wait('!document.querySelector(\'[data-archived-remote-session="old-native"]\')', 'deleted archived session removed after host acknowledgement')
     const calls = (await fixture()).deletions
+    check(await read('document.querySelector(\'[data-open-archived-conversation="local-archive"]\') != null && document.querySelector(".settings-modal .arch-head .arch-danger")?.disabled'), 'Remote deletion changed the local archive scope')
     check(calls.length === 2 && calls.every(call => call.id === 'fixture-connection' && call.request.externalSessionId === 'old-native' && call.request.cwd === '/fixture/project-a' && call.request.confirmed === true), 'Deletion used the wrong remote authority')
     check((await fixture()).localStarts === 0 && (await fixture()).submitInputs.length === 0, 'Session operations sent a task')
     return { remoteSessionLifecycle: { forkBoundary: true, forkSelection: true, archiveRequired: true, settingsArchiveList: true, archiveFailureNotZero: true, noSidebarArchiveEntry: true, restoreToSidebar: true, offlineDisabled: true, deleteConfirmation: true, cancelNoWrite: true, failureVisible: true, noAutomaticRetry: true, hostIdentity: true, noTaskSent: true } }

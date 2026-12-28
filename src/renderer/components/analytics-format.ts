@@ -1,4 +1,5 @@
 import type { UsageAnalyticsAggregate } from '@shared/trace'
+import type { UsageAgentId } from '@shared/usage-identity'
 import { QODER_PRICING_URL, QODER_USD_BASIS } from '@shared/qoder-pricing'
 import { ANALYTICS_COPY as copy } from '../constants/analytics-copy'
 
@@ -64,16 +65,16 @@ export function costEvidence(row: UsageAnalyticsAggregate): string {
   return qualities.length > 0 ? qualities.join(' + ') : '成本证据质量未知'
 }
 
-export function creditEvidence(row: UsageAnalyticsAggregate): string {
+type CostRow = UsageAnalyticsAggregate & { agent?: UsageAgentId }
+
+export function creditEvidence(row: CostRow): string {
   const evidence = row.qoderCredits
   if (!evidence) return ''
-  const source = evidence.source === 'qoder_recorded_usage' ? '已记录 Credits'
-    : evidence.source === 'pi_qoder_credit_observation' ? 'Pi 请求计量 Credits'
-      : evidence.source === 'qoder_mixed_usage' ? '多来源 Credits' : '原生 Credits'
+  const source = copy.creditSource(evidence.source, row.agent)
   return `${copy.creditAmount(evidence.credits)}；${source} · 已知下界；${evidence.matchedTurns}/${evidence.totalTurns} 轮已关联，${evidence.knownRequests} 个请求有计量，${evidence.missingRequests} 个请求缺失；按 Scry 轮次日期归集，仅主会话请求，不含未关联或子代理用量；${evidence.omissionReason ? `${evidence.omissionReason}；` : ''}${QODER_USD_BASIS}（${QODER_PRICING_URL}）`
 }
 
-export function displayCostEvidence(row: UsageAnalyticsAggregate, creditsPending = false): string {
+export function displayCostEvidence(row: CostRow, creditsPending = false): string {
   const cost = costEvidence(row)
   // Credit 投影在账本之后单独读取；未完成前不能把「还没算」显示成「不可用」。
   const credit = creditEvidence(row) || (creditsPending ? copy.creditsPending : '')

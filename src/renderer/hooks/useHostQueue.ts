@@ -89,7 +89,7 @@ export function useQueuedRunRelease(onReleased: () => void): {
  * consumes it once, so the panel can only ever send that instruction one time.
  */
 export interface RestartContinueState {
-  offer: 'idle' | 'none' | 'pending' | 'unknown'
+  offer: 'idle' | 'none' | 'pending' | 'message' | 'unknown'
   pressing: boolean
   error: string | null
   press: () => void
@@ -117,11 +117,18 @@ export function useRestartContinue(session: {
     const token = ++query.current
     const update = (offer: View['offer']): void => {
       if (query.current !== token) return
-      setView(current => current.key === key && !current.error && current.offer !== offer
-        ? { ...current, offer } : current)
+      setView(current => {
+        if (current.key !== key || current.offer === offer) return current
+        if (current.offer === 'unknown' && current.error) return current
+        return { ...current, offer, error: null }
+      })
     }
     void window.scry.restartNote(request).then(
-      answer => update(!answer.resolved ? 'unknown' : answer.pending ? 'pending' : 'none'),
+      answer => {
+        if (!answer.resolved) return update('unknown')
+        if (!answer.pending) return update('none')
+        update(answer.canContinue === true ? 'pending' : 'message')
+      },
       () => update('unknown')
     )
     return () => { query.current++ }
@@ -141,10 +148,16 @@ export function useRestartContinue(session: {
         if (answer.ok) return finish('none', null)
         const reason = answer.reason
         if (reason === 'no_pending_note') return finish('unknown', RESTART_NOTE_COPY.noPendingNote)
-        const retryable = reason && reason !== 'orchestration_write_indeterminate' && reason !== 'session_not_found'
-        finish(retryable ? 'pending' : 'unknown', RESTART_NOTE_COPY.refused(reason ?? ''))
+        if (!reason || reason === 'orchestration_write_indeterminate') return finish('unknown', RESTART_NOTE_COPY.unconfirmed)
+        if (reason === 'session_not_found' || reason === 'orchestration_unavailable') {
+          return finish('unknown', RESTART_NOTE_COPY.unavailable)
+        }
+        if (['submit_rejected', 'capacity_exceeded', 'provider_authenticating', 'session_run_active', 'restart_continue_failed'].includes(reason)) {
+          return finish('pending', RESTART_NOTE_COPY.refused(reason))
+        }
+        finish('message', null)
       },
-      reason => finish('unknown', errorText(reason))
+      () => finish('unknown', RESTART_NOTE_COPY.unconfirmed)
     )
   }
   return { offer: view.offer, pressing: view.pressing, error: view.error, press }

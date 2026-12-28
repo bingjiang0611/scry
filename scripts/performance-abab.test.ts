@@ -19,6 +19,9 @@ function artifact(side: 'baseline' | 'candidate') {
     const batch = { side, scenario, batchId: sideBatchId(side, index + 1), stages: [], stageTotals: {}, droppedStageCount: 0 }
     if ((budget as { lane: string }).lane === 'disk' || scenario === 'source-control.diff') recordDiagnosticStage(batch, 'file-operation', 'readFile', 0, 1)
     if (scenario === 'source-control.diff') recordDiagnosticStage(batch, 'git-command', 'git diff', 0, 1)
+    if (scenario === 'orchestration.pre-first-token') {
+      return { ...batch, counters: { commits: 1 }, orchestrationCommits: [{ durationMs: 2, sinkDurationMs: 1 }, { durationMs: 3, sinkDurationMs: 2 }] }
+    }
     return batch
   }))
   return { schema: 1, revision: 'a'.repeat(40), harness: 'harness', environment: {}, measurement: {
@@ -104,6 +107,63 @@ describe('formal Node performance ABAB contract', () => {
     writeFileSync(join(root, 'summary.json'), JSON.stringify({ status: 'failed', errors: ['fixture cleanup failed'] }))
     expect(summarizeAbab(root)).toBe(false)
     expect(readFileSync(join(root, 'report.md'), 'utf8')).toContain('fixture cleanup failed')
+  })
+
+  it('requires one measured orchestration commit per iteration, with nested sink timings', () => {
+    const root = mkdtempSync(join(tmpdir(), 'scry-abab-commits-'))
+    roots.push(root)
+    writeFileSync(join(root, 'summary.json'), JSON.stringify({ status: 'completed', errors: [] }))
+    writeFileSync(join(root, 'baseline.json'), JSON.stringify(artifact('baseline')))
+    const candidate = artifact('candidate')
+    const batch = candidate.diagnostics.batches.find(item => 'orchestrationCommits' in item)!
+    for (const timings of [
+      undefined,
+      [{ durationMs: 1, sinkDurationMs: 1 }],
+      [{ durationMs: 1, sinkDurationMs: 2 }, { durationMs: 3, sinkDurationMs: 2 }],
+      [{ durationMs: 1, sinkDurationMs: 0 }, { durationMs: 3, sinkDurationMs: -1 }]
+    ]) {
+      Object.assign(batch, { orchestrationCommits: timings })
+      writeFileSync(join(root, 'candidate.json'), JSON.stringify(candidate))
+      expect(summarizeAbab(root)).toBe(false)
+      expect(readFileSync(join(root, 'report.md'), 'utf8')).toContain('Invalid orchestration commit timings')
+    }
+  })
+
+  it('rejects a lost commit observer even when both revisions report zero commits', () => {
+    const root = mkdtempSync(join(tmpdir(), 'scry-abab-observer-'))
+    roots.push(root)
+    writeFileSync(join(root, 'summary.json'), JSON.stringify({ status: 'completed', errors: [] }))
+    for (const side of ['baseline', 'candidate'] as const) {
+      const data = artifact(side)
+      data.results['orchestration.pre-first-token'].counters.commits = 0
+      for (const batch of data.diagnostics.batches) {
+        if (!('orchestrationCommits' in batch)) continue
+        batch.counters.commits = 0
+        batch.orchestrationCommits.length = 0
+      }
+      writeFileSync(join(root, side + '.json'), JSON.stringify(data))
+    }
+    expect(summarizeAbab(root)).toBe(false)
+    expect(readFileSync(join(root, 'report.md'), 'utf8')).toContain('Invalid orchestration commit timings')
+  })
+
+  it('reports extra commits as a workload regression when all measured timings are present', () => {
+    const root = mkdtempSync(join(tmpdir(), 'scry-abab-regression-'))
+    roots.push(root)
+    writeFileSync(join(root, 'summary.json'), JSON.stringify({ status: 'completed', errors: [] }))
+    writeFileSync(join(root, 'baseline.json'), JSON.stringify(artifact('baseline')))
+    const candidate = artifact('candidate')
+    const scenario = 'orchestration.pre-first-token'
+    candidate.results[scenario].counters.commits = 2
+    for (const batch of candidate.diagnostics.batches) {
+      if (!('orchestrationCommits' in batch)) continue
+      batch.counters.commits = 2
+      batch.orchestrationCommits.push(...batch.orchestrationCommits)
+    }
+    writeFileSync(join(root, 'candidate.json'), JSON.stringify(candidate))
+    expect(summarizeAbab(root)).toBe(false)
+    const report = JSON.parse(readFileSync(join(root, 'report.md.json'), 'utf8'))
+    expect(report.rows).toContainEqual({ scenario, metric: 'commits', baseline: 1, candidate: 2, ceiling: 1, status: 'regressed' })
   })
 
   it('rejects missing baseline and preserves same-source diagnostic parsing', () => {

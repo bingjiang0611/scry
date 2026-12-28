@@ -1,5 +1,5 @@
 export function fixtureShell(options) {
-  const { conversationNavigationOnly, visibilityPollingCheck, visibilityPollingBaseline, unknownReceiptOnly } = options
+  const { conversationNavigationOnly, visibilityPollingCheck, visibilityPollingBaseline, unknownReceiptOnly, lifecycleOnly } = options
   return `const noopSubscribe = () => () => {}
 const navigationConversation = { id: 'navigation-conversation', cwd: '/fixture/pinned', title: 'Conversation navigation', revision: 1, turnCount: 40, lastRunOutcome: 'completed' }
 window.scry = {
@@ -20,6 +20,9 @@ window.scry = {
     { cwd: '/fixture/older', name: 'Older local', mtime: 1699999999000, sessions: [] }
   ],
   listArchivedSessions: async () => [],
+  conversations: {
+    listArchived: async () => ${lifecycleOnly ? "[{ ...navigationConversation, id: 'local-archive', title: 'Archived local conversation', archivedAt: 1700000000000 }]" : '[]'}
+  },
   recentFolders: async () => Array.from({ length: 12 }, (_, index) => '/fixture/recent-' + index),
   catalogHealth: async () => ({ status: 'ready', source: 'empty' }),
   detect: async () => [], listSkills: async () => ({ state: 'unavailable', data: null }),
@@ -55,6 +58,7 @@ window.scry = {
   async remoteDesktopHostDisable() { state.hostDisableCalls++; state.hostEnabled = false }
 }
 if (${conversationNavigationOnly}) window.scry.conversations = {
+  ...window.scry.conversations,
   read: async () => ({ summary: navigationConversation, bindings: [], turns: Array.from({ length: 40 }, (_, index) => ({
     ordinal: index + 1, runId: 'conversation-run-' + index, bindingId: 'fixture', providerId: 'claude', delivery: { status: 'imported' },
     history: { runId: 'conversation-run-' + index, userText: 'Conversation prompt ' + index, done: true, items: [

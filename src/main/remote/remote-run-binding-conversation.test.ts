@@ -14,7 +14,7 @@ const request: AgentStartRequest = { prompt: 'continue', providerId: 'claude', c
 
 function launch(overrides: Partial<AgentStartRequest> = {}) {
   const managedConversation = { conversationId: marker.conversationId, runId: marker.runId } as unknown as ManagedConversationStart
-  const value: ManagedLaunch = { request: { ...request, ...overrides }, managedConversation, started: vi.fn(), failed: vi.fn() }
+  const value: ManagedLaunch<ManagedConversationStart> = { request: { ...request, ...overrides }, managedConversation, started: vi.fn(), failed: vi.fn() }
   return value
 }
 
@@ -55,6 +55,135 @@ describe('remote run binding: conversation runs', () => {
     expect(JSON.parse(progress.mock.calls[0]![0])).toMatchObject({
       event: 'bound', scryRunId: marker.runId, providerId: 'pi', agentProfileId: profile
     })
+  })
+
+  it('does not persist the legacy migration when admission refuses the run', async () => {
+    const legacyRotomFrom = 'pi:0123456789abcdef'
+    const rotomProfile = 'rotom:0123456789abcdef'
+    const prepared = launch({ providerId: 'rotom', agentProfileId: rotomProfile })
+    prepared.managedConversation.legacyRotomFrom = legacyRotomFrom
+    const progress = vi.fn()
+    const startAppRun = vi.fn(async () => { throw new Error('admission refused') })
+    await expect(createRemoteRunBinding({ startAppRun, managedLaunch: () => prepared })({
+      runId: 'ledger-migration',
+      routing: { ...routing, providerId: 'rotom', agentProfileId: rotomProfile, resume: 'native-legacy' },
+      progress, output: vi.fn(), grantScope: 'local'
+    })).rejects.toThrow('admission refused')
+    const sessionMarkers = progress.mock.calls.map((call) => JSON.parse(call[0] as string))
+      .filter((marker) => marker.event === 'session')
+    expect(sessionMarkers.some((marker) => 'legacyRotomFrom' in marker)).toBe(false)
+    expect(prepared.failed).toHaveBeenCalledWith(expect.objectContaining({ message: 'admission refused' }))
+  })
+
+  it('announces the verified legacy Pi profile only once the Provider binds the resumed session', async () => {
+    const legacyRotomFrom = 'pi:0123456789abcdef'
+    const rotomProfile = 'rotom:0123456789abcdef'
+    const prepared = launch({ providerId: 'rotom', agentProfileId: rotomProfile })
+    prepared.managedConversation.resumeSessionId = 'native-legacy'
+    prepared.managedConversation.legacyRotomFrom = legacyRotomFrom
+    const progress = vi.fn()
+    let atStart: Array<Record<string, unknown>> = []
+    const startAppRun = vi.fn(async (input: StartInput) => {
+      atStart = progress.mock.calls.map((call) => JSON.parse(call[0] as string))
+      input.onStarted?.(input.runId)
+      input.onSession?.('native-legacy')
+      return { status: 'completed' as const, recording: 'committed' as const }
+    })
+    await createRemoteRunBinding({ startAppRun, managedLaunch: () => prepared })({
+      runId: 'ledger-migration',
+      routing: { ...routing, providerId: 'rotom', agentProfileId: rotomProfile, resume: 'native-legacy' },
+      progress, output: vi.fn(), grantScope: 'local'
+    })
+    expect(atStart.some((marker) => 'legacyRotomFrom' in marker)).toBe(false)
+    const sessionMarkers = progress.mock.calls.map((call) => JSON.parse(call[0] as string))
+      .filter((marker) => marker.event === 'session')
+    expect(sessionMarkers).toContainEqual({ event: 'session', externalSessionId: 'native-legacy', resumed: true })
+    expect(sessionMarkers).toContainEqual({ event: 'session', externalSessionId: 'native-legacy', legacyRotomFrom })
+    expect(sessionMarkers.filter((marker) => 'legacyRotomFrom' in marker)).toHaveLength(1)
+  })
+
+  it('does not carry the verified legacy profile onto a different session or one with no resumed binding', async () => {
+    for (const scenario of [
+      { resumeSessionId: 'native-legacy' as string | null, emitted: 'native-new' },
+      { resumeSessionId: null, emitted: 'native-legacy' }
+    ]) {
+      const legacyRotomFrom = 'pi:0123456789abcdef'
+      const rotomProfile = 'rotom:0123456789abcdef'
+      const prepared = launch({ providerId: 'rotom', agentProfileId: rotomProfile })
+      prepared.managedConversation.resumeSessionId = scenario.resumeSessionId
+      prepared.managedConversation.legacyRotomFrom = legacyRotomFrom
+      const progress = vi.fn()
+      const startAppRun = vi.fn(async (input: StartInput) => {
+        input.onSession?.(scenario.emitted)
+        return { status: 'completed' as const, recording: 'committed' as const }
+      })
+      await createRemoteRunBinding({ startAppRun, managedLaunch: () => prepared })({
+        runId: 'ledger-no-migration',
+        routing: {
+          ...routing, providerId: 'rotom', agentProfileId: rotomProfile,
+          ...(scenario.resumeSessionId ? { resume: scenario.resumeSessionId } : {})
+        },
+        progress, output: vi.fn(), grantScope: 'local'
+      })
+      const sessionMarkers = progress.mock.calls.map((call) => JSON.parse(call[0] as string))
+        .filter((marker) => marker.event === 'session')
+      expect(sessionMarkers).toContainEqual({ event: 'session', externalSessionId: scenario.emitted })
+      expect(sessionMarkers.some((marker) => 'legacyRotomFrom' in marker)).toBe(false)
+    }
+  })
+
+  it('announces the verified legacy profile once and never on a later session id', async () => {
+    const legacyRotomFrom = 'pi:0123456789abcdef'
+    const rotomProfile = 'rotom:0123456789abcdef'
+    const prepared = launch({ providerId: 'rotom', agentProfileId: rotomProfile })
+    prepared.managedConversation.resumeSessionId = 'native-legacy'
+    prepared.managedConversation.legacyRotomFrom = legacyRotomFrom
+    const progress = vi.fn()
+    const startAppRun = vi.fn(async (input: StartInput) => {
+      input.onStarted?.(input.runId)
+      input.onSession?.('native-legacy')
+      input.onSession?.('native-legacy')
+      input.onSession?.('native-later')
+      return { status: 'completed' as const, recording: 'committed' as const }
+    })
+    await createRemoteRunBinding({ startAppRun, managedLaunch: () => prepared })({
+      runId: 'ledger-repeated-migration',
+      routing: { ...routing, providerId: 'rotom', agentProfileId: rotomProfile, resume: 'native-legacy' },
+      progress, output: vi.fn(), grantScope: 'local'
+    })
+    const sessionMarkers = progress.mock.calls.map((call) => JSON.parse(call[0] as string))
+      .filter((marker) => marker.event === 'session')
+    expect(sessionMarkers).toEqual([
+      { event: 'session', externalSessionId: 'native-legacy', resumed: true },
+      { event: 'session', externalSessionId: 'native-legacy', legacyRotomFrom },
+      { event: 'session', externalSessionId: 'native-legacy' },
+      { event: 'session', externalSessionId: 'native-later' }
+    ])
+  })
+
+  it('leaves native Pi and Rotom continuations without a legacy migration marker', async () => {
+    for (const target of [
+      { providerId: 'pi', agentProfileId: 'pi:default', resume: 'native-pi' },
+      { providerId: 'rotom', agentProfileId: 'rotom:default', resume: 'native-rotom' }
+    ] as const) {
+      const prepared = launch({ providerId: target.providerId, agentProfileId: target.agentProfileId })
+      prepared.managedConversation.resumeSessionId = target.resume
+      const progress = vi.fn()
+      const startAppRun = vi.fn(async (input: StartInput) => {
+        input.onSession?.(target.resume)
+        return { status: 'completed' as const, recording: 'committed' as const }
+      })
+      await createRemoteRunBinding({ startAppRun, managedLaunch: () => prepared })({
+        runId: 'ledger-native',
+        routing: {
+          ...routing, providerId: target.providerId, agentProfileId: target.agentProfileId, resume: target.resume
+        },
+        progress, output: vi.fn(), grantScope: 'local'
+      })
+      const sessionMarkers = progress.mock.calls.map((call) => JSON.parse(call[0] as string))
+        .filter((marker) => marker.event === 'session' && !marker.resumed)
+      expect(sessionMarkers).toEqual([{ event: 'session', externalSessionId: target.resume }])
+    }
   })
 
   it('fails before any Provider when the launch is gone, as after a daemon restart', async () => {

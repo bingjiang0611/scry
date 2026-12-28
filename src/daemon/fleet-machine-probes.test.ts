@@ -125,6 +125,7 @@ describe('local fleet probes with real git fixtures', () => {
           health: { state: 'unknown', transport: 'app-server' }
         }),
         descriptor({ id: 'qoder', runtimeProvider: 'qoder_cli', available: false, unavailableReason: '未安装' }),
+        descriptor({ id: 'rotom', runtimeProvider: 'pi_rpc' }),
         descriptor({
           id: 'pi',
           runtimeProvider: 'pi_rpc',
@@ -156,6 +157,7 @@ describe('local fleet probes with real git fixtures', () => {
       providerModels: (providerId) => {
         if (providerId === 'claude') return ['claude-a', 'claude-b']
         if (providerId === 'pi') return ['pi-1']
+        if (providerId === 'rotom') return ['rotom-1']
         return null
       }
     })
@@ -192,6 +194,7 @@ describe('local fleet probes with real git fixtures', () => {
     expect(providers.get('codex')).toEqual({ providerId: 'codex', availability: 'ready', models: null })
     expect(providers.get('qoder')).toEqual({ providerId: 'qoder', availability: 'unavailable', models: null })
     expect(providers.get('pi')).toEqual({ providerId: 'pi', availability: 'ready', models: ['pi-1'] })
+    expect(providers.get('rotom')).toEqual({ providerId: 'rotom', availability: 'ready', models: ['rotom-1'] })
     // Missing descriptors are unknown; experimental providers disabled by env are unavailable.
     expect(providers.get('opencode')).toEqual({ providerId: 'opencode', availability: 'unknown', models: null })
     expect(providers.get('antigravity')).toEqual({ providerId: 'antigravity', availability: 'unavailable', models: null })

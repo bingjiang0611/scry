@@ -49,4 +49,11 @@ export const PROVIDER_BRAND_MARKS: Record<ProviderId, ProviderBrandMark> = {
       'M10.4 3h3.2L20.5 21h-3.6l-1.5-4.2H8.6L7.1 21H3.5L10.4 3zm-.7 10.9h4.6L12 7.4l-2.3 6.5z',
     ]
   },
+  // 中性几何字母标「R」（非 Rotom 品牌商标），遵循同一 24×24 viewBox 实心路径契约。
+  rotom: {
+    fillRule: 'evenodd',
+    paths: [
+      'M5 3h8.1c3.7 0 6.3 2.2 6.3 5.8 0 2.5-1.3 4.4-3.6 5.3L20.5 21h-4.3l-3.8-6.2H9.2V21H5V3zm4.2 3.4v5h3.8c1.6 0 2.5-.9 2.5-2.5s-.9-2.5-2.5-2.5H9.2z',
+    ]
+  },
 }

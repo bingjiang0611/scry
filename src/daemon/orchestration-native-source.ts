@@ -30,10 +30,16 @@ export async function locateOwnedTranscript(
   homeDir: string,
   cwd: string,
   provider: TranscriptSource['provider'],
-  nativeSessionId: string
+  nativeSessionId: string,
+  legacyRotom = false
 ): Promise<TranscriptSource | undefined> {
   const path = provider === 'claude' ? transcriptPath(cwd, nativeSessionId, homeDir)
-    : (await locatePiNativeSession({ sessionRoot: join(homeDir, '.pi', 'agent', 'sessions'), cwd, sessionId: nativeSessionId }))?.canonical
+    : provider === 'pi' || provider === 'rotom'
+      ? (await locatePiNativeSession({
+        sessionRoot: join(homeDir, '.pi', 'agent', 'sessions'), cwd, sessionId: nativeSessionId, providerId: provider,
+        ...(legacyRotom ? { legacyRotom: true } : {})
+      }))?.canonical
+      : undefined
   if (!path || !trustedOwnedFile(homeDir, path)) return undefined
   return { provider, nativeSessionId, path }
 }

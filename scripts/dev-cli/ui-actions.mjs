@@ -138,11 +138,11 @@ async function step(action, target, perform) {
 /** @param {UiSession} session @param {string} selector @param {number} [timeoutMs] */
 const click = (session, selector, timeoutMs) => pointer(session, { selector, timeoutMs }, 'click')
 
-/** Open a project's draft via its plus button; its heading only toggles the list. @param {UiOptions & {cwd: string, session?: UiSession}} options */
+/** Open a project's ordinary draft via its plus button. @param {UiOptions & {cwd: string, session?: UiSession}} options */
 export function uiSelectProject(options) {
   const { cwd, timeoutMs } = options
   return inSession(options, session => step('select-project', cwd, async () => {
-    const selected = `${projectSelector(cwd)}.on`
+    const selected = `${projectSelector(cwd)}.on:not([aria-current="page"])`
     const selectedBefore = await session.evaluate(`Boolean(${node(selected)})`)
     if (!selectedBefore) await pointer(session, { selector: projectSelector(cwd), timeoutMs }, 'hover')
     const pointerStep = selectedBefore ? null : await click(session, projectNew(cwd), timeoutMs)
@@ -158,7 +158,7 @@ export function uiNewChat(options) {
     if (convId) {
       const selector = `.sidebar button.sb-sess[data-conversation-id=${JSON.stringify(convId)}]`
       if (await session.evaluate(currentConversation) === convId) return { conversationId: convId, alreadySelected: true }
-      const collapsed = cwd && `${projectSelector(cwd)}[aria-expanded="false"]`
+      const collapsed = cwd && `.sidebar .sb-proj-toggle[aria-expanded="false"]:has(+ ${projectSelector(cwd).replace('.sidebar ', '')})`
       if (collapsed && await session.evaluate(`!${node(selector)} && Boolean(${node(collapsed)})`)) await click(session, collapsed, timeoutMs)
       const pointerStep = await click(session, selector, timeoutMs)
       await waitUi(session, `(${currentConversation}) === ${JSON.stringify(convId)} && Boolean(${node(input)})`, timeoutMs)
@@ -171,15 +171,16 @@ export function uiNewChat(options) {
   }))
 }
 
-/** @param {UiOptions & {provider: string, profile?: string, session?: UiSession}} options */
+/** @param {UiOptions & {provider?: string, profile?: string, session?: UiSession}} options */
 export function uiSelectProvider(options) {
-  const { provider, profile, timeoutMs } = options
+  const { profile, timeoutMs } = options
+  const provider = options.provider ?? (profile?.startsWith('rotom:') ? 'rotom' : 'pi')
   return inSession(options, session => step('select-provider', { provider, profile }, async () => {
     let agentId = provider
     let agentProfileId
-    if (provider === 'pi' || profile) {
+    if (provider === 'pi' || provider === 'rotom' || profile) {
       const agents = await session.rpc('detectFast')
-      const candidates = agents.filter(agent => (agent.id === provider || agent.id.startsWith(`${provider}:`)) &&
+      const candidates = agents.filter(agent => !agent.unavailableReason && (agent.id === provider || agent.id.startsWith(`${provider}:`)) &&
         (profile ? agent.agentProfileId === profile || agent.id === profile : agent.agentProfileId))
       const current = await session.evaluate(`${node(agentTrigger)}?.dataset.agentId`)
       const selected = candidates.find(agent => agent.id === current)

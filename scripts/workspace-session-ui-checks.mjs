@@ -8,12 +8,13 @@ import { nativeUiPointer } from './native-ui-pointer.mjs'
 import { exerciseWorkspaceDiffBounds } from './workspace-session-ui-stress.mjs'
 import { exerciseDiffWorkbench } from './diff-workbench-ui.mjs'
 import { prepareWorkspaceSessionFixture } from './workspace-session-ui-fixture.mjs'
+import { assertIndependentDependency, disableDependencyReuse, exerciseWorktreeTools } from './workspace-session-ui-tools.mjs'
 import { assertPickerAnchored, assertNewWorktreeDefaults, assertCompactMenus } from './workspace-session-ui-picker.mjs'
 import { wait, sendWorkspacePrompt } from './workspace-session-ui-run.mjs'
 import { selectDiffScope, exerciseTurnMenu } from './diff-inspector-ui.mjs'
 import { assertHooksIdle, installHookTraps } from './workspace-session-ui-hooks.mjs'
 import { providerInputs, appRunEvidence } from './workspace-session-ui-evidence.mjs'
-import { openWorktreeSession } from './workspace-session-ui-open.mjs'
+import { openProjectDraft, openWorktreeSession } from './workspace-session-ui-open.mjs'
 
 const json = JSON.stringify
 /** Production App + preload + native Git, with the existing isolated, non-network Provider fixture. */
@@ -45,19 +46,7 @@ export async function exerciseWorkspaceSessions(context) {
     const result = await cdp.send('Page.captureScreenshot', { format: 'png' })
     writeFileSync(join(evidence, `${name}.png`), Buffer.from(result.data, 'base64'))
   }
-  const newDraft = async cwd => {
-    const selector = `.sb-proj-new[aria-label$=${json(cwd)}]`
-    await wait(() => evaluate(`Boolean(document.querySelector(${json(selector)}))`), `project ${cwd}`)
-    const header = `.sb-proj-row:has(${selector}) .sb-proj-head`
-    const point = await evaluate(`(${nativeUiPointer.toString()})(${json(header)}, { timeoutMs: 5000, scroll: true })`)
-    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
-    // Scrolling after moving the pointer can un-hover the row on short displays.
-    await click(selector, '', { scroll: false })
-    await wait(() => evaluate(`document.querySelector('.workspace-context-strip button')?.disabled === false &&
-      [${json(cwd)}, ${json(realpathSync(cwd))}].some(path =>
-        document.querySelector('[data-workspace-menu="workspace"]')?.title.endsWith(path)) &&
-      document.querySelector('textarea') && !document.querySelector('.workspace-picker')`), 'fresh native draft for selected workspace')
-  }
+  const newDraft = cwd => openProjectDraft({ cwd, evaluate, click, wait, cdp })
   const openPicker = async () => {
     await click('[data-workspace-menu="refs"]')
     await wait(() => evaluate(`Boolean(document.querySelector('.workspace-picker .workspace-choice'))`), 'bounded branch inventory')
@@ -143,6 +132,7 @@ export async function exerciseWorkspaceSessions(context) {
     await key('Escape', 'Escape', 27)
     await click('[data-workspace-menu="workspace"]')
     await wait(() => evaluate(`document.querySelectorAll('.workspace-mode-choice')[1]?.disabled === false`), 'new worktree available')
+    await wait(() => evaluate(`Boolean(document.querySelector('.workspace-picker [data-dependency-reuse]:enabled:checked'))`), 'dependency reuse on by default')
     await screenshot('workspace-menu-dark')
     await click('.workspace-mode-choice', '新建 worktree')
     await apply()
@@ -160,6 +150,7 @@ export async function exerciseWorkspaceSessions(context) {
     const target = created.run.cwd
     assert.ok(target.startsWith(join(realpathSync(userDataDir), 'worktrees') + '/'), target)
     assert.equal(git(target, 'branch', '--show-current'), generatedBranch)
+    assertIndependentDependency(workspace, target)
     await wait(() => evaluate(`document.querySelector('[data-workspace-menu="workspace"]')?.textContent.includes('worktree')`), 'bound session identifies its worktree')
     await wait(() => evaluate(`document.querySelector('[data-project-path=${JSON.stringify(canonicalWorkspace)}]')?.closest('.sb-proj')?.querySelector('.sb-sess[aria-current="true"][data-conversation-id] .sb-sesstext')?.title === ${JSON.stringify(target)}`), 'worktree session stays under source project')
     assert.equal(await evaluate(`Boolean(document.querySelector('[data-project-path=${JSON.stringify(target)}]'))`), false, 'worktree storage id is not a project group')
@@ -232,6 +223,7 @@ export async function exerciseWorkspaceSessions(context) {
     await newDraft(canonicalWorkspace)
     await click('[data-workspace-menu="workspace"]')
     await wait(() => evaluate(`document.querySelectorAll('.workspace-mode-choice')[1]?.disabled === false`), 'failure fixture worktree available')
+    await disableDependencyReuse({ click, evaluate })
     await click('.workspace-mode-choice', '新建 worktree')
     await apply()
     const failedBranch = await assertNewWorktreeDefaults(evaluate)
@@ -243,9 +235,11 @@ export async function exerciseWorkspaceSessions(context) {
     assert.equal(failedRecord.status, 'failed')
     assert.equal(git(failed.run.cwd, 'branch', '--show-current'), failedBranch)
     assert.ok(existsSync(failed.run.cwd), 'Provider failure must not delete the prepared worktree')
+    const tools = await exerciseWorktreeTools({ cwd: failed.run.cwd, target, userDataDir, git, click, type, key, evaluate, cdp, openWorktree, screenshot })
+    assertHooksIdle(hookMarkers)
     await exerciseWorkspaceDiffBounds({ target, openWorkspace: openWorktree, click, evaluate, key, wait, screenshot, cdp })
     assert.equal(inputs().length, 5, 'three workspace paths, one follow-up and one explicit failure; pressure and reload never launch a Provider')
-    writeFileSync(join(evidence, 'result.json'), json({ current, created, second, reused, failed, firstRecord, secondRecord, reusedRecord, failedRecord }))
+    writeFileSync(join(evidence, 'result.json'), json({ current, created, second, reused, failed, firstRecord, secondRecord, reusedRecord, failedRecord, tools }))
     console.log(json({ test: 'production workspace first-send and scoped diff UI', current: current.run.cwd,
       created: target, reused: existingCanonical, providerInvocations: inputs().length, archiveTurns: 4, workspaceRecords: 0, providerFailureRetainedWorktree: true,
       sourceIndexUnchanged: true, readonlySelection: true, scopes: ['branch', 'workspace', 'latest', 'turn'], narrowInert: true, evidence }))

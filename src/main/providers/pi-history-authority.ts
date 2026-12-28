@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { HistoryReaderConnection } from '../conversation-history-reader'
+import { ORCHESTRATION_SERVER_NAME } from './orchestration-injection'
 import type { ProviderRunRequest } from './types'
 
 /**
@@ -48,6 +49,7 @@ export function piExtensionEnv(
     ? {
         SCRY_MCP_URL: orchestration.url,
         SCRY_MCP_TOKEN: orchestration.credential,
+        SCRY_MCP_GROUP: ORCHESTRATION_SERVER_NAME,
         SCRY_HISTORY_READER_SNAPSHOT: authority.snapshotId
       }
     : {

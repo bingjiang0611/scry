@@ -2,12 +2,12 @@ import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync, symlinkSync, copyFileSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { loadavg, cpus } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import electron from 'electron'
 import { nativeUiPointer } from './native-ui-pointer.mjs'
+import { freePort } from './electron-debug-port.mjs'
 import { connectConcurrentApp } from './concurrent-performance-cdp.mjs'
 import { readDaemonHookTrees, assertScopedDelivery } from './concurrent-performance-summary.mjs'
 import { exerciseConcurrentDiffDemand } from './concurrent-diff-demand-ui.mjs'
@@ -38,7 +38,7 @@ const output = []
 const hash = value => createHash('sha256').update(value).digest('hex')
 const files = ['scripts/concurrent-performance.mjs', 'scripts/concurrent-performance-probe.cjs',
   'scripts/concurrent-performance.config.ts', 'scripts/fixtures/concurrent-performance-provider.ts', 'scripts/native-ui-pointer.mjs',
-  'scripts/concurrent-performance-cdp.mjs', 'scripts/concurrent-performance-summary.mjs', 'scripts/concurrent-diff-demand-ui.mjs',
+  'scripts/electron-debug-port.mjs', 'scripts/concurrent-performance-cdp.mjs', 'scripts/concurrent-performance-summary.mjs', 'scripts/concurrent-diff-demand-ui.mjs',
   'scripts/concurrent-performance-launch.mjs', 'scripts/concurrent-performance-timer.mjs', 'scripts/smoke-app-entries.mjs',
   'scripts/owned-daemon-app.mjs', 'scripts/owned-app-processes.mjs',
   'scripts/session-open-bench-daemon.mjs', 'scripts/session-open-bench-mode.mjs', ...daemonSupportFiles]
@@ -69,10 +69,7 @@ try {
   writeFileSync(join(userData, 'recent-folders.json'), JSON.stringify(workspaces))
   const bootstrap = join(temp, 'app')
   writeConcurrentAppEntry(bootstrap, root, probe)
-  const server = createServer()
-  await new Promise(ready => server.listen(0, '127.0.0.1', ready))
-  const port = server.address().port
-  await new Promise(ready => server.close(ready))
+  const port = await freePort()
   const env = { ...process.env, HOME: home, SCRY_DAEMON_SMOKE_PROVIDER: '1', SCRY_DAEMON_CREDENTIAL_PLAINTEXT: '1', SCRY_TEST_APP: '1', SCRY_PERF_LOG: '1', ELECTRON_ENABLE_LOGGING: '1',
     SCRY_ELECTRON_SMOKE_PROVIDER: '1', SCRY_ELECTRON_SMOKE_CONVERSATIONS: '1', SCRY_DISABLED_PROVIDERS: 'codex,qoder,opencode,pi', SCRY_REMOTE_HOST: '0',
     SCRY_CLI_PATH: cli, SCRY_CONCURRENT_PROBE: probe, SCRY_CONCURRENT_LOG: probeLog, SCRY_CONCURRENT_ROLE: 'main' }

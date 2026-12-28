@@ -38,11 +38,11 @@ struct HistoryChunkView: View {
   }
 }
 
-struct PiBackgroundSummary: View {
+struct BackgroundSummary: View {
   let background: G0Transport.RunHistoryBackground
   private var text: String {
-    ConversationCopy.piBackground(count: background.count, state: background.state,
-                                   names: background.tasks.map(\.name), truncated: background.truncated)
+    ConversationCopy.background(source: background.source, count: background.count, state: background.state,
+                                names: background.tasks.map(\.name), truncated: background.truncated)
   }
   var body: some View {
     Text(text)

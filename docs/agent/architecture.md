@@ -71,6 +71,10 @@ React renderer
 
 ## daemon、编排与内置 MCP
 
+- **项目主对话**由 `ConversationStore.openProjectMain` 在同一宿主的 ownership 临界区按 canonical cwd 找回或创建，持久身份是带 `projectMain` 标记的随机会话 ID。桌面从 `conversation:projectChat` 进入，配对端从 `projectChat` 进入。首次明确打开可建空对话。带 `rootId` 的读取和恢复只能查找。会话列表从同一份目录元数据识别主会话。
+- **任务与权限**由 `src/daemon/project-chat.ts` 校验项目、会话文件和当前投影，`project-chat-tasks.ts` 按主会话归属读取直接委派的状态。查看列表不会领取结果。协调说明只随允许使用会话工具的主对话人工输入交给 Provider。查看历史不会把这些说明写成用户输入。主对话后续轮次不会取得原运行专属的领取、回答或停止权。
+- **远端操作**通过 `projectHistory` 读取有界的可见历史，通过 `projectSubmit` 和已有的意图账本发起受管运行。主机在受理和派发时核对目标和设备权限。用户直接追问执行对话沿用该会话，不重开原委派。普通会话、自动唤醒和 Fleet 计划保留原有执行路径。
+
 - **进程分工**：自 S3 起只有 daemon 运行 Provider；Electron main 经 daemon 本地通道控制，并保留 App 自己的投影（[ADR 035](../adr/035-host-runtime-composition.md)）。daemon 存活与登录服务分开（[ADR 039](../adr/039-daemon-service-lifecycle.md)）。
 - **编排存储**：`src/host-runtime/orchestration/` 是 SQLite 事件日志加投影。`decide(cmd, view)` 只读视图、产出事件 / effect / 回执，不做 I/O；派发前重验 grant、canonical cwd、workspace authority 与 trust（[ADR 038](../adr/038-orchestration-decisions-and-delivery.md)）。证据原子提交、不确定写入加 fence（[ADR 036](../adr/036-orchestration-storage-durability.md)）。迁移是 `schema.ts` 里只追加的 `ORCH_DDL_V<n>`。
 - **交接**：Scry 会话对应 t3 的 AppThread，binding 对应 ProviderThread。`orch_handoff_cursor` 自迁移 V26 起按会话绑定键 `(provider, profile, cwd, native_session_id)` 记录已同步位置：同一 Provider 下不同 Agent Profile 或目录互不覆盖，旧行无法证明归属时不据此跳过历史。换 Provider 时按该位置补交缺失轮次，预算见 `conversation-handoff-budget.ts`（16k token / 64 KB）；被省略的内容由冻结快照经 `scry_thread_read` 读取。可见历史不等于已投递上下文（[ADR 014](../adr/014-conversation-ownership-and-side-chat.md)）。

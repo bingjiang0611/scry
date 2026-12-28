@@ -7,6 +7,7 @@ extension RemoteRunStore {
   var providerControlsNotice: String? {
     if providerControlsLoading { return ConnectionCopy.providerControlsLoading }
     if let providerControlsError { return providerControlsError }
+    if requiresPermissionChoice { return ConnectionCopy.permissionRequired }
     if let restoredControlsError { return restoredControlsError }
     if providerDiscoverySupported == false { return ConnectionCopy.legacyProviderControls }
     return controlsReady ? ConnectionCopy.providerControlsObserved(chosenProvider?.observedAt) : nil
@@ -17,6 +18,27 @@ extension RemoteRunStore {
     }
     return chosenProvider?.efforts ?? []
   }
+  // The host marks an owner-configured mode as the default. A Provider merely
+  // listing full access, even as its only mode, does not make it a default.
+  static func defaultPermission(for provider: G0Transport.RunProviderRef) -> String? {
+    guard let options = provider.permissions else { return "default" }
+    return options.first(where: { $0.isDefault == true })?.id ?? options.first(where: { $0.id == "default" })?.id
+  }
+
+  var permissionOptions: [G0Transport.RunControlOption] {
+    guard let provider = chosenProvider else { return [] }
+    if let options = provider.permissions { return options }
+    // A legacy catalog without permission metadata only supports the default.
+    guard providerControlsLoaded, !providerControlsLoading, permissionMode != "default" else { return [] }
+    return [.init(id: "default", label: ConnectionCopy.defaultApproval)]
+  }
+
+  var requiresPermissionChoice: Bool {
+    guard let provider = chosenProvider, !providerControlsLoading, providerControlsLoaded,
+          let options = provider.permissions, !options.isEmpty else { return false }
+    return !options.contains { $0.id == permissionMode } && Self.defaultPermission(for: provider) == nil
+  }
+
   // A permission the Provider does not offer (or a restored permission the host
   // no longer reports). Never auto-replaced; the composer offers an explicit switch.
   var permissionSelectionIssue: String? {
@@ -44,13 +66,23 @@ extension RemoteRunStore {
     }
     return nil
   }
-  // True when the only thing keeping controls unready is a restored choice the
-  // Provider no longer offers, which re-reading cannot resolve.
-  var restoredControlsBlockSend: Bool { !restoredControlErrors.isEmpty }
+  private var currentProviderControls: G0Transport.RunProviderRef? {
+    guard providerControlsLoaded, !providerControlsLoading, providerControlsError == nil,
+          let provider = chosenProvider, provider.available,
+          let cwd = chosen?.path, providerControlsCwd == cwd else { return nil }
+    return provider
+  }
+
+  // A failed refresh needs a retry. Stale choices cannot authorize a reset,
+  // and a full-access-only list without a default requires an explicit choice.
+  var restoredControlsBlockSend: Bool {
+    guard !restoredControlErrors.isEmpty else { return false }
+    guard let provider = currentProviderControls else { return false }
+    return restoredControlErrors[.permission] == nil || Self.defaultPermission(for: provider) != nil
+  }
+
   var controlsReady: Bool {
-    guard restoredControlsError == nil, providerControlsError == nil, !providerControlsLoading,
-          providerControlsLoaded, let provider = chosenProvider, provider.available,
-          let cwd = chosen?.path, providerControlsCwd == cwd else { return false }
+    guard restoredControlsError == nil, let provider = currentProviderControls else { return false }
     if let permissions = provider.permissions {
       guard permissions.contains(where: { $0.id == permissionMode }) else { return false }
     } else if permissionMode != "default" {
@@ -102,12 +134,19 @@ extension RemoteRunStore {
 
   func chooseProject(_ ref: G0Transport.RunProjectRef) {
     replaceRestoredContext(with: chosenProvider)
+    if chosen?.path != ref.path { resetProjectPermission() }
     chosen = ref
     if let provider = chosenProvider {
       loadProviderControls(providerId: provider.id, cwd: ref.path, agentProfileId: provider.agentProfileId)
       loadCommands(providerId: provider.id, cwd: ref.path, agentProfileId: provider.agentProfileId)
     }
   }
+  private func resetProjectPermission() {
+    permissionMode = "default"
+    providerControlsNeedDefaults = true
+    restoredControlErrors[.permission] = nil
+  }
+
   func chooseProvider(_ ref: G0Transport.RunProviderRef) {
     replaceRestoredContext(with: ref)
     applyProviderSelection(ref)
@@ -120,7 +159,7 @@ extension RemoteRunStore {
     chosenProvider = ref
     chosenModelId = nil
     chosenEffort = nil
-    permissionMode = ref.permissions?.first(where: { $0.id == "default" })?.id ?? ref.permissions?.first?.id ?? "default"
+    permissionMode = Self.defaultPermission(for: ref) ?? "default"
     restoreModelSelection()
     if let cwd = chosen?.path {
       loadProviderControls(providerId: ref.id, cwd: cwd, agentProfileId: ref.agentProfileId)
@@ -133,7 +172,8 @@ extension RemoteRunStore {
   }
 
   func selectionMatches(_ session: SessionIdentity) -> Bool {
-    session.scope == targetScope && chosen?.path == session.cwd &&
+    if session.projectChat != nil && session != modelSelectionSession { return false }
+    return session.scope == targetScope && chosen?.path == session.cwd &&
       chosenProvider?.id == session.providerId && chosenProvider?.agentProfileId == session.agentProfileId
   }
 
@@ -159,26 +199,27 @@ extension RemoteRunStore {
   // reported defaults. A valid user choice is never touched.
   @discardableResult
   func useProviderDefaultsForRestoredControls() -> Bool {
-    guard !restoredControlErrors.isEmpty else { return false }
+    guard restoredControlsBlockSend else { return false }
     #if DEBUG
     forcedStalePermission = false
     #endif
-    if restoredControlErrors[.permission] != nil, let provider = chosenProvider {
-      let preferred = provider.permissions?.first(where: { $0.isDefault == true })?.id
-        ?? provider.permissions?.first(where: { $0.id == "default" })?.id
-        ?? provider.permissions?.first?.id ?? "default"
+    if restoredControlErrors[.permission] != nil, let provider = chosenProvider,
+       let preferred = Self.defaultPermission(for: provider) {
       choosePermission(preferred)
     }
     if restoredControlErrors[.model] != nil || restoredControlErrors[.effort] != nil {
       chooseModel(nil)
     }
-    return true
+    return controlsReady
   }
 
   func loadSessionProviderControls(providerId: String, agentProfileId: String?, cwd: String, force: Bool = false) {
     // Session identity is presentation context, never a workspace grant. The
     // selected lookup and subsequent submit both revalidate it on the host.
-    if let current = chosen?.path, current != cwd { invalidateProviderReads() }
+    if chosen?.path != cwd {
+      invalidateProviderReads()
+      resetProjectPermission()
+    }
     chosen = .init(path: cwd, label: URL(fileURLWithPath: cwd).lastPathComponent)
     loadProviders(preferredId: providerId, preferredAgentProfileId: agentProfileId, force: force)
     if let provider = chosenProvider, provider.id == providerId, provider.agentProfileId == agentProfileId,
@@ -196,7 +237,7 @@ extension RemoteRunStore {
     guard controls.available else { return }
     if contextNeedsRestore { _ = restoreActiveContext(); return }
     if providerControlsNeedDefaults {
-      permissionMode = controls.permissions?.first(where: { $0.isDefault == true })?.id ?? controls.permissions?.first(where: { $0.id == "default" })?.id ?? controls.permissions?.first?.id ?? "default"
+      permissionMode = Self.defaultPermission(for: controls) ?? "default"
       providerControlsNeedDefaults = false
     }
     restoredControlErrors[.model] = chosenModelId.map { id in
@@ -219,7 +260,16 @@ extension RemoteRunStore {
     providerControlsError = nil
     providerControlsLoading = true
     #if DEBUG
-    if mockMode, let provider = chosenProvider { applyProviderControls(provider, cwd: cwd); return }
+    if mockMode, let provider = chosenProvider {
+      if failNextPreviewControlsRead {
+        failNextPreviewControlsRead = false
+        providerControlsLoading = false
+        providerControlsError = ConnectionCopy.providerControlsUnavailable
+      } else {
+        applyProviderControls(provider, cwd: cwd)
+      }
+      return
+    }
     #endif
     if providerDiscoverySupported == false, let provider = chosenProvider {
       // Preserve the negotiated legacy snapshot contract; it is not advertised
@@ -279,10 +329,13 @@ extension RemoteRunStore {
     if let session = modelSelectionSession,
        session.providerId != provider.id || session.agentProfileId != provider.agentProfileId { return nil }
     let gateway = loadConnection().map { RemoteHistoryCache.catalogKey(connection: $0, target: targetScope) } ?? "preview"
-    let fields = [gateway, provider.id, provider.agentProfileId ?? "",
-                  modelSelectionSession == nil ? "new" : "session",
-                  modelSelectionSession?.cwd ?? "", modelSelectionSession?.externalSessionId ?? "",
-                  modelSelectionSession?.localId ?? ""]
+    let fields: [String]
+    if let session = modelSelectionSession, let target = session.projectChat {
+      fields = [gateway, provider.id, provider.agentProfileId ?? "", "project", session.cwd, target.rootId, target.conversationId]
+    } else {
+      fields = [gateway, provider.id, provider.agentProfileId ?? "", modelSelectionSession == nil ? "new" : "session",
+                modelSelectionSession?.cwd ?? "", modelSelectionSession?.externalSessionId ?? "", modelSelectionSession?.localId ?? ""]
+    }
     return SHA256.hash(data: try! JSONEncoder().encode(fields)).map { String(format: "%02x", $0) }.joined()
   }
 
@@ -319,7 +372,7 @@ extension RemoteRunStore {
   }
 
   func choosePermission(_ id: String) {
-    guard chosenProvider?.permissions?.contains(where: { $0.id == id }) == true else { return }
+    guard permissionOptions.contains(where: { $0.id == id }) else { return }
     restoredControlErrors[.permission] = nil
     contextNeedsRestore = false
     providerControlsNeedDefaults = false

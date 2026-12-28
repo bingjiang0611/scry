@@ -60,6 +60,10 @@ export class RunTraceStreamSession {
 
   start(): void {
     this.off = this.options.port.onEvent((event) => this.handle(event))
+    this.subscribe()
+  }
+
+  private subscribe(): void {
     void this.options.port
       .subscribe({ runId: this.options.runId, subscriptionId: this.subscriptionId })
       .then((result) => this.onSubscribed(result))
@@ -93,8 +97,10 @@ export class RunTraceStreamSession {
       return
     }
     if (result.status !== 'subscribed') {
+      const ready = result.status === 'unavailable' && this.queue.some(event => event.kind === 'available')
       this.queue = []
       this.commits = []
+      if (ready) return this.subscribe()
       this.update({ status: result.status === 'limit' ? 'limit' : 'unavailable' })
       this.options.onTerminal(null)
       return
@@ -109,6 +115,15 @@ export class RunTraceStreamSession {
 
   private handle(event: RunTraceEvent): void {
     if (this.stopped || event.subscriptionId !== this.subscriptionId) return
+    if (event.kind === 'available') {
+      if (this.hydrated || event.runId !== this.options.runId) return
+      if (this.state.status === 'connecting') this.queue.push(event)
+      else if (this.state.status === 'unavailable') {
+        this.update({ status: 'connecting' })
+        this.subscribe()
+      }
+      return
+    }
     if (event.kind === 'health') {
       this.update({ health: traceLiveHealthOf(event.health) })
       if (event.health.resyncRequired && this.hydrated && !this.resyncInFlight) this.requestResync()

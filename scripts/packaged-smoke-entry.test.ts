@@ -1,6 +1,7 @@
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { finished } from 'node:stream/promises'
 import asar from '@electron/asar'
 import { expect, it } from 'vitest'
 import { addPackagedSmokeEntry } from './packaged-smoke-entry.mjs'
@@ -17,7 +18,8 @@ it('preserves the shipped entry and unpacked resources in a separate smoke archi
     await writeFile(join(content, 'index.js'), 'production')
     await writeFile(join(content, 'native.node'), 'unpacked native bytes')
     await writeFile(entry, 'fixture wrapper')
-    await asar.createPackageWithOptions(content, original, { unpack: '*.node' })
+    const archive = await asar.createPackageWithOptions(content, original, { unpack: '*.node' })
+    await finished(archive)
     await addPackagedSmokeEntry(original, fixture, entry, join(root, 'extracted'))
     expect(JSON.parse(asar.extractFile(original, 'package.json').toString()).main).toBe('index.js')
     const manifest = JSON.parse(asar.extractFile(fixture, 'package.json').toString())

@@ -31,7 +31,7 @@ export interface RecoverOrchestrationSummary {
   voidedProcessBoundEffects: number
   requeuedReplayableEffects: number
   failedUnknownEffects: number
-  /** D1: holds whose steer answer never arrived before the restart, now `unknown`. */
+  /** Queued steers restored to their slots because the old turn never confirmed consumption. */
   recoveredPendingSteers: number
 }
 
@@ -122,20 +122,23 @@ export function recoverOrchestrationOnStartup(
         outcome: 'rejected' as const,
         reason: 'host_restarted_before_provider_consumed'
       }
-      sink.execute({
+      const payloadSha256 = sha256Hex(canonicalJson(payload))
+      const restored = sink.execute({
         type: 'run.queue_steer_result',
-        commandId: `queue-steer-recovered:${held.runId}`,
+        commandId: `queue-steer-recovered:${payloadSha256}`,
         actor: 'system',
         scope: 'system',
         at: now,
         payload,
-        payloadSha256: sha256Hex(canonicalJson(payload))
+        payloadSha256
       })
-      summary.recoveredPendingSteers += 1
+      if (restored.kind === 'accepted') summary.recoveredPendingSteers += 1
     }
 
     for (const row of sink.listOutbox()) {
-      if (row.state !== 'pending' && row.state !== 'running') continue
+      const orphanedExpiry = row.state === 'voided' && row.runId !== null &&
+        (row.lastError === 'pending_expired' || (row.kind === 'provider.run.start' && row.expiresAt !== null))
+      if (row.state !== 'pending' && row.state !== 'running' && !orphanedExpiry) continue
       const spec = findEffectPolicy(row.kind)
       if (!spec) {
         // A4: unknown kind must not block startup. Park the row as failed with its kind recorded — and
@@ -167,7 +170,16 @@ export function recoverOrchestrationOnStartup(
       }
       const run = sink.getRun(row.runId)
       if (!run || TERMINAL_RUN_LIFECYCLES.has(run.lifecycle)) {
-        updateOutbox.run('done', row.leaseOwner, row.claimedAt, now, row.effectId)
+        if (!orphanedExpiry) updateOutbox.run('done', row.leaseOwner, row.claimedAt, now, row.effectId)
+        continue
+      }
+      if (orphanedExpiry) {
+        // A dispatched/admitted run was already admitted for execution: a legacy voided row
+        // cannot prove it never started, so leave it to the interruption evidence path.
+        if (run.lifecycle === 'recorded' || run.lifecycle === 'queued') {
+          cancelRun(run.runId, 'pending_expired')
+          summary.cancelledPending += 1
+        }
         continue
       }
 
@@ -188,7 +200,7 @@ export function recoverOrchestrationOnStartup(
           updateOutbox.run('voided', null, null, now, row.effectId)
           cancelRun(run.runId, 'conversation_start_unavailable')
           summary.cancelledPending += 1
-        } else if (now < intentAt || (row.expiresAt !== null && now > row.expiresAt)) {
+        } else if (now < intentAt || (row.expiresAt !== null && now >= row.expiresAt)) {
           updateOutbox.run('voided', null, null, now, row.effectId)
           cancelRun(run.runId, 'pending_expired')
           summary.cancelledPending += 1

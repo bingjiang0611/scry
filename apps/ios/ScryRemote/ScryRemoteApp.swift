@@ -8,11 +8,12 @@ struct ScryRemoteApp: App {
   init() {
     let model = AppModel()
     _model = StateObject(wrappedValue: model)
+    let push = model.push
     PushAppDelegate.onToken = { token in
-      Task { @MainActor in PushRegistrationController.shared.receivedToken(token) }
+      Task { @MainActor in push.receivedToken(token) }
     }
     PushAppDelegate.onFailure = { error in
-      Task { @MainActor in PushRegistrationController.shared.receivedRegistrationFailure(error) }
+      Task { @MainActor in push.receivedRegistrationFailure(error) }
     }
     #if DEBUG
     RemoteSelfTest.runIfRequested()
@@ -74,6 +75,8 @@ struct RootView: View {
       switch model.route {
       case .home, .newSession: WorkspaceShell(focusComposer: model.route == .newSession)
       case .chat: ChatView()
+      case let .projectChat(location):
+        ProjectChatView(location: location).id(location)
       case .pair: PairView()
       case .transcript:
         // A session switch inside this route (the waiting-decision banner)
@@ -175,12 +178,14 @@ struct RootView: View {
     .onChange(of: run.focusedQuestionIdentity) { _, id in model.showRunQuestion = model.canShowWorkspace && id != nil }
     .sheet(isPresented: Binding(get: { model.canShowWorkspace && model.showRunQuestion }, set: { model.showRunQuestion = $0 })) {
       if model.canShowWorkspace, let request = run.pendingQuestions.first {
+        let owner = run
+        let presented = owner.questionIdentity(request)
         RemoteQuestionSheet(request: request, subtitle: SheetCopy.context(title: questionSessionTitle,
           provider: (request.providerId ?? run.activeSessionIdentity?.providerId).map(ConnectionCopy.providerLabel)),
           submitting: run.questionAnswering, error: run.questionError,
-          onAnswer: { if model.canShowWorkspace { run.answerPendingQuestion(answers: $0) } },
-          onCancel: { if model.canShowWorkspace { run.answerPendingQuestion(answers: [:], cancel: true) } })
-          .id(run.questionIdentity(request))
+          onAnswer: { model.answerPresentedQuestion(presented, owner: owner, answers: $0) },
+          onCancel: { model.answerPresentedQuestion(presented, owner: owner, answers: [:], cancel: true) })
+          .id(presented)
       }
     }
     .simultaneousGesture(
@@ -259,6 +264,10 @@ struct RootView: View {
   private var focusedRunOnScreen: Bool {
     switch model.route {
     case .chat: return true
+    case let .projectChat(location):
+      guard targets.selectedScope == location.scope, let identity = run.activeSessionIdentity,
+            let target = identity.projectChat, identity.cwd == location.cwd else { return false }
+      return location.target.map { $0 == target } ?? (target.conversationId == target.rootId)
     case .transcript:
       guard !model.readOnlyTranscript, let s = model.openedSession else { return false }
       return run.activeSessionIdentity == s.identity
@@ -280,6 +289,6 @@ struct RootView: View {
     // transcript/new-task checks do not silently exercise ChatView instead.
     guard !ProcessInfo.processInfo.arguments.contains("-uiPreview") else { return }
     #endif
-    if model.canShowWorkspace, run.hasRecoverableRun { model.route = .chat }
+    if model.canShowWorkspace, run.hasRecoverableRun { model.returnToRun(scope: targets.selectedScope) }
   }
 }

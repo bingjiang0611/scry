@@ -31,10 +31,11 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
   let finalizeTail: Promise<void> = Promise.resolve()
   return {
     start(meta, abort) {
+      const providerId = meta.providerId ?? 'pi'
       const runId = `native-${Date.now().toString(36)}-${deps.nextRunSequence()}`
       const runState: ActiveRun = {
         runId,
-        providerId: 'pi',
+        providerId,
         agentProfileId: meta.profileId,
         cwd: meta.cwd,
         externalSessionId: meta.sessionId,
@@ -48,7 +49,7 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
       let binding: ConversationBinding | undefined
       let setup: Promise<void> | undefined
       const ready = (): Promise<void> => setup ??= (async () => {
-        const found = await findConversation(deps.conversationStore(), meta)
+        const found = await findConversation(deps.conversationStore(), meta, providerId)
         if (!found) return
         conversation = found.conversation
         binding = found.binding
@@ -65,7 +66,7 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
       })
       const control: RunControl = {
         runId,
-        providerId: 'pi',
+        providerId,
         interrupt: abort,
         forceKill: abort,
         stopBackgroundTask: async () => ({ status: 'unavailable', message: '原生续跑没有独立可停止的任务。' }),
@@ -91,7 +92,7 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
       return {
         runId,
         emit(event) {
-          const decorated = { ...event, providerId: 'pi' as const, runtimeProvider: 'pi_rpc' as const }
+          const decorated = { ...event, providerId, runtimeProvider: 'pi_rpc' as const }
           if (decorated.backgroundWork) decorated.backgroundWork = backgroundWorkForRun(decorated.backgroundWork, runId)
           appendCoalescedTrace(runState.items, decorated)
           deps.publishTrace(decorated)
@@ -100,7 +101,7 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
             appendUsage(
               storageUserDataDir(),
               {
-                providerId: 'pi', agentProfileId: meta.profileId, runtimeProvider: 'pi_rpc',
+                providerId, agentProfileId: meta.profileId, runtimeProvider: 'pi_rpc',
                 cwd: meta.cwd, externalSessionId: meta.sessionId, runId, source: decorated.usageSource
               },
               decorated
@@ -110,7 +111,7 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
         background(work: BackgroundWork) {
           if (work.tasks.length > 0 && meta.cwd) {
             void persistPiTaskStatus({
-              userDataDir: storageUserDataDir(), providerId: 'pi', agentProfileId: meta.profileId,
+              userDataDir: storageUserDataDir(), providerId, agentProfileId: meta.profileId,
               cwd: meta.cwd, sessionId: work.sessionId ?? meta.sessionId
             }, work).catch(() => undefined)
           }
@@ -142,7 +143,7 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
             // continuation before deciding whether a conversation turn can be written.
             await archiveTraceTurn({
               agentProfileId: meta.profileId,
-              providerId: 'pi',
+              providerId,
               runtimeProvider: 'pi_rpc',
               cwd: meta.cwd,
               sessionId: nativeSessionId,
@@ -156,7 +157,7 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
             binding = undefined
             runState.conversationId = undefined
             runState.attentionKey = undefined
-            const found = await findConversation(deps.conversationStore(), meta)
+            const found = await findConversation(deps.conversationStore(), meta, providerId)
             if (found) {
               conversation = found.conversation
               binding = found.binding
@@ -224,7 +225,7 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
           runId,
           ...(conversation ? { sessionId: conversation.id } : {}),
           ...(nativeSessionId ? { externalSessionId: nativeSessionId } : {}),
-          providerId: 'pi',
+          providerId,
           agentProfileId: meta.profileId,
           stopped: status === 'interrupted'
         })
@@ -232,7 +233,7 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
         runState.providerSettled = true
         runState.localFinalizing = false
         deps.runs.notifyChanged()
-        if (conversation) void deps.mirrorSessionTranscript('pi', meta.cwd, nativeSessionId)
+        if (conversation) void deps.mirrorSessionTranscript(providerId, meta.cwd, nativeSessionId)
         deps.runs.remove(runId)
       }
     }
@@ -243,12 +244,12 @@ async function findConversation(store: ConversationStore, meta: {
   profileId: string
   cwd: string | undefined
   sessionId: string
-}): Promise<{ conversation: Conversation; binding: ConversationBinding } | undefined> {
+}, providerId: ProviderId): Promise<{ conversation: Conversation; binding: ConversationBinding } | undefined> {
   const all = await store.loadOwnership()
   for (const conversation of all.values()) {
     if (conversation.cwd !== meta.cwd) continue
     const binding = conversation.bindings.find((candidate) =>
-      candidate.providerId === 'pi' && candidate.agentProfileId === meta.profileId &&
+      candidate.providerId === providerId && candidate.agentProfileId === meta.profileId &&
       candidate.nativeSessionId === meta.sessionId && !candidate.retiredReason)
     if (binding) return { conversation, binding }
   }

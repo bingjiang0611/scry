@@ -79,14 +79,33 @@ describe('D3: side chat lineage is attached when the session first exists', () =
   it('writes the child row only once the provider answered', () => {
     const handle = sink()
     try {
-      handle.execute({
+      const parentPayload = { sessionKey: 'native-parent', provider: 'pi', profile: null, cwd: '/w' }
+      expect(handle.execute({
+        type: 'session.create',
+        commandId: 'create-parent',
+        actor: 'system',
+        scope: 'system',
+        at: 1,
+        payload: parentPayload,
+        payloadSha256: sha256Hex(canonicalJson(parentPayload))
+      }).kind).toBe('accepted')
+      const runPayload = { runId: 'run-1', sessionKey: 'native-parent', provider: 'pi', profile: null, cwd: '/w', promptPreview: 'p', claimMode: 'immediate' as const }
+      const submitted = handle.execute({
         type: 'run.submit',
         commandId: 'run-1',
         actor: PEER,
         scope: 'remote',
         at: 5,
-        payload: { runId: 'run-1', sessionKey: 'native-parent', provider: 'pi', profile: null, cwd: '/w', promptPreview: 'p' }
-      } as never)
+        payload: runPayload,
+        payloadSha256: sha256Hex(canonicalJson(runPayload))
+      })
+      expect(submitted.kind).toBe('accepted')
+      expect(handle.getSession('native-parent')).toMatchObject({
+        sessionKey: 'native-parent', provider: 'pi', profile: null, cwd: '/w'
+      })
+      expect(handle.getRun('run-1')).toMatchObject({
+        runId: 'run-1', sessionKey: 'native-parent', provider: 'pi', profile: null, cwd: '/w'
+      })
       const conversation = {
         id: 'conv-child', cwd: '/w', revision: 2,
         bindings: [{ id: 'b1', providerId: 'pi' as const, continuationKey: 'k', nativeSessionId: 'native-child' }],
@@ -181,7 +200,7 @@ describe('D3: side chat lineage is attached when the session first exists', () =
       handle.execute({
         type: 'session.create', commandId: 'create-parent', actor: 'system', scope: 'system', at: 1,
         payload, payloadSha256: sha256Hex(canonicalJson(payload))
-      } as never)
+      })
       expect(handle.getSessionByConversation('conv-parent')?.sessionKey).toBe('native-parent')
       expect(handle.getSessionByConversation('missing')).toBeUndefined()
     } finally { handle.close() }

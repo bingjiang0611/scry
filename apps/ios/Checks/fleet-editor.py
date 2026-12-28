@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise FleetEditorState's prefer machine order against a decoded host fixture.
+"""Exercise Fleet schedule editing and trigger validation against decoded host fixtures.
 
 Compiles the production FleetEditor.swift, FleetModels.swift and FleetCopy.swift
 unmodified against a RemoteTransport module built from the real FleetCron.swift
@@ -19,13 +19,14 @@ fixture = r'''
 import Foundation
 import RemoteTransport
 
-func decodeSchedule(placement: String) throws -> FleetSchedule {
+func decodeSchedule(placement: String, state: String = "active",
+                    trigger: String = #"{"kind":"cron","expression":"0 9 * * *","timezone":"Asia/Shanghai"}"#) throws -> FleetSchedule {
   let json = """
   {
-    "id": "sched-1", "state": "active", "revision": 7,
+    "id": "sched-1", "state": "\(state)", "revision": 7,
     "origin": {"kind": "test"}, "createdAt": 1, "updatedAt": 2, "nextRunAt": null,
     "name": "原名称", "prompt": "运行任务",
-    "trigger": {"kind": "cron", "expression": "0 9 * * *", "timezone": "Asia/Shanghai"},
+    "trigger": \(trigger),
     "workspace": {"kind": "git_repo", "repository": "github.com/acme/scry"},
     "placement": \(placement),
     "strict": false,
@@ -103,6 +104,36 @@ do {
   autoEditor.toggleMachine("mac2")
   check("auto.saveStaysAuto", try draft(autoEditor).placement == .auto)
 
+  let openedAt = Date(timeIntervalSince1970: 1_800_000_036.125)
+  var once = FleetEditorState(now: openedAt)
+  once.name = "Single run"
+  once.prompt = "Check once"
+  once.repository = "github.com/acme/scry"
+  once.preferredModel = "sonnet"
+  once.triggerKind = .once
+  let initial = try once.validatedDraft(now: openedAt).get()
+  check("once.defaultsToNextHourAtMinutePrecision", initial.trigger == .once(at: 1_800_003_600_000))
+  check("once.nowIsNotFuture", (try? once.validatedDraft(now: once.onceAt).get()) == nil)
+  check("once.expiresWhileOpen", (try? once.validatedDraft(now: openedAt.addingTimeInterval(3_600)).get()) == nil)
+  once.onceAt = Date(timeIntervalSince1970: 1_700_000_000)
+  check("once.pastHasTriggerIssue", once.issues().contains { $0.field == "trigger" && $0.message == FleetCopy.onceMustBeFuture })
+  check("once.cannotCreateInPast", (try? once.validatedDraft().get()) == nil)
+  once.onceAt = openedAt.addingTimeInterval(120)
+  check("once.correctedTimeCanBeSaved", try once.validatedDraft(now: openedAt).get().trigger == .once(at: 1_800_000_156_125))
+  let oldOnce = try decodeSchedule(placement: #"{"mode":"auto"}"#, state: "paused",
+                                   trigger: #"{"kind":"once","at":1700000000123}"#)
+  var paused = FleetEditorState(schedule: oldOnce)
+  let completed = try decodeSchedule(placement: #"{"mode":"auto"}"#, state: "completed")
+  check("editing.activeAndPausedRemainEditable", autoLoaded.canEdit && oldOnce.canEdit)
+  check("editing.completedIsReadOnly", !completed.canEdit)
+  paused.name = "Renamed"
+  check("once.unchangedPausedTimeIsPreserved", try draft(paused).trigger == oldOnce.draft.trigger)
+  paused.onceAt.addTimeInterval(120)
+  check("once.cannotRescheduleIntoPast", (try? paused.validatedPatch().get()) == nil)
+  paused.triggerKind = .interval
+  paused.intervalAnchor = Date(timeIntervalSince1970: 1_700_000_000)
+  check("interval.pastAnchorIsValid", (try? paused.validatedPatch().get()) != nil)
+
   // Switching fixed to prefer keeps the single ordered source instead of
   // re-sorting the host's list; reselecting then appends to the end.
   let switchedLoaded = try decodeSchedule(
@@ -124,7 +155,7 @@ for (name, passed) in checks {
   print("\(passed ? "PASS" : "FAIL") \(name)")
 }
 let failures = checks.filter { !$0.1 }.count
-print("Fleet editor machine-order checks: \(checks.count), failures: \(failures)")
+print("Fleet editor checks: \(checks.count), failures: \(failures)")
 exit(failures == 0 ? 0 : 1)
 '''
 

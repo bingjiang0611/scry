@@ -79,4 +79,5 @@ export interface NativeTranscriptRun {
   providerId: ProviderId
   cwd: string
   resume?: string
+  legacyRotom?: boolean
 }

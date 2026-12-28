@@ -400,19 +400,54 @@ describe('fleet schedule actions', () => {
     expect(fleetSnapshot().schedules.status).toBe('ready')
   })
 
+  it('refills the current filter after deleting the last visible schedule with another page available', async () => {
+    const first = Array.from({ length: 50 }, (_, i) => scheduleFixture({ id: 'plan-' + i, state: 'paused' }))
+    const remaining = scheduleFixture({ id: 'remaining', state: 'paused' })
+    request.mockResolvedValueOnce({ schedules: first, nextCursor: 'more', total: 51 })
+    await refreshFleetSchedules('paused')
+    for (const schedule of first) {
+      request.mockResolvedValueOnce({ deleted: true, scheduleId: schedule.id })
+      if (schedule === first.at(-1)) request.mockResolvedValueOnce({ schedules: [remaining], nextCursor: null, total: 1 })
+      expect(await deleteFleetSchedule(schedule)).toEqual({ ok: true, value: true })
+    }
+    expect(fleetSnapshot().schedules).toMatchObject({
+      filter: 'paused', status: 'ready', items: [remaining], total: 1, cursor: null, loadingMore: false
+    })
+    expect(payloads('schedule.list').at(-1)).toMatchObject({ state: 'paused' })
+    expect(payloads('schedule.list').at(-1)?.cursor).toBeUndefined()
+  })
+
+  it('reports a failed refill without undoing the confirmed deletion or claiming the schedule list is empty', async () => {
+    const first = scheduleFixture()
+    const remaining = scheduleFixture({ id: 'sch_next' })
+    request
+      .mockResolvedValueOnce({ schedules: [first], nextCursor: 'more', total: 2 })
+      .mockResolvedValueOnce({ deleted: true, scheduleId: first.id })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ schedules: [remaining], nextCursor: null, total: 1 })
+    await refreshFleetSchedules()
+    expect(await deleteFleetSchedule(first)).toEqual({ ok: true, value: true })
+    expect(fleetSnapshot().schedules).toMatchObject({ status: 'error', error: 'offline', items: [], total: 1 })
+    await refreshFleetSchedules()
+    expect(fleetSnapshot().schedules).toMatchObject({ status: 'ready', items: [remaining], cursor: null })
+  })
+
   it('does not let stale load-more or history replies resurrect a deleted schedule', async () => {
     const schedule = scheduleFixture()
     const extra = scheduleFixture({ id: 'sch_2', name: 'Second' })
     let resolveMore!: (value: unknown) => void
     let resolveHistory!: (value: unknown) => void
+    let deleted = false
     request.mockImplementation(async (payload) => {
       switch (payload.op) {
         case 'schedule.list':
           if (payload.cursor === 'c1') return new Promise((resolve) => { resolveMore = resolve })
+          if (deleted) return { schedules: [extra], nextCursor: null, total: 1 }
           return { schedules: [schedule], nextCursor: 'c1', total: 2 }
         case 'schedule.history':
           return new Promise((resolve) => { resolveHistory = resolve })
         case 'schedule.delete':
+          deleted = true
           return { deleted: true, scheduleId: schedule.id }
         default:
           throw new Error(`unexpected ${payload.op}`)
@@ -426,7 +461,8 @@ describe('fleet schedule actions', () => {
     resolveMore({ schedules: [extra, schedule], nextCursor: null, total: 2 })
     resolveHistory({ runs: [runFixture()], nextCursor: null, total: 1 })
     await Promise.all([more, history])
-    expect(fleetSnapshot().schedules.items).toEqual([])
+    expect(fleetSnapshot().schedules.items).toEqual([extra])
+    expect(fleetSnapshot().schedules.total).toBe(1)
     expect(fleetSnapshot().schedules.loadingMore).toBe(false)
     expect(fleetSnapshot().histories[schedule.id]).toBeUndefined()
   })
@@ -510,6 +546,93 @@ describe('fleet schedule actions', () => {
     expect(payloads('schedule.stop')[0]).toMatchObject({ scheduleId: 'sch_1', runId: 'run_live' })
     expect(ops()).toEqual(['schedule.stop', 'schedule.history'])
     expect(fleetSnapshot().histories.sch_1.runs[0].status).toBe('stopped')
+  })
+
+  async function recoverManualRun() {
+    request.mockRejectedValueOnce(new Error('launch reply lost'))
+    const { clientRequestId, scheduleId } = await runFleetScheduleNow('sch_1')
+    const active = runFixture({
+      id: 'manual-1', scheduleId, clientRequestId, trigger: 'manual', status: 'running', endedAt: null,
+      origin: { kind: 'user', surface: 'desktop', machineId: 'issuer' }
+    })
+    request.mockResolvedValueOnce({ runs: [active], total: 1, nextCursor: null })
+    await refreshFleetHistory(scheduleId)
+    expect(fleetSnapshot().manualRun?.result).toEqual({ ok: true, value: active })
+    return active
+  }
+
+  it.each(['running', 'unknown', 'stopped'] as const)('uses the actual %s stop reply when the history refresh fails', async (status) => {
+    const active = await recoverManualRun()
+    const reply = { ...active, status, stopReason: 'user', endedAt: status === 'stopped' ? 6000 : null }
+    request.mockResolvedValueOnce({ run: reply }).mockRejectedValueOnce(new Error('history offline'))
+    await stopFleetRun(active.scheduleId, active.id)
+    const { manualRun, histories } = fleetSnapshot()
+    expect(manualRun?.result).toEqual({ ok: true, value: reply })
+    expect(histories.sch_1.manualRun).toEqual(manualRun)
+    expect(histories.sch_1.status).toBe('error')
+    expect(histories.sch_1.runs).toEqual([reply])
+    expect(payloads('schedule.stop')[0].clientRequestId).not.toBe(active.clientRequestId)
+  })
+
+  it.each([
+    ['plan', { scheduleId: 'other' }],
+    ['run', { id: 'other' }],
+    ['request', { clientRequestId: 'other' }],
+    ['trigger', { trigger: 'scheduled' }],
+    ['surface', { origin: { kind: 'user', surface: 'iphone', machineId: 'issuer' } }],
+    ['issuer', { origin: { kind: 'user', surface: 'desktop', machineId: 'other' } }]
+  ] as const)('does not use a stop reply with a different %s for the manual notice', async (_kind, changed) => {
+    const active = await recoverManualRun()
+    request.mockResolvedValueOnce({ run: { ...active, status: 'stopped', ...changed } })
+      .mockResolvedValueOnce({ runs: [], total: 0, nextCursor: null })
+    const result = await stopFleetRun(active.scheduleId, active.id)
+    expect(result?.ok).toBe(false)
+    expect(fleetSnapshot().manualRun?.result).toEqual({ ok: true, value: active })
+  })
+
+  it('does not adopt a stop receipt that matches the tracked run but not the requested target', async () => {
+    const active = await recoverManualRun()
+    request.mockResolvedValueOnce({ run: { ...active, status: 'stopped' } })
+      .mockResolvedValueOnce({ runs: [], total: 0, nextCursor: null })
+    await stopFleetRun(active.scheduleId, 'different-run')
+    expect(fleetSnapshot().manualRun?.result).toEqual({ ok: true, value: active })
+  })
+
+  it('keeps an earlier terminal history observation when a delayed stop returns', async () => {
+    const active = await recoverManualRun()
+    const delayed = deferred()
+    request.mockReturnValueOnce(delayed.promise)
+    const stop = stopFleetRun(active.scheduleId, active.id)
+    const done = { ...active, status: 'succeeded', endedAt: 6000 }
+    request.mockResolvedValueOnce({ runs: [done], total: 1, nextCursor: null })
+      .mockResolvedValueOnce({ runs: [active], total: 1, nextCursor: null })
+    await refreshFleetHistory(active.scheduleId)
+    delayed.resolve({ run: { ...active, status: 'stopped', endedAt: 7000 } })
+    await stop
+    expect(fleetSnapshot().manualRun?.result).toEqual({ ok: true, value: done })
+    expect(fleetSnapshot().histories.sch_1.runs).toEqual([done])
+  })
+
+  it.each(['page', 'host'] as const)('ignores a stop from a previous %s without reading the replacement history', async (change) => {
+    const active = await recoverManualRun()
+    const delayed = deferred()
+    request.mockReturnValueOnce(delayed.promise)
+    const old = stopFleetRun(active.scheduleId, active.id)
+    if (change === 'host') { installWindow(); resetFleetStore() }
+    else releaseFleetSchedulePage()
+    request.mockResolvedValueOnce({ runs: [], total: 0, nextCursor: null })
+    await refreshFleetHistory(active.scheduleId)
+    const newer = deferred()
+    request.mockReturnValueOnce(newer.promise)
+    const stop = stopFleetRun(active.scheduleId, active.id)
+    delayed.resolve({ run: { ...active, status: 'stopped' } })
+    expect(await old).toBeNull()
+    expect(fleetSnapshot().manualRun).toBeNull()
+    expect(fleetSnapshot().busy['stop:' + active.id]).toBe(true)
+    expect(payloads('schedule.history')).toHaveLength(2)
+    newer.reject(new Error('current stop failed'))
+    expect(await stop).toEqual({ ok: false, error: 'current stop failed' })
+    expect(fleetSnapshot().busy['stop:' + active.id]).toBeUndefined()
   })
 
   it('keeps an exact terminal observation when the launch reply and a stale snapshot arrive later', async () => {
@@ -600,6 +723,28 @@ describe('fleet schedule actions', () => {
     oldRead.resolve({ runs: [runFixture()], total: 1, nextCursor: null })
     await prior
     expect(fleetSnapshot().histories.sch_1.runs).toEqual([])
+  })
+
+  it('shares one launch receipt across overlapping actions on the same plan and admits a later retry', async () => {
+    const inFlight = deferred()
+    request.mockReturnValueOnce(inFlight.promise)
+    const first = runFleetScheduleNow('sch_1')
+    const second = runFleetScheduleNow('sch_1')
+    const sent = payloads('schedule.run')
+    const original = sent[0].clientRequestId
+    expect(fleetSnapshot().busy['run:sch_1']).toBe(true)
+    inFlight.reject(new Error('lost reply'))
+    const [a, b] = await Promise.all([first, second])
+    expect(sent).toHaveLength(1)
+    expect(a).toMatchObject({ ok: false, clientRequestId: original, error: 'lost reply' })
+    expect(b).toEqual(a)
+    expect(fleetSnapshot().manualRun?.clientRequestId).toBe(original)
+    expect(fleetSnapshot().busy['run:sch_1']).toBeUndefined()
+
+    request.mockRejectedValueOnce(new Error('later attempt'))
+    const later = await runFleetScheduleNow('sch_1')
+    expect(later.clientRequestId).not.toBe(original)
+    expect(payloads('schedule.run')).toHaveLength(2)
   })
 
   it('does not refresh a new host or release its busy button when an older launch settles', async () => {

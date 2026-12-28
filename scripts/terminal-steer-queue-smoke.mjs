@@ -62,7 +62,20 @@ export async function exerciseTerminalSteer({ cdp, evaluate, workspace, conversa
   // The host gives a silent steer QUEUED_STEER_TIMEOUT_MS (20s) before it records an unknown
   // receipt, so this wait has to outlast that deadline rather than the default 10s.
   await wait("document.querySelector('.queue-item.is-steer-unknown')", 30000)
-  const messageId = await evaluate("document.querySelector('.queue-item').dataset.motionKey")
+  // The row identifies a queued run. Each steer attempt has its own message ID,
+  // which the host still exposes on that row until the user removes it.
+  const queuedRunId = await evaluate("document.querySelector('.queue-item.is-steer-unknown').dataset.motionKey")
+  assert.ok(queuedRunId, 'the unresolved row must identify its queued run')
+  const inputs = () => readFileSync(conversationInputs, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse)
+  const source = inputs().find(item => !item.operation && item.runId === runId)
+  assert.ok(source?.sessionId, 'the original run must identify its Provider session')
+  const request = { sessionId: source.sessionId, providerId: source.providerId, agentProfileId: source.agentProfileId, cwd: source.cwd }
+  const queue = await evaluate(`window.scry.hostQueue(${JSON.stringify(request)})`)
+  assert.equal(queue.resolved, true)
+  const queued = queue.entries.find(item => item.runId === queuedRunId)
+  assert.equal(queued?.steerState, 'unknown')
+  assert.equal(queued.steerEvidence?.status, 'unknown')
+  const messageId = queued.steerEvidence.messageId
   assert.ok(messageId)
   // D1: the host has recorded the outcome, so the user may delete the entry. Deleting refuses to
   // retract or resend it, and the button says so — that is the guard, not a disabled control.
@@ -75,7 +88,6 @@ export async function exerciseTerminalSteer({ cdp, evaluate, workspace, conversa
   assert.match(await evaluate("document.querySelector('.queue-remove').title"), /不会撤回或重发/)
   await send('after-terminal-steer')
   await wait("document.querySelectorAll('.queue-item').length === 2")
-  const inputs = () => readFileSync(conversationInputs, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse)
   // The Provider writes its input when the host dispatches the entry, which happens after the queue
   // view empties. Waiting for the record keeps the exact counts below instead of racing the dispatch.
   const waitForInput = async (matches, deadlineMs = 20000) => {
@@ -93,7 +105,7 @@ export async function exerciseTerminalSteer({ cdp, evaluate, workspace, conversa
   await wait("document.querySelectorAll('.queue-item').length === 0 && !document.querySelector('button.run-status-stop')")
   // Deleting the head is what lets the entry behind it dispatch, and that is where the record appears.
   await waitForInput((item) => item.prompt === 'after-terminal-steer')
-  const receiptSelector = `.steer-evidence[data-steer-message-id="${messageId}"]`
+  const receiptSelector = `[data-run-id="${runId}"] .steer-evidence[data-steer-message-id="${messageId}"]`
   await wait(`document.querySelector(${JSON.stringify(receiptSelector)})?.textContent.includes('结果未知')`)
   const recordedInputs = inputs()
   assert.equal(recordedInputs.filter(item => item.operation === 'steer' && item.prompt === 'steer-unknown').length, 1)

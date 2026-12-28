@@ -9,18 +9,24 @@ const RUN = '7b0b4f2c-1c4d-4a3f-9a2e-2f2c1a4b5d6e'
 const event = (text: string): TraceEvent => ({ id: `e-${text}`, ts: '2024-01-01T00:00:00.000Z', runId: RUN, kind: 'model', stage: 'text', text })
 const run = (items: TraceEvent[], done = false): ActiveRun => ({ runId: RUN, providerId: 'claude', cwd: '/w', userText: 'hi', items, done, providerSettled: false })
 
-function fixture(input?: { holdTrace?: Promise<void>; onTerminalRead?: () => void }) {
+function fixture(input?: { holdTrace?: Promise<void>; onTerminalRead?: () => void; terminalSnapshot?: boolean; finalizing?: boolean }) {
   let traceCalls = 0
   const delivered: string[] = []
   const beforeFlush: boolean[] = []
   const transport = new DaemonRunTransport(async (payload) => {
     if (payload.op !== 'desktop') return { error: 'unknown_op' }
     if (traceCalls++ === 0) {
-      return { desktop: { kind: 'trace', run: run([event('one')]), cursor: { revision: 'r1', count: 1 } } }
+      const first = input?.finalizing
+        ? { ...run([event('one')], true), providerSettled: true, localFinalizing: true }
+        : run([event('one')])
+      return { desktop: { kind: 'trace', run: first, cursor: { revision: 'r1', count: 1 } } }
     }
     input?.onTerminalRead?.()
     await input?.holdTrace
-    return { desktop: { kind: 'trace_delta', run: run([], true), base: 'r1', revision: 'r2', count: 2, changes: [{ index: 1, item: event('two') }] } }
+    if (input?.terminalSnapshot) {
+      return { desktop: { kind: 'trace', run: run([event('one'), event('two')], true) } }
+    }
+    return { desktop: { kind: 'trace_delta', run: { ...run([], true), localFinalizing: false }, base: 'r1', revision: 'r2', count: 2, changes: [{ index: 1, item: event('two') }] } }
   })
   const bridge = new TraceOutputBridge({
     canSend: () => true,
@@ -56,14 +62,19 @@ describe('daemon run done follows its subscribed final trace', () => {
     expect(runtime.runView(RUN)?.done).toBe(true)
   })
 
-  it('does not expose a done view before the pending trace batch is sent', async () => {
-    const { runtime, delivered, beforeFlush } = fixture()
+  it.each([
+    { kind: 'snapshot', finalizing: false },
+    { kind: 'delta', finalizing: false },
+    { kind: 'delta', finalizing: true }
+  ])('does not expose done before the terminal $kind batch is sent (finalizing=$finalizing)', async ({ kind, finalizing }) => {
+    const { runtime, delivered, beforeFlush } = fixture({ terminalSnapshot: kind === 'snapshot', finalizing })
     await announceRun(runtime, RUN)
     await runtime.applySubscribeEvent(runEvent('run.settled', RUN))
     await runtime.terminalDelivered(RUN)
     expect(beforeFlush).toEqual([false])
     expect(delivered).toEqual(['one', 'two'])
     expect(runtime.runView(RUN)?.done).toBe(true)
+    expect((await runtime.adopt(RUN))?.done).toBe(true)
   })
 
   it('bounds retained terminal cursors while keeping the most recent runs', async () => {

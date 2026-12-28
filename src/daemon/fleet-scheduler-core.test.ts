@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { FleetNotification, Schedule, ScheduleRun } from '../shared/fleet'
+import { nextOccurrence, previousOccurrence } from '../shared/fleet-clock'
+import { createFleetSchedulerCore } from './fleet-scheduler-core'
 import { createHarness, makeSchedule, type SchedulerHarness } from './fleet-scheduler-test-harness'
 
 const NOW = 1_700_000_060_000
@@ -16,6 +18,149 @@ function runs(h: SchedulerHarness): ScheduleRun[] {
 function notifications(h: SchedulerHarness): FleetNotification[] {
   return [...h.state.notifications.values()]
 }
+
+describe('fleet scheduler startup and timer recovery', () => {
+  it.each(['listRuns', 'listSchedules'] as const)('reports a failed %s startup and allows one immediate retry', async (method) => {
+    const h = createHarness({ now: NOW, schedules: [dueSchedule()] })
+    vi.spyOn(h.deps.store, method).mockImplementationOnce(() => { throw new Error('busy') })
+    const starts = await Promise.allSettled([h.core.start(), h.core.start()])
+    expect(starts.map((entry) => entry.status)).toEqual(['rejected', 'rejected'])
+    expect(h.startCalls).toHaveLength(0)
+    const [retry] = h.timers.filter((entry) => !entry.cleared)
+    expect(retry.delayMs).toBeGreaterThan(0)
+    await h.core.start()
+    expect(h.startCalls).toHaveLength(1)
+    expect(retry.cleared).toBe(true)
+    expect(h.timers.filter((entry) => !entry.cleared)).toHaveLength(1)
+    await h.core.stop()
+  })
+
+  it('cancels a pending start and a scheduled recovery before either can dispatch', async () => {
+    const h = createHarness({ now: NOW, schedules: [dueSchedule()] })
+    await Promise.all([h.core.start(), h.core.stop()])
+    expect(h.startCalls).toHaveLength(0)
+    expect(h.timers.filter((entry) => !entry.cleared)).toHaveLength(0)
+    vi.spyOn(h.deps.store, 'listRuns').mockImplementationOnce(() => { throw new Error('busy') })
+    await expect(h.core.start()).rejects.toThrow('busy')
+    await h.core.stop()
+    await h.fireTimer()
+    expect(h.startCalls).toHaveLength(0)
+    expect(h.timers.filter((entry) => !entry.cleared)).toHaveLength(0)
+  })
+
+  it.each(['ready', 'offline'] as const)('keeps the pending occurrence when shutdown interrupts %s machine selection', async outcome => {
+    const first = dueSchedule({ trigger: { kind: 'once', at: NOW } })
+    const second = dueSchedule({ id: 'sched-2' })
+    const h = createHarness({ now: NOW, schedules: [first, second] })
+    vi.spyOn(h.deps.store, 'listRuns').mockImplementationOnce(() => { throw new Error('busy') })
+    await expect(h.core.start()).rejects.toThrow('busy')
+    const select = h.deps.machines.select
+    let resume!: () => void
+    const gate = new Promise<void>(resolve => { resume = resolve })
+    vi.spyOn(h.deps.machines, 'select').mockImplementationOnce(async request => {
+      await gate
+      if (outcome === 'offline') throw new Error('offline')
+      return select(request)
+    })
+    await h.fireTimer()
+    expect(h.deps.machines.select).toHaveBeenCalledTimes(1)
+    const stopped = h.core.stop()
+    resume()
+    await stopped
+    expect(h.startCalls).toHaveLength(0)
+    expect(h.deps.machines.select).toHaveBeenCalledTimes(1)
+    expect(runs(h)).toEqual([expect.objectContaining({ scheduleId: first.id, status: 'pending' })])
+    expect(h.state.schedules.get(first.id)).toEqual(first)
+    expect(h.state.schedules.get(second.id)).toEqual(second)
+    expect(h.timers.filter(entry => !entry.cleared)).toHaveLength(0)
+    const [pending] = runs(h)
+    const restarted = createFleetSchedulerCore(h.deps)
+    await restarted.start()
+    expect(h.startCalls.map(call => call.scheduleId).sort()).toEqual([first.id, second.id])
+    expect(h.startCalls[0]).toMatchObject({ runId: pending.id, scheduleRevision: first.revision })
+    expect(h.state.schedules.get(first.id)?.state).toBe('completed')
+    await restarted.stop()
+  })
+
+  it.each(['not_started', 'started', 'unknown'] as const)('retains the %s receipt without starting a fallback on shutdown', async status => {
+    const h = createHarness({
+      now: NOW, schedules: [dueSchedule()],
+      attempts: ['mac1', 'mac2'].map(machineId => ({
+        machineId, model: { provider: 'claude', model: 'sonnet' }, path: '/work', reason: 'auto'
+      }))
+    })
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let entered!: () => void
+    const attempted = new Promise<void>(resolve => { entered = resolve })
+    h.setStart(async () => {
+      entered()
+      await gate
+      return status === 'started' ? { status, sessionKey: 'live', executionRunId: 'native' } : { status, reason: 'offline' }
+    })
+    const starting = h.core.start()
+    await attempted
+    const stopped = h.core.stop()
+    release()
+    await Promise.all([starting, stopped])
+    expect(h.startCalls.map(call => call.machineId)).toEqual(['mac1'])
+    expect(runs(h)[0]).toMatchObject(status === 'started'
+      ? { status: 'running', sessionKey: 'live', runId: 'native' }
+      : { status: status === 'not_started' ? 'failed' : 'unknown', error: 'offline' })
+    expect(h.timers.filter(entry => !entry.cleared)).toHaveLength(0)
+  })
+
+  it('persists a success received during shutdown but waits until restart to launch its dependent', async () => {
+    const h = createHarness({ now: NOW, schedules: [
+      dueSchedule({ id: 'parent' }),
+      dueSchedule({ id: 'child', dependsOn: ['parent'], nextRunAt: NEXT })
+    ] })
+    let stopped: Promise<void> | undefined
+    h.setStart(({ scheduleId }) => {
+      if (scheduleId === 'parent') stopped = h.core.stop()
+      return { status: 'succeeded', endedAt: NOW }
+    })
+    await h.core.start()
+    await stopped
+    expect(h.startCalls.map(call => call.scheduleId)).toEqual(['parent'])
+    expect(runs(h)[0].status).toBe('succeeded')
+    const restarted = createFleetSchedulerCore(h.deps)
+    await restarted.start()
+    await restarted.tick()
+    expect(h.startCalls.map(call => call.scheduleId)).toEqual(['parent', 'child'])
+    expect(h.startCalls[1].trigger).toBe('dependency')
+    await restarted.stop()
+  })
+
+  it('backs off when rearming fails after dispatch and never sends the same occurrence twice', async () => {
+    const h = createHarness({
+      now: NOW, claimRetryDelayMs: 700, recheckIntervalMs: 5_000,
+      schedules: [dueSchedule({ nextRunAt: NEXT })]
+    })
+    h.setStart(({ runId, scheduledFor }) => {
+      if (scheduledFor === NEXT) {
+        vi.spyOn(h.deps.store, 'listSchedules').mockImplementationOnce(() => { throw new Error('busy') })
+      }
+      return { status: 'started', sessionKey: `sess-${runId}`, executionRunId: `exec-${runId}` }
+    })
+    await h.core.start()
+    h.setNow(NEXT)
+    await h.fireTimer()
+    expect(h.startCalls).toHaveLength(1)
+    expect(h.errors.map(({ error }) => error)).toContainEqual(new Error('busy'))
+    expect(h.timers.filter((entry) => !entry.cleared).map((entry) => entry.delayMs)).toEqual([700])
+    h.advance(700)
+    await h.fireTimer()
+    expect(h.startCalls).toHaveLength(1)
+    expect(h.timers.filter((entry) => !entry.cleared)).toHaveLength(1)
+    h.setNow(NEXT + 60_000)
+    h.setRecheck(() => ({ status: 'succeeded' }))
+    await h.fireTimer()
+    expect(h.startCalls.map((call) => call.scheduledFor)).toEqual([NEXT, NEXT + 60_000])
+    expect(h.errors).toHaveLength(1)
+    await h.core.stop()
+  })
+})
 
 describe('fleet scheduler tick', () => {
   it('dispatches a due occurrence on time and advances nextRunAt', async () => {
@@ -79,6 +224,25 @@ describe('fleet scheduler tick', () => {
     expect(h.delivered).toHaveLength(1)
     expect(h.delivered[0].kind).toBe('schedule_run')
     expect(h.delivered[0].severity).toBe('failure')
+  })
+
+  it.each(['interval', 'cron'] as const)('preserves the %s slot due exactly on wake, without replaying expired slots', async (kind) => {
+    const first = Date.UTC(2026, 11, 27, 8)
+    const wake = first + 3_600_000
+    const trigger: Schedule['trigger'] = kind === 'cron'
+      ? { kind, expression: '* * * * *', timezone: 'UTC' }
+      : { kind, everyMs: 60_000, anchorAt: first }
+    const h = createHarness({ now: wake, schedules: [dueSchedule({ trigger, nextRunAt: first })] })
+    Object.assign(h.clock, { nextOccurrence, previousOccurrence })
+    await h.core.tick()
+    expect(runs(h)).toMatchObject([{ scheduledFor: first, status: 'failed' }])
+    expect(h.state.schedules.get('sched-1')?.nextRunAt).toBe(wake)
+
+    await h.core.tick()
+    await h.core.tick()
+    expect(runs(h)).toMatchObject([{ scheduledFor: first }, { scheduledFor: wake, status: 'running' }])
+    expect(h.startCalls).toHaveLength(1)
+    expect(h.state.schedules.get('sched-1')?.nextRunAt).toBe(wake + 60_000)
   })
 
   it('completes a missed once schedule and records the failure', async () => {

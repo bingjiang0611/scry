@@ -6,9 +6,26 @@ import { EmptyState } from './primitives/EmptyState'
 import { usePickerOpen, type PickerOpenProps, type RunControlSelectOption } from './picker-state'
 import { groupModelOptions, type ModelPickerOption } from './model-picker-options'
 import { useOpenPresence, useBrowserLayoutEffect } from '../hooks/usePresence'
+import { RUN_CONTROL_ROUTING_LIMITS } from '../hooks/integration-model'
 import { MOTION, prefersReducedMotion } from '../motion'
 import { MODEL_PICKER_COPY as COPY } from '../constants/model-picker-copy'
 import './model-picker.css'
+
+function modelValueExceedsRoutingBounds(value: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(value)
+    if (!Array.isArray(parsed) || parsed.length !== 2) return false
+    const [providerId, id] = parsed
+    if (typeof id !== 'string') return false
+    if (id.length === 0 || id.length > RUN_CONTROL_ROUTING_LIMITS.modelId) return true
+    if (typeof providerId === 'string') {
+      return providerId.length === 0 || providerId.length > RUN_CONTROL_ROUTING_LIMITS.modelId
+    }
+    return providerId !== null
+  } catch {
+    return false
+  }
+}
 
 export function ModelEffortPicker({
   modelValue,
@@ -70,9 +87,24 @@ export function ModelEffortPicker({
   const morphRef = useRef<Animation | null>(null)
   const presence = useOpenPresence(open)
   const popoverId = useId()
-  const selectedModel = modelOptions.find((option) => option.value === modelValue) ?? modelOptions[0]
-  const modelLabel = selectedModel ? COPY.qualified(selectedModel.providerId, selectedModel.label) : COPY.automatic
-  const selectedEffort = effortOptions.find((option) => option.value === effortValue) ?? effortOptions[0]
+  const automaticModel = modelOptions.find((option) => option.value === '')
+  const selectedModel = modelOptions.find((option) => option.value === modelValue)
+  const hasModelCatalog = modelOptions.some((option) => option.value !== '')
+  const unsupportedModel = modelValue !== '' && !selectedModel && !loading &&
+    (hasModelCatalog || modelValueExceedsRoutingBounds(modelValue))
+  const modelLabel = selectedModel
+    ? COPY.qualified(selectedModel.providerId, selectedModel.label)
+    : unsupportedModel ? COPY.unsupportedModel : automaticModel?.label ?? COPY.automatic
+  const modelDescription = unsupportedModel
+    ? COPY.unsupportedModelDescription
+    : selectedModel?.description ?? automaticModel?.description
+  const staleEffort = effortValue !== '' && !effortOptions.some((option) => option.value === effortValue) &&
+    !loading &&
+    (selectedModel !== undefined || hasModelCatalog || effortValue.length > RUN_CONTROL_ROUTING_LIMITS.effort)
+  const displayedEffortOptions = staleEffort
+    ? [{ value: effortValue, label: COPY.unsupportedEffort, description: COPY.unsupportedEffortDescription, disabled: true }, ...effortOptions]
+    : effortOptions
+  const selectedEffort = displayedEffortOptions.find((option) => option.value === effortValue) ?? displayedEffortOptions[0]
   const effortLabel = selectedEffort?.label ?? COPY.defaultEffort
 
   const groups = useMemo(() => listView ? groupModelOptions(modelOptions, query) : [], [listView, modelOptions, query])
@@ -184,7 +216,7 @@ export function ModelEffortPicker({
         aria-expanded={open}
         aria-controls={popoverId}
         aria-haspopup="dialog"
-        title={[modelLabel, selectedModel?.description, selectedEffort?.description].filter(Boolean).join(' · ')}
+        title={[modelLabel, modelDescription, selectedEffort?.description].filter(Boolean).join(' · ')}
         onClick={() => setOpen((current) => !current)}
       >
         <span className="model-effort-model">{modelLabel}</span>
@@ -227,10 +259,10 @@ export function ModelEffortPicker({
                     <select
                       className="model-effort-current-effort"
                       value={selectedEffort?.value ?? ''}
-                      disabled={effortOptions.length <= 1}
+                      disabled={displayedEffortOptions.length <= 1}
                       onChange={event => onEffortChange(event.currentTarget.value)}
                     >
-                      {effortOptions.map(option => (
+                      {displayedEffortOptions.map(option => (
                         <option key={option.value} value={option.value} disabled={option.disabled} title={option.description}>
                           {option.label}
                         </option>

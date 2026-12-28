@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ConversationSummary } from '@shared/conversation-api'
 import type { CollaborationMember, SessionMessageGrantsResult } from '@shared/session-messaging-ipc'
 import type { AppShellProps } from '../app-shell-types'
 import { ipcErrorMessage } from '../constants/ipc-error-copy'
 import { COLLABORATION_COPY as COPY } from '../constants/session-messaging-copy'
 import { useEventCallback } from './useEventCallback'
+import { withConversationDelegations } from '../collaboration-model'
 
 type Navigation = Pick<AppShellProps, 'pickConversation' | 'runningRunIds'> & {
+  conversations?: readonly ConversationSummary[]
   pickSession: AppShellProps['sidebarActions']['onPick']
   showAgents: () => void
   hidePanel: () => void
@@ -15,7 +18,7 @@ type Navigation = Pick<AppShellProps, 'pickConversation' | 'runningRunIds'> & {
   runId?: string
 }
 
-export function useSessionCollaboration({ owner, runId, pickConversation, pickSession, runningRunIds, narrow, showAgents, hidePanel, restoreSplit }: Navigation) {
+export function useSessionCollaboration({ owner, runId, conversations = [], pickConversation, pickSession, runningRunIds, narrow, showAgents, hidePanel, restoreSplit }: Navigation) {
   const key = owner ? `session:${owner}` : runId ? `run:${runId}` : undefined
   const [snapshot, setSnapshot] = useState<{ key: string; data: SessionMessageGrantsResult }>()
   const [failure, setFailure] = useState<{ key: string; message: string }>()
@@ -30,8 +33,9 @@ export function useSessionCollaboration({ owner, runId, pickConversation, pickSe
   const hide = useEventCallback(hidePanel)
   const restore = useEventCallback(restoreSplit)
   const data = key && snapshot?.key === key ? snapshot.data : undefined
-  const tree = data?.collaboration
-  const current = tree ? data.sessionKey : undefined
+  const rawTree = data?.collaboration
+  const tree = useMemo(() => withConversationDelegations(rawTree, conversations), [rawTree, conversations])
+  const current = tree && data ? data.sessionKey : undefined
   const disabled = data?.enabled === false
   const selecting = requestedRoot !== undefined && requestedRoot.key === key && tree?.rootId !== requestedRoot.rootId
 

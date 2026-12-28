@@ -230,6 +230,60 @@ describe('P4-0 EventSink atomic commits, fail closed, deletion, pruning, and rep
     })
   })
 
+  it('refuses delegation reads after the write fence trips', () => {
+    withTempDir((userData) => {
+      let shouldFail = false
+      const sink = EventSink.open({
+        userDataDir: userData,
+        authorizedActors: [PEER_A],
+        beforeCommitHook: () => {
+          if (shouldFail) {
+            const err = Object.assign(new Error('SQLITE_IOERR_FSYNC'), { code: 'SQLITE_IOERR_FSYNC' })
+            throw err
+          }
+        }
+      })
+      try {
+        const body = JSON.stringify({ storage: 'inline', sha256: '', bytes: 0 })
+        sink.handle.db.prepare(
+          `INSERT INTO orch_p_delegation (
+             delegation_id, parent_session_key, parent_run_id, caller_actor, client_request_id,
+             intent_sha256, child_session_key, first_run_id, title, body, task_sha256,
+             target_provider, target_profile, target_runtime_provider, permission_mode,
+             caller_permission_mode, target_cwd, workspace_key, hop, stage, grant_id,
+             accepted_at, ready_at, failure_reason
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          'delegation-fenced', 'parent-session', 'parent-run', 'agent:parent', 'req-fenced',
+          'intent', 'child-session', 'first-run', 'task', body, 'task-sha',
+          'codex', null, null, 'default', 'default', '/tmp/ws', 'workspace', 1, 'accepted', null,
+          10, null, null
+        )
+        expect(sink.getDelegation('delegation-fenced')?.delegationId).toBe('delegation-fenced')
+        expect(sink.getDelegationByClientRequest('parent-session', 'req-fenced')?.delegationId)
+          .toBe('delegation-fenced')
+
+        expect(sink.execute(
+          makeSubmit(sink, { commandId: 'pre-fence', runId: 'run-pre', sessionKey: 'sess-pre', prompt: 'ok' })
+        ).kind).toBe('accepted')
+        shouldFail = true
+        expect(() => sink.execute(
+          makeSubmit(sink, { commandId: 'trip-fence', runId: 'run-trip', sessionKey: 'sess-trip', prompt: 'boom' })
+        )).toThrow(expect.objectContaining({ code: 'orchestration_write_indeterminate' }))
+        expect(sink.isWriteIndeterminate()).toBe(true)
+
+        expect(() => sink.getDelegation('delegation-fenced')).toThrow(
+          expect.objectContaining({ code: 'orchestration_write_indeterminate' })
+        )
+        expect(() => sink.getDelegationByClientRequest('parent-session', 'req-fenced')).toThrow(
+          expect.objectContaining({ code: 'orchestration_write_indeterminate' })
+        )
+      } finally {
+        sink.close()
+      }
+    })
+  })
+
   it('fences fail-closed on genuine SQLite SQLITE_FULL commit failure without any JS hook', () => {
     withTempDir((userData) => {
       const sink = EventSink.open({ userDataDir: userData, authorizedActors: [PEER_A] })

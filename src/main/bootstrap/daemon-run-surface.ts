@@ -12,6 +12,7 @@ import { DaemonRunRuntime } from '../daemon-run-runtime'
 import { DaemonRunError, type DaemonRunTransport } from '../daemon-run-transport'
 import type { TraceBatchReceipt } from '../trace-output'
 import type { PreparedWorkspace } from '../../shared/workspace-selection'
+import { parseWorkspaceDependencyResult } from '../../shared/workspace-selection-input'
 import { canonicalExistingDirectory } from '../workspace-authorization'
 
 
@@ -57,6 +58,9 @@ export function routingDetail(payload: AgentStartRequest, currentCwd: string | u
     ...(payload.effort ? { effort: payload.effort } : {}),
     ...(payload.permissionMode ? { permissionMode: payload.permissionMode } : {}),
     ...(payload.expectedExternalSessionId ? { resume: payload.expectedExternalSessionId } : {}),
+    ...(payload.forkLastTurn || payload.restartLastTurn ? { expectedExternalSessionId: payload.expectedExternalSessionId } : {}),
+    ...(payload.forkLastTurn ? { forkLastTurn: payload.forkLastTurn } : {}),
+    ...(payload.restartLastTurn ? { restartLastTurn: payload.restartLastTurn } : {}),
     ...(payload.queueBehindRunId ? { queueBehindRunId: payload.queueBehindRunId } : {}),
     ...(attachments?.length ? { attachments } : {}),
     ...(payload.workspace ? { workspace: payload.workspace } : {})
@@ -145,7 +149,8 @@ function preparedWorkspace(value: unknown): PreparedWorkspace | undefined {
   if (typeof operationId !== 'string' || typeof repositoryId !== 'string' || typeof cwd !== 'string' ||
     typeof worktreeId !== 'string' || (branchRef !== null && typeof branchRef !== 'string') ||
     (head !== null && typeof head !== 'string')) return undefined
-  return { operationId, repositoryId, cwd, worktreeId, branchRef, head }
+  const dependencies = parseWorkspaceDependencyResult(value.dependencies)
+  return { operationId, repositoryId, cwd, worktreeId, branchRef, head, ...(dependencies ? { dependencies } : {}) }
 }
 
 /**

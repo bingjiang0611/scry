@@ -87,7 +87,9 @@ extension G0Transport {
   // Submit a durable run intent (recorded != executed). `detail` is the routing
   // JSON { cwd, providerId, agentProfileId?, prompt }. Returns the host-assigned
   // runId; the device polls the ledger for the real lifecycle.
-  public static func relayRunSubmit(endpoint: RelayEndpoint, identity: G0ProbeIdentity, intentId: String, detail: String, mode: String? = nil) async throws -> RunSubmitOutcome {
+  public static func relayRunSubmit(endpoint: RelayEndpoint, identity: G0ProbeIdentity, intentId: String, detail: String,
+                                    mode: String? = nil, projectChat: ProjectChatTarget? = nil) async throws -> RunSubmitOutcome {
+    try validateProjectSubmission(detail: detail, target: projectChat)
     let fences = SubmissionFence.shared
     let response: RunResponse
     do {
@@ -95,7 +97,8 @@ extension G0Transport {
         let (state, host) = try await subscription(endpoint: endpoint, identity: identity)
         return try await state.observe(endpoint: endpoint, identity: identity, hostId: host).cursor.logId
       }
-      let request = try JSONEncoder().encode(RunSubmitRequest(intentId: intentId, detail: detail, knownLogId: reservation.logId, mode: mode))
+      let request = try JSONEncoder().encode(RunSubmitRequest(intentId: intentId, detail: detail,
+        knownLogId: reservation.logId, mode: mode, projectChat: projectChat))
       do {
         response = try decodeRun(await exchangeRelay(endpoint: endpoint, mode: "run", identity: identity,
           request: request, replayable: false), expectedTarget: endpoint.executionTarget)
@@ -108,7 +111,10 @@ extension G0Transport {
       // an uncertain intent if the host cannot answer that exact lookup.
       throw RunError.host(code: "intent_payload_conflict")
     }
-    guard let runId = response.runId, let status = response.status else { throw ProbeError.unexpectedReply }
+    guard let runId = response.runId, let status = response.status,
+          projectChat == nil || (ProjectChatTarget.validID(runId) && ["recorded", "duplicate"].contains(status)) else {
+      throw ProbeError.unexpectedReply
+    }
     try await fences.acknowledge(intentId, endpoint: endpoint)
     return RunSubmitOutcome(runId: runId, status: status)
   }

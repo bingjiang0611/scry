@@ -6,7 +6,7 @@
  *
  * User path: sidebar entry -> New schedule -> once (future) -> pause -> edit -> resume
  * -> app restart readback -> delete. This path never starts a Provider turn.
- * --manual also verifies a separate failed attempt and a completed smoke Provider run.
+ * --manual also checks copying an expired plan, a failed attempt and a completed smoke Provider run.
  *
  * Usage: node scripts/fleet-schedule-smoke.mjs [--manual] [--keep-instance] [--help]
  * The integrator runs this after the build/runtime is ready; this file never touches
@@ -19,6 +19,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { withUiSession } from './dev-cli/ui.mjs'
 
 const execFileAsync = promisify(execFile)
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -301,6 +302,98 @@ async function createOnce(id, scheduleName, prompt, once, repository) {
   await waitFor(id, { selector: '.fleet-card[data-state="active"]' })
 }
 
+async function verifyExpiredCopy(id, paths, draft, suffix) {
+  const host = request => evalValue(id, `window.scry.fleet.request(${JSON.stringify(request)})`)
+  const filter = index => click(id, '.fleet-list-toolbar .segmented button', index)
+  const remove = async state => {
+    const selector = `.fleet-card[data-state="${state}"]`
+    await click(id, `${selector} .fleet-card-actions button[aria-label]`)
+    await waitFor(id, { selector: '.fleet-delete-modal' })
+    await click(id, '.fleet-delete-foot button.danger')
+    await waitFor(id, { selector, gone: true })
+  }
+  const upstream = await host({
+    op: 'schedule.create', draft: { ...draft, name: `Upstream ${suffix}` }, clientRequestId: `source-${suffix}`
+  })
+  check(upstream?.schedule?.state === 'active', 'missing the independent upstream plan')
+  const dependencyId = upstream.schedule.id
+  const expired = { ...draft, name: `Expired ${suffix}`, dependsOn: [dependencyId], trigger: { kind: 'once', at: Date.now() - 60_000 } }
+  // Represent a plan written by an older client. The current editor must not
+  // create it, so seed it through the same typed host API that lists it.
+  const request = { op: 'schedule.create', draft: expired, clientRequestId: `expired-${suffix}` }
+  const result = await host(request)
+  check(result?.schedule?.state === 'completed', 'the host did not complete the past one-shot')
+  await filter(3)
+  await waitFor(id, { selector: '.fleet-card[data-state="completed"]' })
+  check(!await evalValue(id, `Boolean(document.querySelector('.fleet-card[data-state="active"]'))`), 'upstream is still on the filtered page')
+  const before = await readFleetDb(paths)
+  const card = await readCard(id)
+  check(card?.name === expired.name && card.actionCount === 4, 'completed schedule offered an invalid action')
+  const buttons = '.fleet-card[data-state="completed"] .fleet-card-actions button'
+  await click(id, buttons, 1)
+  const input = '.fleet-editor-modal input[type="datetime-local"]'
+  const invalid = `document.activeElement === document.querySelector('${input}[aria-invalid="true"]')`
+  await waitFor(id, { selector: input })
+  await waitFor(id, { expr: invalid })
+  const viewport = await evalValue(id, `(() => {
+    const field = document.activeElement
+    const text = document.getElementById(field.getAttribute('aria-describedby'))
+    const body = field.closest('.fleet-editor-body')
+    const rect = body.getBoundingClientRect()
+    const visible = node => {
+      if (!node) return false
+      const box = node.getBoundingClientRect()
+      return box.height > 0 && box.top >= rect.top - 1 && box.bottom <= rect.bottom + 1 &&
+        node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+    }
+    return { input:visible(field), error:visible(text), scrolled:body.scrollTop > 0, height:innerHeight }
+  })()`)
+  check(viewport?.height === 560 && viewport.input && viewport.error && viewport.scrolled, `the copied time is not visible: ${JSON.stringify(viewport)}`)
+  await click(id, '.fleet-editor-actions button[type="submit"]')
+  await waitFor(id, { expr: invalid })
+  check((await readFleetDb(paths)).rows.length === before.rows.length, 'invalid duplicate created a schedule')
+  const selected = '.fleet-dependency-list input[type="checkbox"]:checked'
+  const dependency = await evalValue(id, `(() => {
+    const field = document.querySelector('${selected}')
+    if (!field) return null
+    field.scrollIntoView({ block: 'center' })
+    return { id: field.value, label: field.closest('label').textContent }
+  })()`)
+  check(dependency?.id === dependencyId && dependency.label.includes(dependencyId), 'hidden dependency cannot be identified')
+  await click(id, selected)
+  check(!await evalValue(id, `Boolean(document.querySelector('${selected}'))`), 'could not remove the hidden dependency')
+  const future = planFutureOnce(Date.now())
+  const changed = await evalValue(id, nativeInputValueExpression(input, future.input))
+  check(changed?.ok && changed.value === future.input, 'could not correct the copied time')
+  await click(id, '.fleet-editor-actions button[type="submit"]')
+  await waitModalClosed(id, '.fleet-editor-modal')
+  await filter(0)
+  await waitFor(id, { selector: '.fleet-card[data-state="active"]' })
+  const after = await readFleetDb(paths)
+  const copy = after.rows.filter(row => row.deletedAt === null && row.state === 'active' && row.id !== dependencyId)
+  check(after.rows.length === before.rows.length + 1 && copy.length === 1 &&
+    copy[0].nextRunAt === epochFromLocalDateTime(future.input) && copy[0].draft.prompt === draft.prompt &&
+    copy[0].draft.dependsOn?.length === 0 && after.runCount === 0, 'incorrect time, work or dependencies on the duplicate')
+  await remove('completed')
+  const paused = await host({ op: 'schedule.update', scheduleId: copy[0].id, revision: copy[0].revision,
+    patch: { state: 'paused', trigger: expired.trigger }, clientRequestId: `pause-${suffix}` })
+  check(paused?.schedule?.state === 'paused', 'could not prepare a paused plan with an elapsed trigger')
+  await click(id, '.fleet-list-toolbar-end button')
+  await waitFor(id, { selector: '.fleet-card[data-state="paused"]' })
+  await click(id, '.fleet-card[data-state="paused"] .fleet-card-actions button', 1)
+  await waitFor(id, { selector: '.fleet-card[data-state="completed"]' })
+  const warning = '.fleet-panel .notice.warn'
+  await waitFor(id, { selector: warning })
+  check((await textOf(id, warning)).includes(copy[0].draft.name), 'completion warning does not identify the schedule')
+  await remove('completed')
+  await waitFor(id, { selector: warning, gone: true })
+  await remove('active')
+  const final = await readFleetDb(paths)
+  check(final.runCount === 0 && final.rows.every(row => row.deletedAt !== null), 'expired copy cleanup failed')
+  return { step: 'expired-copy', viewport, focusRestored: true, dependencyRemoved: true, correctedOnce: true,
+    expiredResumeConfirmed: true, deletedNoticeCleared: true, runCount: final.runCount }
+}
+
 async function verifyManualRuns(record, suffix) {
   const { id, paths } = record
   const name = `Manual smoke ${suffix}`
@@ -312,7 +405,7 @@ async function verifyManualRuns(record, suffix) {
   check(record.effectiveMode === 'smoke' && !record.config?.remoteHost && models.fallbacks.length === 0 &&
     record.providers?.some((provider) => provider.id === models.preferred.provider && provider.fixture === true),
     'manual runs require an isolated local smoke Provider with no fallbacks')
-  const actions = '.fleet-card[data-state="active"] .fleet-card-actions'
+  const actions = `[data-schedule-id="${schedule.id}"] .fleet-card-actions`
   await click(id, `${actions} button[aria-expanded="false"]`)
   await waitFor(id, { selector: '.fleet-history-empty' })
   await click(id, `${actions} button.primary`)
@@ -326,6 +419,12 @@ async function verifyManualRuns(record, suffix) {
   await waitFor(id, { selector: alert })
   const message = await textOf(id, alert)
   check(message.includes(name) && message.includes(failed.error), `run notice did not report the failure: ${message}`)
+
+  const other = `Other plan ${suffix}`
+  await createOnce(id, other, 'Independent plan', planFutureOnce(Date.now()), REPOSITORY)
+  const saved = (await readFleetDb(paths)).rows.find(row => row.draft.name === other)
+  check(saved?.state === 'active' && saved.id !== schedule.id, 'missing the independent schedule')
+  check((await textOf(id, alert)) === message, 'saving a different plan erased the manual run result')
 
   await click(id, `${actions} button`, 2)
   await waitFor(id, { selector: '.fleet-editor-modal' })
@@ -360,7 +459,8 @@ async function verifyManualRuns(record, suffix) {
   check(reply.includes(`Visible reply: ${prompt}`) && !reply.includes('sk-ant-'), 'missing or unsafe assistant reply in Fleet')
   const inputs = (await readFile(join(paths.root, 'smoke-inputs.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
   check(inputs.length === 1 && inputs[0].prompt === prompt && inputs[0].cwd === paths.workspace, 'expected exactly one smoke Provider dispatch in the test workspace')
-  return { step: 'manual', scheduleId: schedule.id, failed: failed.id, succeeded: done.id, session: done.session_key, runCount: db.runCount }
+  return { step: 'manual', scheduleId: schedule.id, failed: failed.id, succeeded: done.id, session: done.session_key,
+    resultSurvivedSave: true, runCount: db.runCount }
 }
 
 async function main() {
@@ -516,6 +616,17 @@ async function main() {
     if (process.argv.includes('--manual')) {
       const isolated = assertIsolatedInstance(restarted.data)
       check(isolated.root === paths.root, 'instance root changed after restart')
+      // Electron exposes page emulation on its registered target even on
+      // platforms without the browser-level window bounds methods.
+      const copied = await withUiSession(repoRoot, id, async ({ cdp }) => {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1060, height: 560, mobile: false, deviceScaleFactor: 0 })
+        try {
+          return await verifyExpiredCopy(id, isolated, created.draft, suffix)
+        } finally {
+          await cdp.send('Emulation.clearDeviceMetricsOverride')
+        }
+      })
+      steps.push(copied)
       steps.push(await verifyManualRuns(restarted.data, suffix))
     }
 
@@ -558,7 +669,7 @@ if (isEntry) {
     console.log('Usage: node scripts/fleet-schedule-smoke.mjs [--manual] [--keep-instance]')
     console.log('Runs an isolated smoke-Provider Electron instance, drives the Fleet UI from the sidebar,')
     console.log('and checks fleet.sqlite side effects for create/pause/edit/resume/restart/delete.')
-    console.log('--manual also checks a workspace rejection, a completed smoke run, history refresh and session readback.')
+    console.log('--manual also checks an expired copy, a workspace rejection, a completed smoke run, history refresh and session readback.')
   } else {
     main().catch((error) => {
       console.error(`Fleet schedule smoke failed: ${error instanceof Error ? error.message : String(error)}`)

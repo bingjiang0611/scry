@@ -23,10 +23,10 @@ import { CodexAppServerClient } from '../src/main/providers/codex-app-server'
 import { RunStopLifecycle } from '../src/main/run-stop-lifecycle'
 import { createRelayConnect } from '../src/main/remote/relay-connect'
 import { execFileOutcome } from '../src/main/claude-locate'
-import { createOrchestrationPreFirstTokenScenario } from './performance-orchestration-scenario'
-import { activeTurn, assertCompleteProjection, deliverTrace, events, history, terminalChunks, timestamp, type Fixture, type Scenario } from './performance-baseline-fixture'
+import { createOrchestrationPreFirstTokenScenario, type OrchestrationCommitTiming } from './performance-orchestration-scenario'
+import { activeTurn, assertAnalyticsProviders, assertCompleteProjection, deliverTrace, events, history, terminalChunks, timestamp, type Fixture, type Scenario } from './performance-baseline-fixture'
 
-export function scenariosFor(fixture: Fixture): Record<string, Scenario> {
+export function scenariosFor(fixture: Fixture, onCommit?: (timing: OrchestrationCommitTiming) => void): Record<string, Scenario> {
   let archiveWrite = 0
   return {
     'trace.delivery': { lane: 'domain', workload: 'trace-events=1000;unicode=true', iterations: 20, warmups: 3, samples: 20, run: () => deliverTrace(events) },
@@ -190,7 +190,8 @@ export function scenariosFor(fixture: Fixture): Record<string, Scenario> {
         const results = Array.from({ length: 240 }, (_, index) => ({ tsStart: now - index * 3_600_000, providerId: 'codex', inputTokens: 100, outputTokens: 40, cacheReadTokens: 10, cacheWriteTokens: 2 }))
         const result = buildAnalyticsStats({ nowMs: now, results, tools: results.map(row => ({ tsStart: row.tsStart })), dangers: results.map(row => ({ tsStart: row.tsStart, level: 'warn' })), mcp: results.map(row => ({ server: 'fixed', durationMs: 3, isError: 0 })) })
         expect(result.tokenDaily).toHaveLength(30)
-        expect(result.providerCoverage.find(row => row.providerId === 'codex')?.turns).toBeGreaterThan(0)
+        if (!result.providerCoverage || !result.cacheReuse) throw new Error('Missing analytics provider lists')
+        assertAnalyticsProviders(result.providerCoverage, result.cacheReuse, results.length)
         return { resultRows: results.length, days: result.tokenDaily.length, providers: result.providerCoverage.length }
       }
     },
@@ -301,7 +302,7 @@ export function scenariosFor(fixture: Fixture): Record<string, Scenario> {
         return { childExit: 1, outputBytes: Buffer.byteLength(output), resourceUsageObserved: 1 }
       }
     },
-    'orchestration.pre-first-token': createOrchestrationPreFirstTokenScenario(fixture)
+    'orchestration.pre-first-token': createOrchestrationPreFirstTokenScenario(fixture, onCommit)
   }
 }
 

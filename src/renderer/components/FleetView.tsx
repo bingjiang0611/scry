@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useState, type Dispatch, type SetStateAction } from 'react'
 import type { Schedule, ScheduleDraft } from '@shared/fleet'
 import type { FleetCopy, FleetLocale } from '../constants/fleet-copy'
 import { fleetLocales, pickFleetCopy } from '../constants/fleet-copy'
@@ -32,7 +32,7 @@ import {
   duplicateScheduleDraft
 } from '../fleet-form'
 import { FleetNotificationCenter } from './FleetNotificationCenter'
-import { FleetScheduleCard } from './FleetScheduleCard'
+import { FleetScheduleCard, isStopPending } from './FleetScheduleCard'
 import { FleetScheduleEditor } from './FleetScheduleEditor'
 import { FleetSessionsPanel } from './FleetSessionsPanel'
 import { Button } from './primitives/Button'
@@ -61,15 +61,17 @@ export function FleetView({ initialTab = 'schedules' }: { initialTab?: FleetTab 
   const state = useFleet()
   const copy = pickFleetCopy(state.locale)
   const [tab, setTab] = useState<FleetTab>(() => state.fleetEntry?.tab ?? initialTab)
-  const [editing, setEditing] = useState<{ schedule: Schedule | null } | null>(null)
+  const [editing, setEditing] = useState<{ schedule: Schedule | null; initialDraft?: ScheduleDraft } | null>(null)
   const [deleting, setDeleting] = useState<Schedule | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deletingBusy, setDeletingBusy] = useState(false)
   const [focusScheduleId, setFocusScheduleId] = useState<string | null>(null)
-  const [announcement, setAnnouncement] = useState<string>('')
+  const [announcement, setAnnouncement] = useState('')
+  const [notice, setNotice] = useState<ScheduleNotice | null>(null)
   const deleteTitleId = useId()
 
   useEffect(() => { ensureFleetLoaded() }, [])
+  useEffect(() => { setNotice(null) }, [tab])
   const entry = state.fleetEntry
   useEffect(() => {
     if (!entry) return
@@ -90,19 +92,18 @@ export function FleetView({ initialTab = 'schedules' }: { initialTab?: FleetTab 
   }, [])
 
   const submitEditor = async (draft: ScheduleDraft): Promise<string | null> => {
+    let result: FleetActionResult<Schedule>
     if (editing?.schedule) {
       const patch = changedSchedulePatch(editing.schedule, draft)
       if (!patch) return copy.validation.noChanges
-      const result = await updateFleetSchedule(editing.schedule.id, editing.schedule.revision, patch)
-      if (!result.ok) return copy.editor.submitFailed(reasonText(result.error, copy))
-      setEditing(null)
-      setAnnouncement(copy.editor.saved)
-      return null
+      result = await updateFleetSchedule(editing.schedule.id, editing.schedule.revision, patch)
+    } else {
+      result = await createFleetSchedule(draft)
     }
-    const result = await createFleetSchedule(draft)
     if (!result.ok) return copy.editor.submitFailed(reasonText(result.error, copy))
     setEditing(null)
-    setAnnouncement(copy.editor.saved)
+    setAnnouncement(result.value.state === 'completed' ? '' : copy.editor.saved)
+    setNotice(result.value.state === 'completed' ? { schedule: result.value, action: 'save' } : null)
     return null
   }
 
@@ -117,6 +118,7 @@ export function FleetView({ initialTab = 'schedules' }: { initialTab?: FleetTab 
         return
       }
       setAnnouncement(copy.card.deleteDone(deleting.name))
+      setNotice(current => noticeAfterScheduleDeletion(current, deleting.id))
       setDeleting(null)
     })
   }
@@ -184,9 +186,11 @@ export function FleetView({ initialTab = 'schedules' }: { initialTab?: FleetTab 
           <FleetScheduleList
             copy={copy}
             state={state}
+            notice={notice}
+            setNotice={setNotice}
             focusScheduleId={focusScheduleId}
             onFocusHandled={handleFocusHandled}
-            onNew={() => setEditing({ schedule: null })}
+            onNew={(initialDraft) => setEditing({ schedule: null, initialDraft })}
             onEdit={(schedule) => setEditing({ schedule })}
             onDelete={(schedule) => { setDeleteError(null); setDeleting(schedule) }}
             onOpenSession={openSession}
@@ -199,11 +203,15 @@ export function FleetView({ initialTab = 'schedules' }: { initialTab?: FleetTab 
       </div>
 
       {announcement && <p className="visually-hidden" role="status">{announcement}</p>}
+      {tab !== 'schedules' && notice && 'schedule' in notice && notice.action === 'save' && (
+        <FleetScheduleNotice notice={notice} manualRun={null} copy={copy} onClose={() => setNotice(null)} />
+      )}
 
       {editing && (
         <FleetScheduleEditor
           key={editing.schedule?.id ?? 'new'}
           schedule={editing.schedule}
+          initialDraft={editing.initialDraft}
           schedules={state.schedules.items}
           machines={state.machines.items}
           machinesError={
@@ -253,9 +261,26 @@ export function FleetView({ initialTab = 'schedules' }: { initialTab?: FleetTab 
   )
 }
 
-type ScheduleNotice =
+export type ScheduleNotice =
+  | { pendingId: string }
   | { tone: NoticeTone; text: string }
+  | { schedule: Schedule; action: 'toggle' | 'duplicate' | 'save' }
   | { manualName: string }
+
+type SetNotice = Dispatch<SetStateAction<ScheduleNotice | null>>
+
+// A later action, dismissal or tab change replaces this request's slot.
+// Resolving a request never brings back a notice from an older page.
+export function beginScheduleNotice(setNotice: SetNotice, scheduleId: string) {
+  const pending = { pendingId: scheduleId }
+  setNotice(pending)
+  return (notice: ScheduleNotice | null) => setNotice(current => current === pending ? notice : current)
+}
+
+export function noticeAfterScheduleDeletion(current: ScheduleNotice | null, deletedId: string): ScheduleNotice | null {
+  if (current && 'pendingId' in current && current.pendingId === deletedId) return null
+  return current && 'schedule' in current && current.schedule.id === deletedId ? null : current
+}
 
 export function FleetScheduleNotice({
   notice,
@@ -270,7 +295,15 @@ export function FleetScheduleNotice({
 }): JSX.Element | null {
   let tone: NoticeTone
   let text: string
-  if ('manualName' in notice) {
+  if ('pendingId' in notice) return null
+  if ('schedule' in notice) {
+    const { schedule, action } = notice
+    tone = schedule.state === 'completed' ? 'warn' : 'info'
+    if (schedule.state === 'completed') text = copy.card.noUpcomingRun(schedule.name)
+    else if (action === 'duplicate') text = copy.card.duplicateDone(schedule.name)
+    else if (action === 'save') text = copy.editor.saved
+    else text = schedule.state === 'paused' ? copy.card.pauseDone(schedule.name) : copy.card.resumeDone(schedule.name)
+  } else if ('manualName' in notice) {
     const name = notice.manualName
     const manual = manualRun?.result
     if (!manual) return null
@@ -286,6 +319,7 @@ export function FleetScheduleNotice({
       tone = run.status === 'failed' ? 'bad' : run.status === 'skipped' ? 'warn' : 'info'
       text = copy.card.runResult(name, copy.history.statuses[run.status])
     }
+    if (run && isStopPending(run)) text += ` ${copy.history.stopRequested}`
     const reason = manual.ok ? manual.value.error : manual.error
     if (reason && !rejected) text += ` ${copy.history.error(reason)}`
   } else {
@@ -306,6 +340,8 @@ export function FleetScheduleNotice({
 function FleetScheduleList({
   copy,
   state,
+  notice,
+  setNotice,
   focusScheduleId,
   onFocusHandled,
   onNew,
@@ -315,15 +351,18 @@ function FleetScheduleList({
 }: {
   copy: FleetCopy
   state: FleetState
+  notice: ScheduleNotice | null
+  setNotice: SetNotice
   focusScheduleId: string | null
   onFocusHandled: () => void
-  onNew: () => void
+  onNew: (draft?: ScheduleDraft) => void
   onEdit: (schedule: Schedule) => void
   onDelete: (schedule: Schedule) => void
   onOpenSession: (sessionKey: string, machineId: string | null) => void
 }): JSX.Element {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
-  const [notice, setNotice] = useState<ScheduleNotice | null>(null)
+  const [manualNotice, setManualNotice] = useState<{ id: string; name: string } | null>(null)
+  const manual = manualNotice?.id === state.manualRun?.scheduleId ? state.manualRun : null
   const schedulesState = state.schedules
   const creating = Boolean(state.busy[fleetBusyKeys.create])
   const schedules = schedulesState.items
@@ -364,46 +403,45 @@ function FleetScheduleList({
 
   const refresh = (): void => {
     void refreshFleetSchedules()
-    const manual = notice && 'manualName' in notice ? state.manualRun : null
+    if (manual) void refreshFleetHistory(manual.scheduleId)
     for (const { id } of schedules) {
-      if (expanded.has(id) || manual?.scheduleId === id) void refreshFleetHistory(id)
+      if (expanded.has(id) && manual?.scheduleId !== id) void refreshFleetHistory(id)
     }
   }
 
-  const reportFailure = (text: string): void => setNotice({ tone: 'bad', text })
-
   const runNow = (schedule: Schedule): void => {
-    setNotice({ manualName: schedule.name })
+    setNotice(null)
+    setManualNotice({ id: schedule.id, name: schedule.name })
     void runFleetScheduleNow(schedule.id)
   }
 
   const toggleState = (schedule: Schedule, next: 'active' | 'paused'): void => {
-    setNotice(null)
+    const finish = beginScheduleNotice(setNotice, schedule.id)
     void setFleetScheduleState(schedule, next).then((result) => {
-      if (!result.ok) reportFailure(copy.card.actionFailed(reasonText(result.error, copy)))
-      else {
-        setNotice({
-          tone: 'info',
-          text: next === 'paused' ? copy.card.pauseDone(schedule.name) : copy.card.resumeDone(schedule.name)
-        })
-      }
+      finish(result.ok ? { schedule: result.value, action: 'toggle' }
+        : { tone: 'bad', text: copy.card.actionFailed(reasonText(result.error, copy)) })
     })
   }
 
   const duplicate = (schedule: Schedule): void => {
     if (creating) return
-    setNotice(null)
     const draft: ScheduleDraft = duplicateScheduleDraft(schedule, copy)
+    if (draft.trigger.kind === 'once' && draft.trigger.at <= Date.now()) {
+      setNotice(null)
+      onNew(draft)
+      return
+    }
+    const finish = beginScheduleNotice(setNotice, schedule.id)
     void createFleetSchedule(draft).then((result: FleetActionResult<Schedule>) => {
-      if (!result.ok) reportFailure(copy.card.actionFailed(reasonText(result.error, copy)))
-      else setNotice({ tone: 'info', text: copy.card.duplicateDone(result.value.name) })
+      finish(result.ok ? { schedule: result.value, action: 'duplicate' }
+        : { tone: 'bad', text: copy.card.actionFailed(reasonText(result.error, copy)) })
     })
   }
 
   const stopRun = (schedule: Schedule, runId: string): void => {
-    setNotice(null)
+    const finish = beginScheduleNotice(setNotice, schedule.id)
     void stopFleetRun(schedule.id, runId).then((result) => {
-      if (!result.ok) reportFailure(copy.card.stopFailed(reasonText(result.error, copy)))
+      finish(result && !result.ok ? { tone: 'bad', text: copy.card.stopFailed(reasonText(result.error, copy)) } : null)
     })
   }
 
@@ -433,8 +471,12 @@ function FleetScheduleList({
         </div>
       </div>
 
+      {manualNotice && manual && (
+        <FleetScheduleNotice notice={{ manualName: manualNotice.name }} manualRun={manual} copy={copy}
+          onClose={() => setManualNotice(null)} />
+      )}
       {notice && (
-        <FleetScheduleNotice notice={notice} manualRun={state.manualRun} copy={copy} onClose={() => setNotice(null)} />
+        <FleetScheduleNotice notice={notice} manualRun={null} copy={copy} onClose={() => setNotice(null)} />
       )}
 
       {schedulesState.status === 'error' && schedules.length === 0 && (
@@ -483,7 +525,7 @@ function FleetScheduleList({
             picture="clock"
             title={copy.list.emptyTitle}
             description={copy.list.emptyDetail}
-            actions={[{ label: copy.list.createFirst, onClick: onNew }]}
+            actions={[{ label: copy.list.createFirst, onClick: () => onNew() }]}
           />
         )
       )}

@@ -127,7 +127,7 @@ export async function exerciseOpenArtifacts(context) {
     const point = await evaluate(`(${nativeUiPointer.toString()})(${json(selector)}, ${json({ text, timeoutMs: 12_000, scroll: true })})`)
     await click(cdp, point)
   }
-  const project = '.sb-proj-head[data-project-path=' + json(workspace) + ']'
+  const project = '.sb-proj-toggle:has(+ .sb-proj-head[data-project-path=' + json(workspace) + '])'
   await until('workspace', () => evaluate('!!document.querySelector(' + json(project) + ')'))
   if (!await evaluate('document.querySelector(' + json(project) + ').getAttribute("aria-expanded") === "true"')) await press(project)
   const { id } = await evaluate(`window.scry.conversations.create(${json(workspace)})`)

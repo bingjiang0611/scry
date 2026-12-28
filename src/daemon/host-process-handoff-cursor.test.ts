@@ -6,7 +6,8 @@ import { startTestDaemon } from './host-process.harness'
 import { projectAppSession, readCatalogProjectionRows } from './orchestration-catalog-access'
 import { terminalHandoffCursor } from './orchestration-run-terminal'
 import { resolveConversationNativeSession, type SessionReader } from '../host-runtime/orchestration/native-session-lookup'
-import { readBoundNativeSession } from '../host-runtime/orchestration/provider-session-records'
+import { readBoundNativeSession, readHandoffSynced } from '../host-runtime/orchestration/provider-session-records'
+import { correctSessionHandoffCursor } from './handoff-cursor'
 
 afterEach(cleanupTempDirs)
 
@@ -149,6 +150,21 @@ describe('W28-A one conversation row owns its native identity', () => {
 
       const listed = readCatalogProjectionRows(sink).filter((row) => row.cwd === daemon.workspace)
       expect(listed.map((row) => row.sessionKey)).toEqual([conversationId])
+
+      db.prepare('DELETE FROM orch_handoff_cursor').run()
+      terminalHandoffCursor({ sink: () => sink as never })(runId)
+      const ordinal = sink.getTurnByRunId(runId)?.ordinal as number
+      expect(ordinal).toBe(1)
+      expect(readHandoffSynced(db, {
+        provider: 'codex', profile: '', cwd: daemon.workspace, nativeSessionId
+      })).toBe(ordinal)
+
+      correctSessionHandoffCursor(sink, conversationId, {
+        discardFromOrdinal: ordinal, provider: 'codex', nativeSessionId, at: Date.now()
+      })
+      expect(readHandoffSynced(db, {
+        provider: 'codex', profile: '', cwd: daemon.workspace, nativeSessionId
+      })).toBeNull()
     } finally {
       await daemon.dispose()
     }

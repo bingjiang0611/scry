@@ -15,6 +15,7 @@ struct FleetEditorView: View {
   @Environment(\.dismiss) private var dismiss
 
   @State private var editor: FleetEditorState
+  @State private var editorID = UUID()
   @State private var showIssues = false
   @State private var saving = false
   @State private var showTimezonePicker = false
@@ -610,29 +611,34 @@ struct FleetEditorView: View {
   }
 
   @ViewBuilder private var probeArea: some View {
+    let key = (try? editor.validatedDraft().get()).map { FleetStore.PlacementCheck(editorID: editorID, draft: $0) }
+    let result = store.placementResult(for: key)
     VStack(alignment: .leading, spacing: 6) {
-      Button { probe() } label: {
+      Button {
+        showIssues = true
+        if let key { Task { await store.probePlacement(key) } }
+      } label: {
         HStack(spacing: 5) {
-          if store.placementProbe.isLoading {
+          if result.isLoading {
             ProgressView().controlSize(.mini)
           } else {
             Image(systemName: "scope").font(.system(size: 12, weight: .semibold))
           }
-          Text(store.placementProbe.isLoading ? FleetCopy.probingPlacement : FleetCopy.probePlacement)
+          Text(result.isLoading ? FleetCopy.probingPlacement : FleetCopy.probePlacement)
             .font(Typography.meta.weight(.semibold))
         }
         .foregroundStyle(Palette.accentText)
         .frame(minHeight: 40).contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      .disabled(store.placementProbe.isLoading)
+      .disabled(result.isLoading)
       .accessibilityIdentifier("fleet-probe-placement")
-      probeResult
+      probeResult(result)
     }
   }
 
-  @ViewBuilder private var probeResult: some View {
-    switch store.placementProbe {
+  @ViewBuilder private func probeResult(_ state: FleetStore.LoadState<FleetMachineSelectionResult>) -> some View {
+    switch state {
     case .idle, .loading:
       EmptyView()
     case let .failed(failure), let .unsupported(failure):
@@ -656,14 +662,6 @@ struct FleetEditorView: View {
         }
       }
       .accessibilityIdentifier("fleet-probe-result")
-    }
-  }
-
-  private func probe() {
-    showIssues = true
-    guard case let .success(draft) = editor.validatedDraft() else { return }
-    Task {
-      await store.probePlacement(placement: draft.placement, workspace: draft.workspace, models: draft.models)
     }
   }
 

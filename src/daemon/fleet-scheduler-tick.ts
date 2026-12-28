@@ -10,7 +10,7 @@ export type FleetScheduleTickDecision =
       kind: 'missed'
       scheduledFor: number
       lateMs: number
-      /** Next occurrence strictly after `now`; intermediate missed occurrences are not caught up. */
+      /** First remaining slot at or after wake, excluding the occurrence just processed. */
       nextRunAt: number | null
       state: 'active' | 'completed'
     }
@@ -26,7 +26,7 @@ export interface FleetScheduleTickInput {
  * Decide what one active schedule needs at `now`.
  * - `due`: the persisted nextRunAt is within the lateness tolerance and may dispatch.
  * - `missed`: the occurrence was missed (sleep/offline); it is failed without catch-up and the
- *   schedule advances to the first occurrence strictly after `now`.
+ *   schedule keeps a distinct occurrence due exactly at `now`.
  */
 export function decideScheduleTick(input: FleetScheduleTickInput): FleetScheduleTickDecision {
   const { schedule, now, clock } = input
@@ -36,7 +36,7 @@ export function decideScheduleTick(input: FleetScheduleTickInput): FleetSchedule
   const lateMs = now - scheduledFor
   const tolerance = Math.max(0, input.lateToleranceMs ?? DEFAULT_LATE_TOLERANCE_MS)
   if (lateMs <= tolerance) return { kind: 'due', scheduledFor, lateMs }
-  const nextRunAt = clock.nextOccurrence(schedule.trigger, now)
+  const nextRunAt = clock.nextOccurrence(schedule.trigger, Math.max(scheduledFor, now - 1))
   return {
     kind: 'missed',
     scheduledFor,

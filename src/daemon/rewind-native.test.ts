@@ -28,7 +28,7 @@ function command(type: string, commandId: string, payload: Record<string, unknow
 }
 
 /** Two finished turns the Provider knows natively, plus the session key that links them. */
-function fixture(): {
+function fixture(ledgerOffset = 0, withdrawn = false): {
   sink: EventSink
   ledger: ConversationLedger
   conversation: Conversation
@@ -39,12 +39,21 @@ function fixture(): {
   const sink = EventSink.open({ userDataDir: userData })
   for (const [index, runId] of ['run-1', 'run-2'].entries()) {
     sink.execute(command('run.submit', `submit-${runId}`, {
-      runId, sessionKey: 'native-1', provider: 'pi', profile: null, cwd: '/w', promptPreview: runId
+      runId, sessionKey: 'native-1', provider: 'pi', profile: null, cwd: '/w', promptPreview: runId,
+      ordinal: index + 1 + ledgerOffset + (withdrawn && index === 1 ? 1 : 0)
     }))
     sink.execute(command('run.effect_result', `admit-${runId}`, { runId, step: 'admitted' }))
     sink.execute(command('run.effect_result', `dispatch-${runId}`, { runId, step: 'dispatched' }))
+    if (withdrawn && index === 0) {
+      expect(sink.execute(command('run.submit', 'queue-notice', {
+        runId: 'notification', sessionKey: 'native-1', provider: 'pi', profile: null, cwd: '/w',
+        claimMode: 'queued', promptPreview: 'notice'
+      })).kind).toBe('accepted')
+      expect(sink.getRun('notification')?.lifecycle).toBe('queued')
+      expect(sink.execute(command('run.stop', 'withdraw-notice', { runId: 'notification' })).kind).toBe('accepted')
+      expect(sink.getTurn('native-1', 2)?.delivery).toBe('not_sent')
+    }
     sink.execute(command('run.effect_result', `settle-${runId}`, { runId, step: 'settled' }))
-    void index
   }
   const conversation = {
     id: 'native-1',
@@ -186,6 +195,31 @@ describe('G6 native rewind: the Provider answers before anything is discarded', 
       expect(outcome).toEqual({ status: 'failed', reason: 'orchestration_write_indeterminate' })
       expect(fixtureValue.conversation.turns.map((turn) => turn.discardedAt)).toEqual([undefined, undefined])
     } finally { fixtureValue.sink.close() }
+  })
+
+  it('rewinds the visible conversation and the handoff cursor in their own ordinal spaces', async () => {
+    const fixtureValue = fixture(1)
+    try {
+      const binding = { provider: 'pi', profile: '', cwd: '/w', nativeSessionId: 'native-1' }
+      correctHandoffSynced(fixtureValue.sink.handle.db, { ...binding, syncedThroughOrdinal: 3 })
+      const deps = depsOf(fixtureValue, { rewind: async () => ({ status: 'rewound' }) })
+      expect(await requestNativeRewind(deps, 'run-2')).toEqual({ status: 'rewound', discardedFrom: 2 })
+      expect(readHandoffSynced(fixtureValue.sink.handle.db, binding)).toBe(2)
+      expect(fixtureValue.conversation.turns.map(turn => turn.discardedAt)).toEqual([undefined, 50])
+    } finally { fixtureValue.sink.close() }
+  })
+
+  it('does not count a cancelled queue entry as handed over when rewinding the next turn', async () => {
+    const setup = fixture(0, true)
+    try {
+      const binding = { provider: 'pi', profile: '', cwd: '/w', nativeSessionId: 'native-1' }
+      correctHandoffSynced(setup.sink.handle.db, { ...binding, syncedThroughOrdinal: 3 })
+      const deps = depsOf(setup, { rewind: async () => ({ status: 'rewound' }) })
+      expect(await requestNativeRewind(deps, 'run-2')).toMatchObject({ status: 'rewound', discardedFrom: 2 })
+      expect(readHandoffSynced(setup.sink.handle.db, binding)).toBe(1)
+      expect(setup.conversation.turns.map(turn => turn.discardedAt)).toEqual([undefined, 50])
+      expect(setup.sink.verifyReplayConsistency()).toEqual({ matches: true })
+    } finally { setup.sink.close() }
   })
 
   it('drops the handoff cursor through the binding, which is where the native id lives', async () => {

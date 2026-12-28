@@ -4,7 +4,8 @@ import type { BackgroundWork } from '@shared/background-work'
 import type { ConversationSummary } from '@shared/conversation-api'
 import type { SessionMeta } from '../env'
 import { composerDraftKey, createComposerDraftStore } from '../composer-drafts'
-import { SessionRow } from './SidebarSessionRow'
+import { SessionRow, sessionRowPreviewText } from './SidebarSessionRow'
+import { sessionPreviewPage } from '../session-preview'
 import { SidebarConversationRow } from './SidebarConversationRow'
 
 const session: SessionMeta = {
@@ -57,6 +58,18 @@ function renderConversation(overrides: Partial<ConversationSummary> = {}, props:
     />
   )
 }
+
+describe('session row preview contract', () => {
+  it('does not hand the no-preview fallback to session selection as user prompt text', () => {
+    expect(sessionRowPreviewText(undefined)).toBeUndefined()
+    expect(sessionRowPreviewText('   ')).toBeUndefined()
+    expect(sessionRowPreviewText('[prompt redacted]')).toBeUndefined()
+    expect(sessionRowPreviewText('«REDACTED»')).toBeUndefined()
+    expect(sessionRowPreviewText('  修复侧栏预览  ')).toBe('修复侧栏预览')
+    expect(sessionPreviewPage('session-empty', sessionRowPreviewText(''))).toBeUndefined()
+    expect(sessionPreviewPage('session-redacted', sessionRowPreviewText('[prompt redacted]'))).toBeUndefined()
+  })
+})
 
 describe('session run row', () => {
   it('uses one two-line structure with the provider at the start of the meta line', () => {
@@ -306,5 +319,37 @@ describe('managed conversation run row', () => {
     )
     expect(html).toContain('data-conversation-act="archive"')
     expect(html).not.toContain('disabled=""')
+  })
+
+  it('shows Rotom under its own Provider and replaces a redaction placeholder with a stable fallback', () => {
+    const html = renderSession({ preview: '[prompt redacted]', providerId: 'rotom' as never, agentProfileId: 'rotom:default' },
+      { running: true, waitingForAnswer: false })
+    expect(html).toContain('data-provider="rotom"')
+    expect(html).toContain('Rotom')
+    expect(html).not.toMatch(/redacted/i)
+    expect(html).toContain('(无预览)')
+    const conversationHtml = renderConversation({ title: '[prompt redacted]' })
+    expect(conversationHtml).not.toMatch(/redacted/i)
+    expect(conversationHtml).toContain('未命名会话')
+  })
+
+  it('renders a delegated conversation with its real task identity from ConversationSummary.delegation', () => {
+    const html = renderConversation({
+      title: '[prompt redacted]',
+      delegation: { taskId: 'task-9f8e7d6c5b4a', parentSessionKey: 'parent-session', parentRunId: 'run-parent',
+        commandId: 'cmd-12345678', intentHash: 'hash', providerId: 'rotom', agentProfileId: 'rotom:default',
+        permissionMode: 'full_access' }
+    })
+    expect(html).toContain('data-task-id="task-9f8e7d6c5b4a"')
+    expect(html).toContain('任务 · 6c5b4a')
+    expect(html).not.toMatch(/redacted/i)
+    const named = renderConversation({
+      title: '真实任务标题',
+      delegation: { taskId: 'task-9f8e7d6c5b4a', parentSessionKey: 'parent-session', parentRunId: 'run-parent',
+        commandId: 'cmd-12345678', intentHash: 'hash', providerId: 'rotom', agentProfileId: 'rotom:default',
+        permissionMode: 'full_access' }
+    })
+    expect(named).toContain('真实任务标题')
+    expect(named).toContain('data-task-id="task-9f8e7d6c5b4a"')
   })
 })

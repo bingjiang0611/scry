@@ -240,6 +240,24 @@ describe('fleet service atomic schedule persistence', () => {
     expect(h.startCalls).toHaveLength(1)
   })
 
+  it('recovers an accepted creation after a provider switch without admitting a new write', async () => {
+    const { native, service, open } = openTemp()
+    const create = { op: 'schedule.create', clientRequestId: 'create', draft: draft() } as const
+    const accepted = await service.request(create, { ...agent, callerProvider: 'codex' })
+    native.close()
+    const reopened = open()
+    await expect(reopened.service.request(create, agent)).resolves.toEqual(accepted)
+    await expect(reopened.service.request(create, { ...agent, callerProvider: undefined }))
+      .rejects.toMatchObject({ code: 'cross_provider_permission_unsupported' })
+    await expect(reopened.service.request({ ...create, draft: draft({ name: 'Other' }) }, agent))
+      .rejects.toMatchObject({ code: 'idempotency_conflict' })
+    await expect(reopened.service.request({ ...create, clientRequestId: 'new' }, agent))
+      .rejects.toMatchObject({ code: 'permission_wider_than_caller' })
+    expect(changeCount(reopened.native, accepted.schedule.id)).toBe(1)
+    expect(receiptCount(reopened.native, 'create')).toBe(1)
+    expect(receiptCount(reopened.native, 'new')).toBe(0)
+  })
+
   it('replays an update receipt without authorizing a fresh update against the new model', async () => {
     const { native, service, open, scheduleId, rename } = await manualFixture()
     const original = await service.request(rename, agent)
@@ -306,9 +324,9 @@ describe('fleet service atomic schedule persistence', () => {
     expect(h.startCalls).toHaveLength(1)
   })
 
-  it('rejects a Pi plan the current host cannot authorize before saving it', async () => {
+  it.each(['pi', 'rotom'] as const)('fails before saving a %s plan the current host cannot authorize', async (provider) => {
     const { native, service, store } = openTemp()
-    const model = { provider: 'pi' as const, model: 'test-model' }
+    const model = { provider, model: 'test-model' }
     const models = { preferred: model, fallbacks: [] }
     const request = { op: 'schedule.create' as const, clientRequestId: 'check-access', draft: draft({ models }) }
     await expect(service.request(request, caller)).rejects.toMatchObject({ code: 'model_permission_unsupported' })

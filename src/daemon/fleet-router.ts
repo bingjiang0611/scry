@@ -57,6 +57,7 @@ export interface FleetTransportPeer {
 export interface FleetTransport {
   readonly localId: string
   peers(): readonly FleetTransportPeer[]
+  initialConnectionPending?(peerId: string): boolean
   call(peerId: string, request: unknown): Promise<unknown>
   handle(handler: (peerId: string, request: unknown) => Promise<unknown>): void
   close(): void

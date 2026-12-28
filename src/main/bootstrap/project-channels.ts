@@ -2,8 +2,9 @@ import { basename, isAbsolute } from 'node:path'
 import type { ProviderContext, ProviderId } from '../../shared/provider'
 import type { ProviderRegistry } from '../providers/registry'
 import { piProfileForExecutable, resolvePiLauncherExecutable, type PiAgentProfile } from '../pi-agent-profiles'
-import { probeCliVersion, PI_VERSION_PROBE_TIMEOUT_MS } from '../claude-locate'
-import { piRpcEnvironment, probePiAgent } from '../providers/pi'
+import { probePiAgent } from '../providers/pi'
+import { probePiVersion } from './pi-profiles'
+import { isRotomLauncher } from '../providers/pi-runtime'
 import type { ChannelHandlers } from './startup-channels'
 import { projectCwdFromRequest } from './project-cwd'
 
@@ -84,16 +85,17 @@ export function providerContextChannelHandlers(deps: {
   } satisfies ChannelHandlers
 }
 
-/** Remove a Pi profile the user added; detected launchers (pi:default, pi:rotom) are not stored. */
+/** Only the exact registration the user selected can be removed. */
 export function piProfileChannelHandlers(deps: {
-  piProfileStore: () => { remove: (id: string) => void }
-  invalidateRemoteProviderMetadata: (providerId: 'pi') => void
+  piProfileStore: () => { remove: (id: string) => PiAgentProfile }
+  invalidateRemoteProviderMetadata: (providerId: 'pi' | 'rotom') => void
 }) {
   return {
     'agent:removePiProfile': (id: unknown) => {
-      if (typeof id !== 'string' || !/^pi:[a-f0-9]{16}$/.test(id)) throw new Error('无效的 Pi Agent Profile')
-      deps.piProfileStore().remove(id)
-      deps.invalidateRemoteProviderMetadata('pi')
+      if (typeof id !== 'string' || !/^(?:pi|rotom):[a-f0-9]{16}$/.test(id)) throw new Error('无效的 Pi Agent Profile')
+      const removed = deps.piProfileStore().remove(id)
+      deps.invalidateRemoteProviderMetadata(id.startsWith('rotom:') ? 'rotom' : 'pi')
+      if (id.startsWith('pi:') && isRotomLauncher(removed)) deps.invalidateRemoteProviderMetadata('rotom')
       return true as const
     }
   } satisfies ChannelHandlers
@@ -135,20 +137,20 @@ export type PiProfileAddition =
 export async function addPiProfileFromLauncher(deps: {
   piProfileStore: () => { add: (profile: PiAgentProfile) => PiAgentProfile }
   providerRegistry: Pick<ProviderRegistry, 'describe'>
-  invalidateRemoteProviderMetadata: (providerId: 'pi') => void
+  invalidateRemoteProviderMetadata: (providerId: 'pi' | 'rotom') => void
 }, launcher: string, cwd: string | undefined) {
-  const profile = piProfileForExecutable(await resolvePiLauncherExecutable(launcher))
-  const versionProbe = await probeCliVersion(profile.executable, ['--version'], {
-    env: await piRpcEnvironment(profile),
-    timeout: PI_VERSION_PROBE_TIMEOUT_MS
-  })
-  await probePiAgent(profile, cwd)
+  const executable = await resolvePiLauncherExecutable(launcher)
+  const providerId = [launcher, executable].some((path) => ['rotom', 'rotom-launcher'].includes(basename(path))) ? 'rotom' : 'pi'
+  const profile = piProfileForExecutable(executable, providerId)
+  const versionProbe = await probePiVersion(profile)
+  await probePiAgent(profile, cwd, providerId)
   const stored = deps.piProfileStore().add(profile)
-  deps.invalidateRemoteProviderMetadata('pi')
-  const descriptor = (await deps.providerRegistry.describe()).find((entry) => entry.id === 'pi')
-  if (!descriptor) throw new Error('Pi Provider 未注册')
+  deps.invalidateRemoteProviderMetadata(providerId)
+  const descriptor = (await deps.providerRegistry.describe()).find((entry) => entry.id === providerId)
+  if (!descriptor) throw new Error(`${providerId === 'rotom' ? 'Rotom' : 'Pi'} Provider 未注册`)
   return {
     id: stored.id,
+    registrationId: stored.id,
     name: stored.label,
     bin: basename(stored.executable),
     path: stored.executable,

@@ -81,8 +81,8 @@ struct SessionTranscriptView: View {
         run.historyFollowingLatest = value
         followingLatest = value
       }) {
-        if let piBackground = run.piBackground, run.activeSessionIdentity == sessionIdentity {
-          PiBackgroundSummary(background: piBackground)
+        if let background = run.historyBackground, run.activeSessionIdentity == sessionIdentity {
+          BackgroundSummary(background: background)
         }
         historyHeader
         ForEach(displayTurns.flatMap { id, turn in
@@ -275,6 +275,7 @@ struct SessionTranscriptView: View {
     }
     if !runBusy, historyAllowsControls, contextChanged { return historyIssue }
     if !runBusy, historyAllowsControls, !run.controlsReady, run.providers != .loading {
+      if run.requiresPermissionChoice { return .init(text: ConnectionCopy.permissionRequired, tone: .warning) }
       // Blocking reason first: without it the arrow just looks dead behind a
       // history notice. A restored choice the Provider no longer offers cannot be
       // fixed by re-reading, so offer the explicit default reset instead.
@@ -328,7 +329,7 @@ struct SessionTranscriptView: View {
                       onModel: { run.chooseModel($0) },
                       effortOptions: run.effortOptions, selectedEffort: run.chosenEffort,
                       onEffort: { run.chooseEffort($0) },
-                      permissionOptions: run.chosenProvider?.permissions ?? [], selectedPermission: run.permissionMode,
+                      permissionOptions: run.permissionOptions, selectedPermission: run.permissionMode,
                       permissionIssue: run.permissionSelectionIssue,
                       onPermission: { run.choosePermission($0) },
                       slashCommands: run.activeSessionIdentity == sessionIdentity && controlsMatch ? run.slashCommands : [],

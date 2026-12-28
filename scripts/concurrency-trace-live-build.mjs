@@ -100,7 +100,7 @@ export const LIVE_INSTRUMENTATION = [
     id: 'foundation-publish-committed-run',
     file: 'src/renderer/components/RemoteChatFoundation.tsx',
     kind: 'append',
-    anchor: '  const [activeRun, setActiveRun] = useState<ActiveRun | null>(null)\n',
+    anchor: '  const activeRun = live?.run ?? null\n',
     insertion: [
       '  // Fixture instrumentation: publish only after React committed this run, and',
       '  // clear it on unmount or when the shown run changes.',

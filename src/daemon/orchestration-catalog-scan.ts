@@ -7,13 +7,15 @@ import { trustedOwnedFile } from '../main/transcript-archive-paths'
 import { isSessionProviderId, type createAppSessionStore } from '../main/app-store'
 import type { createWorkspaceRuntime } from '../main/bootstrap/workspace-runtime'
 import { locatePiNativeSession, piNativeSessionDirectory } from '../main/pi-native-history'
+import { createPiProfileRuntime } from '../main/bootstrap/pi-profiles'
+import { isLegacyRotomReadProfile } from '../main/legacy-rotom-binding'
 import { matchesPiIdentity } from './orchestration-native-source'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { CatalogSubscriptionScans } from '../host-runtime/orchestration/catalog-subscription-scans'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import { lookupBoundSessionKey } from '../host-runtime/orchestration/native-session-bindings'
-import type { SessionDiscoverPayload } from '../host-runtime/orchestration/orchestrator-commands'
 import { readBoundNativeSession } from '../host-runtime/orchestration/provider-session-records'
+import type { SessionDiscoverPayload } from '../host-runtime/orchestration/orchestrator-commands'
 import {
   captureTranscriptInterval, catalogFrontierKey, readTranscriptExtent, resolveTranscriptInterval,
   type TranscriptExtent, type TranscriptSource
@@ -67,6 +69,41 @@ function sameExtent(previous: TranscriptExtent, current: TranscriptExtent): bool
     previous.size === current.size && previous.mtimeNs === current.mtimeNs
 }
 
+const SAFE_SOURCE_REASONS = new Set([
+  'Pi 原生会话文件身份不唯一',
+  'Pi 原生会话路径越界或不是普通文件'
+])
+
+class SourcePathError extends Error {
+  readonly reason: string
+
+  constructor(error: unknown) {
+    const reason = safeErrorLabel(error, 'transcript_unavailable')
+    super(reason)
+    this.name = 'SourcePathError'
+    this.reason = reason
+  }
+}
+
+function safeErrorLabel(error: unknown, fallback: string): string {
+  if (error instanceof SourcePathError) return error.reason
+  if (error instanceof Error && SAFE_SOURCE_REASONS.has(error.message)) return error.message
+  const code = (error as { code?: unknown } | null)?.code
+  return typeof code === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(code) ? code : fallback
+}
+
+function isAmbiguousBinding(error: unknown): boolean {
+  return error instanceof Error && (error as { code?: unknown }).code === 'orchestration_binding_ambiguous'
+}
+
+async function withSourcePath<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } catch (error) {
+    throw new SourcePathError(error)
+  }
+}
+
 async function listNativeEntries(path: string): Promise<Dirent[]> {
   try {
     return await readdir(path, { withFileTypes: true })
@@ -84,8 +121,14 @@ export function createCatalogScanWork(options: CatalogScanOptions) {
   const lastObservation = (sessionKey: string): ObservedTranscript | undefined =>
     seen.get(sessionKey) ?? decodeFrontier(sink.getMeta(catalogFrontierKey(sessionKey)))
   const piRoot = join(homeDir, '.pi', 'agent', 'sessions')
+  const legacyRotomProfiles = createPiProfileRuntime({ userDataDir })
+  const isLegacyRotomProfile = (profile: string | null | undefined) =>
+    isLegacyRotomReadProfile(profile ?? undefined, async (id) => {
+      const resolved = await legacyRotomProfiles.resolveLegacyRotomProfile(id)
+      return resolved ? { id: resolved.id } : undefined
+    })
   const onError = (error: unknown): void => {
-    options.log(`daemon.catalog-scan ${error instanceof Error ? error.message : String(error)}`)
+    options.log(`daemon.catalog-scan ${safeErrorLabel(error, 'unavailable')}`)
   }
   const getKey = (provider: string, cwd: string, nativeSessionId: string): string => {
     // A conversation owns this native transcript under its App key; the binding table says which key.
@@ -141,8 +184,10 @@ export function createCatalogScanWork(options: CatalogScanOptions) {
 
   const readSource = async (source: TranscriptSource, session: SessionDiscoverPayload): Promise<void> => {
     const observed = lastObservation(session.sessionKey)
-    const previous = observed?.source.path === source.path ? observed : undefined
-    const current = await readTranscriptExtent(source)
+    const previous = observed?.source.provider === source.provider &&
+      observed.source.nativeSessionId === source.nativeSessionId && observed.source.path === source.path
+      ? observed : undefined
+    const current = await withSourcePath(() => readTranscriptExtent(source))
     if (!current) {
       if (previous) {
         seen.delete(session.sessionKey)
@@ -152,23 +197,24 @@ export function createCatalogScanWork(options: CatalogScanOptions) {
     }
     if (previous && previous.source.path === source.path && sameExtent(previous.extent, current)) return
     if (!trustedOwnedFile(homeDir, source.path)) return
-    const matches = source.provider === 'claude'
+    const matches = await withSourcePath(async () => source.provider === 'claude'
       ? resolveTranscriptPath({ cwd: session.cwd, sessionId: source.nativeSessionId, userDataDir, home: homeDir }) === source.path
-      : await matchesPiIdentity(source.path, session.cwd, source.nativeSessionId)
+      : await matchesPiIdentity(source.path, session.cwd, source.nativeSessionId))
     if (!matches) return
 
     let transcript: Evidence<string>
     if (previous?.reference && previous.extent.size === current.size) {
-      const verified = await resolveTranscriptInterval(source, previous.reference)
+      const reference = previous.reference
+      const verified = await withSourcePath(() => resolveTranscriptInterval(source, reference))
       if (verified.status === 'available') {
         seen.set(session.sessionKey, { ...previous, extent: current })
         return
       }
       // R13: the size is unchanged but the bytes are not, so the stored reference no longer describes
       // the file. Recapture it instead of publishing the old reference as if it were still evidence.
-      transcript = await captureTranscriptInterval(source, undefined, current)
+      transcript = await withSourcePath(() => captureTranscriptInterval(source, undefined, current))
     } else {
-      transcript = await captureTranscriptInterval(source, previous?.extent, current)
+      transcript = await withSourcePath(() => captureTranscriptInterval(source, previous?.extent, current))
     }
     seen.delete(session.sessionKey)
     const observation = { source, extent: current, reference: transcript.value ?? previous?.reference }
@@ -181,23 +227,71 @@ export function createCatalogScanWork(options: CatalogScanOptions) {
     }, Number(current.mtimeNs / 1_000_000n), observation)
   }
 
+  function markSourceUnavailable(
+    sessionKey: string,
+    session: SessionProjectionRow,
+    error: unknown,
+    observed: ObservedTranscript | undefined
+  ): void {
+    if (observed) {
+      seen.delete(sessionKey)
+      sink.setMeta(catalogFrontierKey(sessionKey), encodeFrontier(null))
+    }
+    onError(error)
+    publish({
+      sessionKey: session.sessionKey,
+      provider: session.provider,
+      ...(session.conversationId ? { conversationId: session.conversationId } : {}),
+      profile: session.profile,
+      cwd: session.cwd ?? '',
+      ...(session.catalog ? { catalog: session.catalog } : {}),
+      transcript: unavailable(
+        safeErrorLabel(error, 'transcript_unavailable'),
+        observed?.reference ? [observed.reference] : [],
+        ['transcript_unavailable']
+      )
+    }, Date.now())
+  }
+
   async function scanDetail(sessionKey: string, opening: boolean): Promise<void> {
     if (!sink.handle.db.open || sink.isWriteIndeterminate()) return
     const session = sink.getSession(sessionKey)
-    if (!session || !session.cwd || session.conversationId || (!opening && options.isActive(session))) return
+    if (!session || !session.cwd || (!opening && options.isActive(session))) return
     const { cwd, provider, profile } = session
-    if (provider !== 'claude' && provider !== 'pi') return
-    const nativeSessionId = readBoundNativeSession(sink.handle.db, sessionKey)?.nativeSessionId ??
+    if (provider !== 'claude' && provider !== 'pi' && provider !== 'rotom') return
+    const bound = readBoundNativeSession(sink.handle.db, sessionKey)
+    if (provider === 'rotom' && (!bound || bound.provider !== 'rotom' || bound.cwd !== cwd)) return
+    const legacyRotom = provider === 'pi' && bound?.provider === 'pi' && bound.cwd === cwd &&
+      await isLegacyRotomProfile(bound.profile)
+    // Conversation rows keep their own projection; only verified managed Rotom bindings get transcript evidence.
+    if (session.conversationId && provider !== 'rotom' && !legacyRotom) return
+    const nativeSessionId = bound?.nativeSessionId ??
       (session.catalog ? session.catalog.nativeSessionId : session.sessionKey)
     if (!nativeSessionId) return
     if (![...options.workspaces()].includes(cwd)) return
     const observed = lastObservation(sessionKey)
     const known = observed?.source.provider === provider && observed.source.nativeSessionId === nativeSessionId ? observed : undefined
-    const path = known?.source.path ?? (provider === 'claude'
-      ? transcriptPath(cwd, nativeSessionId, homeDir)
-      : (await locatePiNativeSession({ sessionRoot: piRoot, cwd, sessionId: nativeSessionId }))?.canonical)
+    let path = known?.source.path
+    if (!path && provider === 'claude') path = transcriptPath(cwd, nativeSessionId, homeDir)
+    if (!path && (provider === 'pi' || provider === 'rotom')) {
+      try {
+        path = await withSourcePath(async () => (await locatePiNativeSession({
+          sessionRoot: piRoot, cwd, sessionId: nativeSessionId, providerId: provider,
+          ...(legacyRotom ? { legacyRotom: true } : {})
+        }))?.canonical)
+      } catch (error) {
+        if (!(error instanceof SourcePathError)) throw error
+        markSourceUnavailable(sessionKey, session, error, known)
+        return
+      }
+    }
     if (!path) return
-    await readSource({ provider, nativeSessionId, path }, { sessionKey, provider, profile, cwd })
+    try {
+      await readSource({ provider, nativeSessionId, path }, { sessionKey, provider, profile, cwd })
+    } catch (error) {
+      if (!(error instanceof SourcePathError)) throw error
+      markSourceUnavailable(sessionKey, session, error, known)
+    }
   }
 
   // The legacy app catalog mirrored a scan's null preview as an empty string.
@@ -246,8 +340,15 @@ export function createCatalogScanWork(options: CatalogScanOptions) {
       for (const provider of ['claude', 'pi'] as const) {
         const dir = provider === 'claude' ? transcriptDir(cwd, homeDir) : piNativeSessionDirectory(piRoot, cwd)
         const paths = new Map<string, string | null>()
-        for (const entry of await listNativeEntries(dir)) {
-          if (!entry.isFile() || !entry.name.endsWith('.jsonl') || !sink.handle.db.open) continue
+        let entries: Dirent[]
+        try {
+          entries = await listNativeEntries(dir)
+        } catch (error) {
+          onError(error)
+          continue
+        }
+        for (const entry of entries) {
+          if (!entry.isFile() || !entry.name.endsWith('.jsonl') || (provider === 'pi' && entry.name.startsWith('rotom_')) || !sink.handle.db.open) continue
           const stem = basename(entry.name, '.jsonl')
           const nativeSessionId = provider === 'claude' ? stem : stem.split('_').at(-1)!
           if (!/^[a-f0-9-]{36}$/i.test(nativeSessionId)) continue
@@ -256,20 +357,76 @@ export function createCatalogScanWork(options: CatalogScanOptions) {
         for (const [nativeSessionId, path] of paths) {
           if (!path) continue
           if (!sink.handle.db.open) return
-          const sessionKey = getKey(provider, cwd, nativeSessionId)
+          let sessionKey: string
+          try {
+            sessionKey = getKey(provider, cwd, nativeSessionId)
+          } catch (error) {
+            if (!isAmbiguousBinding(error)) throw error
+            onError(error)
+            continue
+          }
           const existing = sink.getSession(sessionKey)
           // Only sessions Scry already knows are followed. A transcript started in a
           // terminal is not listed in the catalog (the behaviour before P4-4).
           if (!existing || options.isActive(existing)) continue
-          await readSource({ provider, nativeSessionId, path }, { sessionKey, provider, cwd })
+          if (provider === 'pi') {
+            const bound = readBoundNativeSession(sink.handle.db, sessionKey)
+            // A migrated or managed Rotom conversation keeps its Rotom transcript; a plain Pi
+            // session with the same native id still reads its own Pi file.
+            if (bound?.cwd === cwd &&
+                (bound.provider === 'rotom' || (bound.provider === 'pi' && await isLegacyRotomProfile(bound.profile)))) continue
+          }
+          try {
+            await readSource({ provider, nativeSessionId, path }, { sessionKey, provider, cwd })
+          } catch (error) {
+            if (!(error instanceof SourcePathError)) throw error
+            onError(error)
+          }
         }
+      }
+    }
+    // Rotom sessions are followed only through a known managed binding, never by scanning
+    // the shared Pi directory. Verified legacy pi:rotom bindings keep being scanned for old history.
+    const knownRows = sink.handle.db.open ? sink.handle.db.prepare(
+      `SELECT DISTINCT session_key AS sessionKey, provider, profile FROM orch_binding
+       WHERE deleted_at IS NULL AND is_current = 1
+         AND (provider = 'rotom' OR (provider = 'pi' AND profile <> '' AND profile <> 'pi:default'))`
+    ).all() as Array<{ sessionKey: string; provider: string; profile: string }> : []
+    const knownSessions = new Set<string>()
+    for (const row of knownRows) {
+      if (row.provider === 'rotom' || (row.provider === 'pi' && await isLegacyRotomProfile(row.profile))) {
+        knownSessions.add(row.sessionKey)
+      }
+    }
+    for (const sessionKey of knownSessions) {
+      if (!sink.handle.db.open) return
+      const session = sink.getSession(sessionKey)
+      if (!session?.cwd || !workspaces.has(session.cwd) || options.isActive(session)) continue
+      try {
+        await scanDetail(sessionKey, false)
+      } catch (error) {
+        if (!(error instanceof SourcePathError)) throw error
+        onError(error)
       }
     }
 
     for (const summary of await discoverTraceArchiveSessionsAsync(userDataDir)) {
       if (!workspaces.has(summary.cwd) || !sink.handle.db.open) continue
       const { providerId: provider, sessionId: nativeSessionId, cwd, runtimeProvider } = summary
-      const sessionKey = getKey(provider, cwd, nativeSessionId)
+      // Rotom requires a managed binding. Pi archive summaries lack a profile, so even a
+      // historical binding (including a migration to Rotom) rules out creating a new owner.
+      if (provider === 'rotom') continue
+      if (provider === 'pi' && sink.handle.db.prepare(
+        "SELECT 1 FROM orch_binding WHERE provider = 'pi' AND cwd = ? AND native_id = ? LIMIT 1"
+      ).get(cwd, nativeSessionId)) continue
+      let sessionKey: string
+      try {
+        sessionKey = getKey(provider, cwd, nativeSessionId)
+      } catch (error) {
+        if (!isAmbiguousBinding(error)) throw error
+        onError(error)
+        continue
+      }
       if (sink.getSession(sessionKey)) continue
       publish({
         sessionKey, provider, cwd,

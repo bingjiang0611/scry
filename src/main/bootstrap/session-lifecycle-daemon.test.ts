@@ -50,7 +50,10 @@ describe('session lifecycle dialogs in daemon mode', () => {
     const accepted = wire({ confirm: true }, reply)
     dispose = accepted.dispose
     await expect(accepted.channel('agent:deleteArchivedSessions')({})).resolves.toMatchObject({ ok: true, deleted: 3 })
-    expect(accepted.dialogs.confirm).toHaveBeenCalledWith(expect.objectContaining({ message: '永久删除全部 3 个已存档会话？' }))
+    expect(accepted.dialogs.confirm).toHaveBeenCalledWith(expect.objectContaining({
+      message: '永久删除本机全部 3 个旧版存档会话？',
+      detail: expect.stringContaining('这些会话各自的侧边会话。工作区文件与 Provider 原生 transcript/history 会保留。')
+    }))
     expect(accepted.forwarder).toHaveBeenLastCalledWith({ op: 'sessionPurge', method: 'deleteArchivedSessions', args: [3], read: false })
     accepted.dispose()
 

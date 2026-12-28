@@ -23,11 +23,11 @@ export async function runWorkspaceOperation<
   const identity = await host.identity(request.workspace.intent)
   const operationId = request.workspace.operationId
   const controller = new AbortController()
+  const entry = { repositoryId: identity.id, controller, cancellable: true }
   const external = options.signal
-  const forwardAbort = (): void => controller.abort()
+  const forwardAbort = (): void => { if (entry.cancellable) controller.abort() }
   if (external?.aborted) controller.abort()
   else external?.addEventListener('abort', forwardAbort, { once: true })
-  const entry = { repositoryId: identity.id, controller, cancellable: true }
   if (!host.workspaceCancels.has(operationId)) host.workspaceCancels.set(operationId, entry)
   try {
     return await host.exclusive(identity, async () => {

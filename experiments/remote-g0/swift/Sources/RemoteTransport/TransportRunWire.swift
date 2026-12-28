@@ -19,8 +19,8 @@ extension G0Transport {
     let knownLogId: String?
     /// D2: absent for a plain send; `queue` waits behind the session's live run.
     let mode: String?
-    init(intentId: String, detail: String, knownLogId: String? = nil, mode: String? = nil) {
-      op = knownLogId == nil ? "submit" : "submitAtLog"
+    init(intentId: String, detail: String, knownLogId: String? = nil, mode: String? = nil, projectChat: ProjectChatTarget? = nil) {
+      op = projectChat != nil ? "projectSubmit" : (knownLogId == nil ? "submit" : "submitAtLog")
       self.intentId = intentId
       self.detail = detail
       self.knownLogId = knownLogId
@@ -170,6 +170,8 @@ extension G0Transport {
     let historyPreview: RunHistoryPreview?
     let historyPage: RunHistoryPage?
     let historyTurnsPage: RunHistoryTurnsPage?
+    let projectChat: ProjectChatSnapshot?
+    let page: RunHistoryTurnsPage?
     let output: RunOutputBody?
     let stop: RunStopBody?
     let sessionAction: Bool?

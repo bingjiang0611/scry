@@ -16,6 +16,9 @@ struct FleetSchedulesView: View {
   @State private var editorTarget: FleetEditorTarget?
   @State private var historySchedule: FleetSchedule?
   @State private var deleteTarget: FleetSchedule?
+  #if DEBUG
+  @State private var preview = FleetSchedulePreview()
+  #endif
 
   private var scope: ExecutionTargetScope { targets.selectedScope }
   private var hostLabel: String {
@@ -25,6 +28,13 @@ struct FleetSchedulesView: View {
   private var machines: [FleetMachineSummary] { store.machines.value ?? [] }
   private var canCreate: Bool { store.schedules.value != nil && !store.isWriteBlocked }
   private var loadKey: String { "\(scope.id)|\(store.scheduleFilter.rawValue)" }
+
+  private var scheduleClient: (any FleetTransport)? {
+    #if DEBUG
+    if let preview { return preview }
+    #endif
+    return targets.selectedStore.makeClient()
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -56,7 +66,7 @@ struct FleetSchedulesView: View {
     }
     .background(Palette.main)
     .task(id: loadKey) {
-      store.activate(scopeID: scope.id, client: targets.selectedStore.makeClient())
+      store.activate(scopeID: scope.id, client: scheduleClient)
       await store.loadSchedules()
     }
     .sheet(item: $editorTarget) { target in
@@ -244,10 +254,12 @@ private struct FleetScheduleCard: View {
         FleetActionButton(title: FleetCopy.runNow, symbol: "play.fill", tint: Palette.accentText,
                           disabled: store.isWriteBlocked, action: onRun)
         FleetActionButton(title: FleetCopy.history, symbol: "clock.arrow.circlepath", action: onHistory)
-        FleetActionButton(title: FleetCopy.edit, symbol: "pencil", disabled: store.isWriteBlocked, action: onEdit)
+        if schedule.canEdit {
+          FleetActionButton(title: FleetCopy.edit, symbol: "pencil", disabled: store.isWriteBlocked, action: onEdit)
+        }
         Spacer(minLength: 0)
         MoreMenu {
-          if schedule.state != .completed {
+          if schedule.canEdit {
             Button { onToggle() } label: {
               Label(schedule.state == .active ? FleetCopy.pause : FleetCopy.resume,
                     systemImage: schedule.state == .active ? "pause" : "play")

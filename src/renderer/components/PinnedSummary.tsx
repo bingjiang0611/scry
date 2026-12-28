@@ -16,6 +16,8 @@ const URL_PATTERN = /https?:\/\/[^\s<>"'`]+/g
 
 const AGENT_STATUS_LABEL: Record<AgentRowStatus, string> = {
   running: '运行中',
+  waiting: '等待中',
+  lost: '已失联',
   completed: '已完成',
   failed: '失败',
   stopped: '已停止',

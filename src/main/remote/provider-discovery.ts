@@ -1,7 +1,7 @@
 import type { CapabilityEnvelope, ProviderContext, ProviderDescriptor, ProviderId } from '../../shared/provider'
 import { isExperimentalProviderEnabled } from '../../shared/experimental-providers'
 import type { AgentPermissionMode, AgentRunControlCatalog } from '../../shared/runtime'
-import type { PiAgentProfile } from '../pi-agent-profiles'
+import { profileProviderId, type PiAgentProfile } from '../pi-agent-profiles'
 import { createCachedAsyncLoader } from '../provider-detection'
 import type { RemoteProviderQuery, RemoteProviderRef } from './remote-gateway'
 import { remoteProviderEntry, remoteProviderMetadata } from './remote-provider-snapshot'
@@ -13,6 +13,8 @@ export function createProviderDiscovery(options: {
   descriptors: () => Promise<ProviderDescriptor[]>
   profiles: () => Promise<PiAgentProfile[]>
   resolveProfile: (id: string) => Promise<PiAgentProfile | undefined>
+  rotomProfiles?: () => Promise<PiAgentProfile[]>
+  resolveRotomProfile?: (id: string) => Promise<PiAgentProfile | undefined>
   authorizeWorkspace: (cwd: string) => string
   controls: (context: ProviderContext) => Promise<CapabilityEnvelope<AgentRunControlCatalog>>
   defaultWorkspace: () => string | undefined
@@ -29,13 +31,32 @@ export function createProviderDiscovery(options: {
   const pending = new Map<string, { revision: number; request: Promise<RemoteProviderRef> }>()
   const forkSession = (providerId: ProviderId): boolean => options.supportsForkSession?.(providerId) === true
 
+  const profilesFor = async (providerId: ProviderId): Promise<PiAgentProfile[]> => {
+    if (providerId === 'pi') return options.profiles()
+    if (providerId !== 'rotom') return []
+    return options.rotomProfiles?.()
+      ?? options.profiles().then((profiles) => profiles.filter((profile) => profileProviderId(profile) === 'rotom'))
+  }
+  const resolveProfileFor = (providerId: ProviderId, id: string): Promise<PiAgentProfile | undefined> => {
+    if (providerId === 'pi') return options.resolveProfile(id)
+    if (providerId !== 'rotom') return Promise.resolve(undefined)
+    if (options.resolveRotomProfile) return options.resolveRotomProfile(id)
+    return options.resolveProfile(id).then((profile) => profile && profileProviderId(profile) === 'rotom' ? profile : undefined)
+  }
   const contexts = async () => {
     const descriptors = (await options.descriptors()).filter((descriptor) => isExperimentalProviderEnabled(descriptor.id))
-    const profiles = descriptors.some((descriptor) => descriptor.id === 'pi' && descriptor.available)
-      ? await options.profiles() : []
-    return descriptors.flatMap<{ descriptor: ProviderDescriptor; profile?: PiAgentProfile }>((descriptor) => descriptor.id === 'pi' && descriptor.available && profiles.length
-      ? profiles.map((profile) => ({ descriptor, profile }))
-      : [{ descriptor, profile: undefined }])
+    const profiles = new Map<ProviderId, PiAgentProfile[]>()
+    for (const descriptor of descriptors) {
+      if (descriptor.available && (descriptor.id === 'pi' || descriptor.id === 'rotom')) {
+        profiles.set(descriptor.id, await profilesFor(descriptor.id))
+      }
+    }
+    return descriptors.flatMap<{ descriptor: ProviderDescriptor; profile?: PiAgentProfile }>((descriptor) => {
+      const rows = (descriptor.id === 'pi' || descriptor.id === 'rotom') ? profiles.get(descriptor.id) ?? [] : []
+      return descriptor.available && rows.length > 0
+        ? rows.map((profile) => ({ descriptor, profile }))
+        : [{ descriptor, profile: undefined }]
+    })
   }
 
   const refreshMetadata = async (): Promise<void> => {
@@ -60,9 +81,10 @@ export function createProviderDiscovery(options: {
       entry.id === query.providerId && entry.available && isExperimentalProviderEnabled(entry.id)
     )
     if (!descriptor) throw new Error('invalid_provider_context')
-    const profile = descriptor.id === 'pi' && query.agentProfileId ? await options.resolveProfile(query.agentProfileId) : undefined
-    if ((descriptor.id === 'pi' && (!profile || profile.id !== query.agentProfileId)) ||
-        (descriptor.id !== 'pi' && query.agentProfileId !== undefined)) throw new Error('invalid_provider_context')
+    const usesProfile = descriptor.id === 'pi' || descriptor.id === 'rotom'
+    const profile = usesProfile && query.agentProfileId ? await resolveProfileFor(descriptor.id, query.agentProfileId) : undefined
+    if ((usesProfile && (!profile || profile.id !== query.agentProfileId || profileProviderId(profile) !== descriptor.id)) ||
+        (!usesProfile && query.agentProfileId !== undefined)) throw new Error('invalid_provider_context')
     const permissionOverride = options.permissionOverride()
     const key = JSON.stringify([descriptor.id, profile?.id, profile?.executable, cwd, permissionOverride])
     const revision = contextRevisions.get(descriptor.id) ?? 0

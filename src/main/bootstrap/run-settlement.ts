@@ -221,7 +221,7 @@ async function finalizeSettledRun(deps: RunSettlementDeps): Promise<void> {
   const { lifecycle, runState } = deps
   const interrupted = deps.interrupted()
   try {
-    if (deps.providerId === 'pi') deps.piRunDiagnostics.record(deps.runId, 'main_settlement', { mainDone: runState.done })
+    if (deps.providerId === 'pi' || deps.providerId === 'rotom') deps.piRunDiagnostics.record(deps.runId, 'main_settlement', { mainDone: runState.done })
     await deps.settleManagedConversation(deps.remote.state.terminalStatus ?? (interrupted ? 'interrupted' : 'failed'))
     deps.stopSignal?.removeEventListener('abort', deps.requestRemoteStop)
     if (!runState.providerSettled) deps.onProviderSettled()
@@ -237,7 +237,7 @@ async function finalizeSettledRun(deps: RunSettlementDeps): Promise<void> {
     lifecycle.forgetBoundedRun(deps.runId)
     lifecycle.releaseSessionBaseline?.()
     lifecycle.resolveSettled?.()
-    if (deps.providerId === 'pi') deps.piRunDiagnostics.record(deps.runId, 'main_settled', { mainDone: runState.done, mainSettled: true })
+    if (deps.providerId === 'pi' || deps.providerId === 'rotom') deps.piRunDiagnostics.record(deps.runId, 'main_settled', { mainDone: runState.done, mainSettled: true })
     lifecycle.closeEventLog()
   } catch (error) {
     // A core step threw before the registry entry left, so ownership and

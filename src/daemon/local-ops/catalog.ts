@@ -12,7 +12,7 @@ export const catalogLocalOps: DaemonLocalOpGroup = ({ catalog, workspace, provid
   ...providerDetectionChannelHandlers({
     smokeProviderEnabled: providers.smokeProviderEnabled,
     smokeDetectedAgents: providers.smokeDetectedAgents,
-    storedPiProfiles: pi.storedPiProfiles,
+    storedAgentProfiles: pi.storedAgentProfiles,
     providerCompatibility: providers.providerCompatibility,
     detectInstalledAgents: pi.detectInstalledAgents,
     providerRegistry: providers.providerRegistry

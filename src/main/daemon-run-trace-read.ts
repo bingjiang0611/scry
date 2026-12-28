@@ -1,6 +1,7 @@
 import type { ActiveRun } from '../shared/trace'
 import { DESKTOP_HISTORY_CHUNK_BYTES, type DesktopTraceCursor, type DesktopRemoteTraceRead } from '../shared/desktop-remote'
-import { isSupportedImageMimeType, type AgentInputAttachment } from '../shared/runtime'
+import { isSupportedImageMimeType } from '../shared/runtime-input'
+import type { AgentInputAttachment } from '../shared/runtime-types'
 import { DaemonRunError, fail, record } from './daemon-run-error'
 import { assembleByteChunks } from './remote/desktop-byte-chunks'
 import { DESKTOP_ATTACHMENT_MAX_BYTES, DESKTOP_ATTACHMENT_MAX_COUNT, DESKTOP_ATTACHMENT_MAX_TOTAL_BYTES } from './remote/desktop-attachments'

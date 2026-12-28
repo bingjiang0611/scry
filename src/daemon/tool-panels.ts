@@ -2,10 +2,11 @@ import { shellEnv } from '../main/claude-locate'
 import { usageAnalyticsQuery } from '../main/db'
 import { readLlmPerformanceHistory } from '../main/llm-performance-history'
 import { buildMcpExecutionSnapshot } from '../main/mcp-execution-trust'
+import type { PiAgentProductId } from '../main/pi-agent-profiles'
 import type { ProviderRegistry } from '../main/providers/registry'
 import type { ToolPanelSources } from '../main/remote/host-controller-types'
 import { isMcpGuardReport } from '../shared/mcpguard-report'
-import type { McpSnapshot, ProviderId } from '../shared/provider'
+import { isProviderId, type McpSnapshot, type ProviderId } from '../shared/provider'
 import { summarizeRunningLlmSessions } from '../shared/llm-performance'
 import type { ActiveRun } from '../shared/trace'
 
@@ -17,7 +18,7 @@ export function createDaemonToolPanels(deps: {
     operation: () => T | Promise<T>,
     agentProfileId?: string
   ) => Promise<T>
-  piProfiles: () => Promise<string[]>
+  profileIds: (provider: PiAgentProductId) => Promise<string[]>
   activeRuns: () => ActiveRun[]
   homeDir: string
   currentCwd: () => string | undefined
@@ -26,15 +27,14 @@ export function createDaemonToolPanels(deps: {
   const hostCwd = (): string =>
     deps.currentCwd() ?? deps.remoteProjectRoots()[0] ?? deps.homeDir
 
-  // Pi MCP reads share the Provider operation gate with authentication and
-  // profile-scoped work. The device names only the Provider, so fence every
-  // known Pi profile (plus the Provider-wide slot) before reading.
-  const readPiSnapshot = async (read: () => Promise<{ data: McpSnapshot | null }>) => {
-    const profiles = [...new Set(await deps.piProfiles())].sort()
+  // The phone specifies a product, not a profile. Lock that product and its
+  // known profiles in a stable order without blocking its RPC sibling.
+  const readProfileSnapshot = async (provider: PiAgentProductId, read: () => Promise<{ data: McpSnapshot | null }>) => {
+    const profiles = [...new Set(await deps.profileIds(provider))].sort()
     const locks: Array<string | undefined> = [undefined, ...profiles]
     const run = (index: number): Promise<{ data: McpSnapshot | null }> => {
       if (index >= locks.length) return read()
-      return deps.withProviderOperation('pi', () => run(index + 1), locks[index])
+      return deps.withProviderOperation(provider, () => run(index + 1), locks[index])
     }
     return run(0)
   }
@@ -46,19 +46,19 @@ export function createDaemonToolPanels(deps: {
       summarizeRunningLlmSessions(deps.activeRuns())
     ],
     mcpTrust: async ({ providerId }) => {
-      if (!deps.providerRegistry.isRegistered(providerId as ProviderId)) {
+      if (!isProviderId(providerId) || !deps.providerRegistry.isRegistered(providerId)) {
         return { snapshot: null, unavailable: '该 Provider 未在本机注册' }
       }
-      const provider = providerId as ProviderId
-      if (deps.providerRegistry.isDisabled(provider)) {
+      if (deps.providerRegistry.isDisabled(providerId)) {
         return { snapshot: null, unavailable: '该 Provider 已停用' }
       }
       const cwd = hostCwd()
-      const context = { providerId: provider, cwd }
+      const context = { providerId, cwd }
+      const profiled = providerId === 'pi' || providerId === 'rotom'
       let snapshot: McpSnapshot | null
       try {
-        const envelope = provider === 'pi'
-          ? await readPiSnapshot(() => deps.providerRegistry.mcpSnapshot(context, false))
+        const envelope = profiled
+          ? await readProfileSnapshot(providerId, () => deps.providerRegistry.mcpSnapshot(context, false))
           : await deps.providerRegistry.mcpSnapshot(context, false)
         snapshot = envelope.data
       } catch {
@@ -67,13 +67,13 @@ export function createDaemonToolPanels(deps: {
       if (!snapshot) return { snapshot: null, unavailable: '该 Provider 没有可用的 MCP 配置状态' }
 
       let scan: unknown
-      if (provider !== 'pi') {
+      if (!profiled) {
         try {
           const verified = buildMcpExecutionSnapshot({
-            providerId: provider,
+            providerId,
             cwd,
             homeDir: deps.homeDir,
-            settingSources: provider === 'claude' ? process.env.SCRY_CLAUDE_SETTING_SOURCES : undefined,
+            settingSources: providerId === 'claude' ? process.env.SCRY_CLAUDE_SETTING_SOURCES : undefined,
             env: shellEnv()
           })
           if (isMcpGuardReport(verified.report)) scan = verified.report

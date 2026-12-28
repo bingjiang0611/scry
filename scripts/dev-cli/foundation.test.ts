@@ -7,6 +7,7 @@ import { once } from 'node:events'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PROVIDER_IDS } from '../../src/shared/provider'
 import { daemonStart } from './daemon.mjs'
 import { runDoctor } from './doctor.mjs'
 import * as abi from './abi.mjs'
@@ -339,8 +340,12 @@ describe('provider environment', () => {
     expect(buildProviderModeEnv(base).SCRY_ELECTRON_SMOKE_SIDE_CHAT).toBe('1')
     expect(buildProviderModeEnv({ providerMode: 'real' })).toEqual({})
     expect(buildProviderModeEnv({ providerMode: 'real', only: 'codex,pi', disable: ['pi'] }))
-      .toEqual({ SCRY_DISABLED_PROVIDERS: 'claude,qoder,opencode,pi,antigravity' })
-    expect(buildProviderModeEnv({ providerMode: 'none' })).toEqual({ SCRY_DISABLED_PROVIDERS: 'claude,codex,qoder,opencode,pi,antigravity' })
+      .toEqual({ SCRY_DISABLED_PROVIDERS: 'claude,qoder,opencode,pi,rotom,antigravity' })
+    expect(buildProviderModeEnv({ providerMode: 'none' })).toEqual({ SCRY_DISABLED_PROVIDERS: PROVIDER_IDS.join(',') })
+    for (const provider of PROVIDER_IDS) {
+      expect(buildProviderModeEnv({ providerMode: 'real', only: provider }).SCRY_DISABLED_PROVIDERS?.split(','))
+        .toEqual(PROVIDER_IDS.filter(id => id !== provider))
+    }
     expect(() => buildProviderModeEnv({ ...base, only: 'codex' })).toThrow(expect.objectContaining({ code: 'invalid_provider_filter' }))
   })
 })

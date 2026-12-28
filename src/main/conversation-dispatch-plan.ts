@@ -18,6 +18,8 @@ export interface PreparedDispatch {
   context: ProviderHistoricalContext | undefined
   target: ConversationTarget
   payload: string
+  /** Verified legacy Pi profile that this dispatch migrates to Rotom. */
+  legacyRotomFrom?: string
 }
 
 export type DispatchPlan =
@@ -101,9 +103,16 @@ export async function prepareDispatch(
   })
   const target = targetRequest(request, continuationKey)
   if (target.continuationKey !== request.expectedContinuationKey) throw new Error('Provider 接续身份已变化，请重新预览')
-  const syncedThroughOrdinal = freshSession ? null : await historyCursor(deps, conversation, target)
+  const legacy = await deps.legacyRotomBinding?.({
+    conversation, providerId: request.providerId, agentProfileId: request.agentProfileId
+  }) ?? { status: 'none' as const }
+  if (legacy.status === 'blocked') throw new Error(legacy.reason)
+  const legacyBindingId = legacy.status === 'migrate' && !freshSession ? legacy.bindingId : undefined
+  const legacyRotomFrom = legacyBindingId === undefined ? undefined
+    : conversation.bindings.find((candidate) => candidate.id === legacyBindingId)?.agentProfileId
+  const syncedThroughOrdinal = freshSession ? null : await historyCursor(deps, conversation, target, legacyBindingId)
   const continuation: ConversationContinuation = await planHistory(deps.store.userData, conversation, target,
-    syncedThroughOrdinal, freshSession)
+    syncedThroughOrdinal, freshSession, legacyBindingId)
   if (continuation.kind === 'blocked') throw new Error(continuation.reason)
   // C4: a fallback the host decided on has no user preview to match; the budgeted handoff is the
   // selection. A user send still has to match what it was shown, so nothing is handed over by surprise.
@@ -132,6 +141,7 @@ export async function prepareDispatch(
     items: [],
     selectedItems, syncedThroughOrdinal,
     ...(freshSession ? { freshSession: true } : {}),
+    ...(legacyBindingId !== undefined ? { legacyBindingId } : {}),
     // The budget may hand over only part of the request; the intent still binds all of it.
     requestedItems: freshSession ? prepared.selectedItems : request.selectedItems,
     firstQuestion: request.prompt,
@@ -153,5 +163,6 @@ export async function prepareDispatch(
     await settleNotSentBeforeReturn(deps, request.conversationId, runId, reasonOf(error))
     throw error
   }
-  return { kind: 'ready', begun, prepared, context, target, payload }
+  return { kind: 'ready', begun, prepared, context, target, payload,
+    ...(legacyRotomFrom ? { legacyRotomFrom } : {}) }
 }

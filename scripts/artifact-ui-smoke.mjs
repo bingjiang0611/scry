@@ -33,7 +33,7 @@ export async function exerciseArtifacts({ evaluate, cdp, canonicalWorkspace: wor
     node.dispatchEvent(new Event('change', { bubbles: true }))
   })()`)
 
-  const project = '.sb-proj-head[data-project-path=' + json(workspace) + ']'
+  const project = '.sb-proj-toggle:has(+ .sb-proj-head[data-project-path=' + json(workspace) + '])'
   await wait(`!!document.querySelector(${json(project)})`, 'project')
   if (!await evaluate(`document.querySelector(${json(project)}).getAttribute('aria-expanded') === 'true'`)) await click(project)
   const { id } = await evaluate(`window.scry.conversations.create(${json(workspace)})`)

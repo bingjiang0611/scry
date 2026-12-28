@@ -65,6 +65,11 @@ export async function exerciseOverlays(contents) {
   check(projectMenu.label === '新建会话' && projectMenu.contained, 'Long project name overflowed new-chat menu action: ' + JSON.stringify(projectMenu))
   await click(css('.sb-project-menu button'))
   await wait(`${css('#overlay-probe-host')}.dataset.newChatCwd === '/fixture/long-project' && !${css('.sb-project-menu')}`)
+  // Reveal Skills and MCP before testing modal exits, including clicks during an exit.
+  if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
+    await click(css('.sb-workbench-toggle'))
+    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
+  }
   for (const theme of ['light', 'dark']) {
     await click(css('.sb-settings'))
     await wait(entranceAt('.settings-modal', 180))
@@ -163,10 +168,24 @@ export async function exerciseOverlays(contents) {
   const baseline = await read(layout)
   key('Escape')
   await wait(`${css('.probe-modal')} == null && ${css('.sb-session-menu')} == null`)
-  if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
-    await click(css('.sb-workbench-toggle'))
-    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
-  }
+  // Arm before navigation so the first sample comes from the very first
+  // layout with both portals mounted. An IPC read or an early rAF can see
+  // a moving trigger before the positioner has run for that same paint.
+  await read(`(() => {
+    const frames = window.overlayPlacementFrames = []
+    const sample = () => observer.observe(document.body)
+    const observer = new ResizeObserver(() => {
+      observer.disconnect()
+      frames.push(${layout})
+      if (frames.length < 4) requestAnimationFrame(sample)
+    })
+    const mounted = new MutationObserver(() => {
+      if (!${css('.probe-modal')} || !${css('.sb-session-menu')}) return
+      mounted.disconnect()
+      sample()
+    })
+    mounted.observe(document.body, { childList: true, subtree: true })
+  })()`)
   await click(css('.sb-nav .sb-navitem'))
   await wait(`document.getAnimations().some(animation => animation.id === 'scry-structure' && animation.currentTime < 100) && ${css('#probe-both')}?.closest('.main-content') != null`)
   await click(css('#probe-both'))
@@ -174,13 +193,16 @@ export async function exerciseOverlays(contents) {
   const openedAt = await read(`Number(document.getElementById('overlay-probe-host').dataset.openTime)`)
   check(openedAt >= 0 && openedAt <= 100, `Placement probes opened ${openedAt}ms into the page entrance`)
   check(await read(`getComputedStyle(document.querySelector('.main-content')).transform !== 'none'`), 'Placement check waited out the page transform')
-  const animated = await read(layout)
+  await wait('window.overlayPlacementFrames.length === 4')
+  const samples = await read('window.overlayPlacementFrames')
+  await read('delete window.overlayPlacementFrames')
   await read(`document.getElementById('probe-settle')?.remove()`)
-  for (const field of ['dialog', 'overlay', 'menu']) check(animated[field].every((value, index) => Math.abs(value - baseline[field][index]) <= 1), `${field} moved under the page transform: ${JSON.stringify({ baseline, animated })}`)
-  check(animated.menuBox.every((value, index) => Math.abs(value - baseline.menuBox[index]) <= 1), `Menu size changed under the page transform: ${JSON.stringify({ baseline: baseline.menuBox, animated: animated.menuBox })}`)
-  // A constant relative delta is not enough: it must sit one gap below the trigger edge.
-  check(Math.abs(animated.menu[1] - 8) <= 2, `Menu is not one gap below its trigger: ${JSON.stringify({ menu: animated.menu, trigger: animated.trigger })}`)
-  check(Math.abs(animated.menu[0]) <= 24, `Menu is not aligned with its trigger: ${JSON.stringify(animated.menu)}`)
+  for (const animated of samples) {
+    for (const field of ['dialog', 'overlay', 'menu']) check(animated[field].every((value, index) => Math.abs(value - baseline[field][index]) <= 1), `${field} moved under the page transform: ${JSON.stringify({ baseline, samples })}`)
+    check(animated.menuBox.every((value, index) => Math.abs(value - baseline.menuBox[index]) <= 1), `Menu size changed under the page transform: ${JSON.stringify({ baseline: baseline.menuBox, animated: animated.menuBox })}`)
+    check(Math.abs(animated.menu[1] - 8) <= 2, `Menu is not one gap below its trigger: ${JSON.stringify({ menu: animated.menu, trigger: animated.trigger })}`)
+    check(Math.abs(animated.menu[0]) <= 24, `Menu is not aligned with its trigger: ${JSON.stringify(animated.menu)}`)
+  }
   key('Escape')
   await wait(`${css('.probe-modal')} == null && ${css('.sb-session-menu')} == null`)
 

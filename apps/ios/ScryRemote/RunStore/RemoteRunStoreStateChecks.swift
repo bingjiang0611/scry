@@ -152,6 +152,69 @@ extension RemoteRunStore {
     checks.append(("model.hostIsolation", reopened.chosenModelId == nil))
     connections.save(connection); reopened.restoreModelSelection()
     checks.append(("model.originalHostRetained", reopened.chosenModelId == models[0].selectionId))
+    return checks + checkProviderPermissionSelection()
+  }
+
+  private static func checkProviderPermissionSelection() -> [(String, Bool)] {
+    let store = RemoteRunStore(stateDirectory: nil)
+    store.mockMode = true
+    let root = G0Transport.RunProjectRef(path: "/repo", label: "repo")
+    let full = G0Transport.RunControlOption(id: "full_access", label: "本机完全访问")
+    let normal = G0Transport.RunControlOption(id: "default", label: "默认审批")
+    var checks: [(String, Bool)] = []
+    for id in ["pi", "rotom"] {
+      store.resetNewTaskContext()
+      store.chooseProject(root)
+      let target = G0Transport.RunProviderRef(id: id, label: id, available: true,
+        agentProfileId: "\(id):default", permissions: [full])
+      store.chooseProvider(target)
+      checks.append(("controls.\(id).requiresExplicitAccess", !store.controlsReady &&
+        store.permissionSelectionIssue != nil && store.permissionMode != "full_access"))
+      store.useProviderDefaultsForRestoredControls()
+      checks.append(("controls.\(id).resetCannotGrantAccess", !store.controlsReady && store.permissionMode != "full_access"))
+      store.applyProviderCatalog([target])
+      store.retryProviderControls()
+      checks.append(("controls.\(id).refreshCannotGrantAccess", !store.controlsReady &&
+        !store.submit(prompt: "blocked", providerId: id) && store.outbox.isEmpty))
+      store.choosePermission(full.id)
+      store.retryProviderControls()
+      checks.append(("controls.\(id).explicitChoiceSurvivesRefresh", store.controlsReady && store.permissionMode == full.id))
+      store.chosen = nil
+      store.invalidateProviderReads()
+      store.loadSessionProviderControls(providerId: id, agentProfileId: target.agentProfileId, cwd: "/opened")
+      checks.append(("controls.\(id).missingProjectCannotCarryAccessToHistory",
+        !store.controlsReady && store.permissionMode != full.id))
+      store.choosePermission(full.id)
+      store.chooseProject(.init(path: "/another", label: "another"))
+      checks.append(("controls.\(id).otherProjectRequiresSelection", !store.controlsReady && store.permissionMode != full.id))
+      store.choosePermission(full.id)
+      let other = G0Transport.RunProviderRef(id: id, label: id, available: true,
+        agentProfileId: "\(id):second", permissions: [full])
+      store.chooseProvider(other)
+      checks.append(("controls.\(id).otherProfileRequiresSelection", !store.controlsReady && store.permissionMode != full.id))
+    }
+    store.resetNewTaskContext()
+    store.chooseProject(root)
+    let initial = G0Transport.RunProviderRef(id: "codex", label: "Codex", available: true, permissions: [full, normal])
+    store.chooseProvider(initial)
+    checks.append(("controls.orderDoesNotGrantAccess", store.controlsReady && store.permissionMode == normal.id))
+    store.applyProviderCatalog([.init(id: "codex", label: "Codex", available: true, permissions: [full])])
+    store.retryProviderControls()
+    checks.append(("controls.disappearingDefaultDoesNotGrantAccess", !store.controlsReady && store.permissionMode != full.id))
+    let forced = G0Transport.RunControlOption(id: full.id, label: full.label, isDefault: true)
+    store.chooseProvider(.init(id: "rotom", label: "Rotom", available: true,
+      agentProfileId: "rotom:default", permissions: [forced]))
+    checks.append(("controls.ownerConfiguredModeVisible", store.controlsReady && store.permissionMode == full.id))
+    store.chooseProvider(initial)
+    store.choosePermission(full.id)
+    let legacy = G0Transport.RunProviderRef(id: initial.id, label: initial.label, available: true)
+    store.applyProviderControls(legacy, cwd: root.path)
+    checks.append(("controls.legacyNeedsExplicitReset", !store.controlsReady && store.permissionMode == full.id &&
+      store.permissionOptions.map(\.id) == [normal.id]))
+    store.useProviderDefaultsForRestoredControls()
+    checks.append(("controls.legacyResetRecoversDefault", store.controlsReady && store.permissionMode == normal.id))
+    store.choosePermission(full.id)
+    checks.append(("controls.legacyRefusesFullAccess", store.permissionMode == normal.id && store.permissionOptions.isEmpty))
     return checks
   }
 

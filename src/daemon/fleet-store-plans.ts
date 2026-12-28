@@ -250,6 +250,7 @@ export function createSchedule(core: FleetStoreCore, input: FleetScheduleCreateI
       : undefined
     const replay = readReceipt<Schedule>(core, 'schedule.create', input.clientRequestId, hash, legacyHashFor)
     if (replay.found) return { schedule: replay.value, replayed: true }
+    input.validateModels?.(draft.models)
     assertDependencyGraph(core, null, draft.dependsOn ?? [])
     if (readScheduleRow(core, scheduleId)) throw new FleetStoreError('schedule_exists')
     const permission = validatePermissionInput(core, groupId, input.voterIds, ceiling)

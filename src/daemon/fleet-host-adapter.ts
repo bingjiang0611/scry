@@ -84,9 +84,10 @@ export interface FleetHostMetricsReader {
   read(scope: HostMetricsScope): Promise<HostMetricsSnapshot>
 }
 
-/** Provider discovery only; no runtime is started by the adapter. */
+/** Discovery reads descriptors only. Authorized RPC model selection runs on the execution host. */
 export interface FleetHostProviderRegistry {
   describe(): Promise<readonly ProviderDescriptor[]>
+  runControls?: FleetRuntimeExecutionDeps['runControls']
 }
 
 export interface FleetHostDeviceGrant {
@@ -136,6 +137,7 @@ export interface FleetHostAdapterInput {
   pump?: () => void
   hostMetrics: FleetHostMetricsReader
   providerRegistry: FleetHostProviderRegistry
+  withProviderOperation?: <T>(providerId: ProviderId, operation: () => T | Promise<T>, agentProfileId?: string) => Promise<T>
   workspace: FleetHostWorkspace
   /** Lazy getter for the host pairing authority; revoked/expired grants are re-checked per call. */
   deviceAuthority: FleetHostDeviceAuthority | (() => FleetHostDeviceAuthority | undefined)
@@ -379,6 +381,12 @@ function buildExecutionDeps(input: FleetHostAdapterInput): FleetRuntimeExecution
       : {}),
     ...(authority.pump !== undefined ? { pump: () => authority.pump?.() } : {}),
     workspaceKeyFor: (cwd) => workspaceKeyForCwd(cwd)
+  }
+  const { withProviderOperation, providerRegistry } = input
+  const runControls = providerRegistry.runControls?.bind(providerRegistry)
+  if (withProviderOperation && runControls) {
+    execution.runControls = (context) =>
+      withProviderOperation(context.providerId, () => runControls(context), context.agentProfileId)
   }
   return execution
 }

@@ -54,15 +54,17 @@ export class PiRpcProcess {
   private readonly identity: ReturnType<typeof captureProcessIdentity>
   private readonly closeEvent: Promise<void>
   /** One observation of this process; it survives turns and dies with the child. */
-  readonly observer = new PiSessionObserver()
+  readonly observer: PiSessionObserver
 
   private constructor(
     readonly child: ChildProcessWithoutNullStreams,
     readonly profile: PiAgentProfile,
     private readonly maxFrameBytes = PI_RPC_MAX_FRAME_BYTES,
-    catalogTrace?: PerformanceTrace
+    catalogTrace?: PerformanceTrace,
+    readonly providerId: 'pi' | 'rotom' = 'pi'
   ) {
     this.catalogTrace = catalogTrace
+    this.observer = new PiSessionObserver({ providerId })
     child.once('exit', () => { this.processExited = true })
     this.identity = process.platform === 'win32' ? Promise.resolve(undefined) : captureProcessIdentity(child.pid)
     if (catalogTrace) child.once('spawn', () => catalogTrace.mark('spawned'))
@@ -89,14 +91,14 @@ export class PiRpcProcess {
     })
   }
 
-  static start(profile: PiAgentProfile, args: string[], env: Record<string, string>, cwd?: string, maxFrameBytes = PI_RPC_MAX_FRAME_BYTES, catalogTrace?: PerformanceTrace, spawnEnv?: Record<string, string>): PiRpcProcess {
+  static start(profile: PiAgentProfile, args: string[], env: Record<string, string>, cwd?: string, maxFrameBytes = PI_RPC_MAX_FRAME_BYTES, catalogTrace?: PerformanceTrace, spawnEnv?: Record<string, string>, providerId: 'pi' | 'rotom' = 'pi'): PiRpcProcess {
     const child = spawn(profile.executable, args, {
       cwd: cwd || homedir(),
       env: spawnEnv ? { ...env, ...spawnEnv } : env,
       detached: process.platform !== 'win32',
       stdio: ['pipe', 'pipe', 'pipe']
     })
-    return new PiRpcProcess(child, profile, maxFrameBytes, catalogTrace)
+    return new PiRpcProcess(child, profile, maxFrameBytes, catalogTrace, providerId)
   }
 
   private receive(message: JsonRecord): void {
@@ -293,14 +295,15 @@ interface KeptRotomRpc {
   executable: string
   cwd: string
   sessionId: string
-  /** Stable digest of the loaded Bridge file: a process with a different extension is not reusable. */
-  bridge: string
+  resourceFingerprint: string
 }
 
 /** A pooled process reports why it went away, in the shared vocabulary. */
 export type RotomReleaseReason = ProviderSessionReleaseReason
 
 export interface RotomRpcPoolOptions {
+  /** Product identity keeps Pi and Rotom pool keys and release records separate. */
+  providerId?: 'pi' | 'rotom'
   /** `never` disables idle expiry only; exit, invalidation, stop and failure still release. */
   idleMs?: number | 'never'
   /** Host setting; an explicit positive SCRY_PI_IDLE_MS still wins. */
@@ -314,18 +317,20 @@ export interface RotomRpcPoolOptions {
 
 export class RotomRpcPool {
   private readonly registry: ProviderSessionRegistry<KeptRotomRpc>
+  private readonly providerId: 'pi' | 'rotom'
 
   get size(): number {
     return this.registry.size
   }
 
   constructor(options: RotomRpcPoolOptions = {}) {
+    this.providerId = options.providerId ?? 'pi'
     const idleMs = options.idleMs === 'never'
       ? Number.POSITIVE_INFINITY
       : options.idleMs ?? piIdleWindowMs(process.env, options.idlePolicy)
     this.registry = new ProviderSessionRegistry<KeptRotomRpc>({
-      provider: 'pi',
-      resumable: providerResumesSession('pi'),
+      provider: this.providerId,
+      resumable: providerResumesSession(this.providerId),
       resumableIdleMs: idleMs,
       noResumeIdleMs: idleMs,
       idleConfirm: async (lease) => {
@@ -347,17 +352,17 @@ export class RotomRpcPool {
   }
 
   private key(profile: PiAgentProfile, cwd: string | undefined, sessionId: string, continuationKey?: string): string {
-    return `${profile.id}\0${profile.executable}\0${cwd ?? ''}\0${sessionId}\0${continuationKey ?? ''}`
+    return `${this.providerId}\0${profile.id}\0${profile.executable}\0${cwd ?? ''}\0${sessionId}\0${continuationKey ?? ''}`
   }
 
-  async take(profile: PiAgentProfile, cwd: string | undefined, sessionId: string | undefined, env: Record<string, string>, continuationKey?: string, bridge = 'none'): Promise<PiRpcProcess | undefined> {
+  async take(profile: PiAgentProfile, cwd: string | undefined, sessionId: string | undefined, env: Record<string, string>, continuationKey?: string, resourceFingerprint = 'none'): Promise<PiRpcProcess | undefined> {
     if (!sessionId) return undefined
     const entry = this.registry.get(this.key(profile, cwd, sessionId, continuationKey))
     if (!entry) return undefined
     const kept = entry.value
     // A live process cannot inherit a recovered proxy/PATH. Compare the sanitized
     // launch environment in memory only; never persist or log credential values.
-    if (kept.rpc.reusable() && kept.bridge === bridge && isDeepStrictEqual(kept.env, env)) {
+    if (kept.rpc.reusable() && kept.resourceFingerprint === resourceFingerprint && isDeepStrictEqual(kept.env, env)) {
       this.registry.begin(entry)
       return kept.rpc
     }
@@ -373,7 +378,7 @@ export class RotomRpcPool {
     rpc: PiRpcProcess,
     env: Record<string, string>,
     continuationKey?: string,
-    bridge = 'none',
+    resourceFingerprint = 'none',
     orchestrationReleaseKey?: () => string
   ): void {
     if (!rpc.reusable()) {
@@ -385,7 +390,7 @@ export class RotomRpcPool {
     if (previous?.value.rpc === rpc) {
       // The same process came back: this turn reused the session, so it stays one generation.
       previous.value.env = env
-      previous.value.bridge = bridge
+      previous.value.resourceFingerprint = resourceFingerprint
       if (orchestrationReleaseKey) previous.orchestrationReleaseKey = orchestrationReleaseKey
       void this.registry.settle(previous, { reusable: true })
       return
@@ -400,7 +405,7 @@ export class RotomRpcPool {
       void this.registry.release(key, 'replaced', previous.generation)
     }
     const entry = this.registry.adopt(key, {
-      value: { rpc, env, profileId: profile.id, executable: profile.executable, cwd: cwd ?? '', sessionId, bridge },
+      value: { rpc, env, profileId: profile.id, executable: profile.executable, cwd: cwd ?? '', sessionId, resourceFingerprint },
       sessionId,
       close: () => rpc.close(),
       ...(orchestrationReleaseKey ? { orchestrationReleaseKey } : {})
@@ -421,7 +426,7 @@ export class RotomRpcPool {
       if (!work || work.phase === 'inactive' || work.tasks.length === 0) return []
       return [{
         context: {
-          providerId: 'pi' as const,
+          providerId: this.providerId,
           ...(entry.value.profileId ? { agentProfileId: entry.value.profileId } : {}),
           ...(entry.value.cwd ? { cwd: entry.value.cwd } : {}),
           externalSessionId: entry.value.sessionId
@@ -470,6 +475,7 @@ export class RotomRpcPool {
 
   private entriesFor(context: ProviderContext): RegistrySession<KeptRotomRpc>[] {
     return this.registry.entries().filter((entry) =>
+      ((entry.value.rpc as { providerId?: string }).providerId ?? this.providerId) === context.providerId &&
       entry.value.cwd === (context.cwd ?? '') &&
       (!context.agentProfileId || entry.value.profileId === context.agentProfileId) &&
       (!context.externalSessionId || entry.value.sessionId === context.externalSessionId)

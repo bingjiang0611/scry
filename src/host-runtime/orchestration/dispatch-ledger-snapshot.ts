@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { uuidFromSha256 } from '../../shared/deterministic-uuid'
 import type {
   LedgerSnapshot,
   LedgerSnapshotRun,
@@ -10,20 +10,12 @@ import type { PreparedBody } from './types'
 
 const UUID_V4_LOWER = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
-function toDeterministicUuidV4(seed: string): string {
-  const bytes = Buffer.from(createHash('sha256').update(seed).digest().subarray(0, 16))
-  bytes[6] = (bytes[6]! & 0x0f) | 0x40
-  bytes[8] = (bytes[8]! & 0x3f) | 0x80
-  const hex = bytes.toString('hex')
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
-}
-
 function normalizeUuid(raw: string | null | undefined, fallbackSeed: string): string {
   if (typeof raw === 'string') {
     const lower = raw.toLowerCase()
     if (UUID_V4_LOWER.test(lower)) return lower
   }
-  return toDeterministicUuidV4(fallbackSeed)
+  return uuidFromSha256(fallbackSeed)
 }
 
 function dispatchLifecycle(lifecycle: string): RunLifecycle {
@@ -123,14 +115,14 @@ export function buildDispatchLedgerSnapshot(sink: EventSink): LedgerSnapshot {
   for (const row of runRows) {
     let dispatchRunId = canonicalToLedgerRunId.get(row.run_id) ?? normalizeUuid(row.run_id, `run:${row.run_id}`)
     if (usedRunIds.has(dispatchRunId)) {
-      dispatchRunId = toDeterministicUuidV4(`run-dedup:${row.run_id}:${row.intent_seq}`)
+      dispatchRunId = uuidFromSha256(`run-dedup:${row.run_id}:${row.intent_seq}`)
     }
     usedRunIds.add(dispatchRunId)
 
     const meta = intentMetaByRun.get(row.run_id)
     let dispatchIntentId = normalizeUuid(meta?.commandId, `intent:${row.run_id}:${row.intent_seq}`)
     if (usedIntentIds.has(dispatchIntentId)) {
-      dispatchIntentId = toDeterministicUuidV4(`intent-dedup:${row.run_id}:${row.intent_seq}`)
+      dispatchIntentId = uuidFromSha256(`intent-dedup:${row.run_id}:${row.intent_seq}`)
     }
     usedIntentIds.add(dispatchIntentId)
 

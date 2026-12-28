@@ -4,6 +4,27 @@ import { SidebarRemoteProjects } from '../SidebarRemoteProjects'
 const { describe, it, expect, renderToStaticMarkup, sessionAttentionKey, Sidebar } = shared
 
 describe('Sidebar 项目分组', () => {
+  it('主对话只占项目名，折叠、另开会话和已有线程彼此独立', () => {
+    const main = { id: 'main', title: '主对话', projectMain: true as const, cwd: '/work', revision: 1, turnCount: 0 }
+    const other = { id: 'thread', title: '工作线程', cwd: '/work', revision: 1, turnCount: 0 }
+    const render = (active: string, pinnedAt?: number) => renderToStaticMarkup(<Sidebar
+      projects={[{ cwd: '/work', name: 'Work', mtime: 1, sessions: [], conversations: [{ ...main, pinnedAt }, other] }]}
+      activeCwd="/work" activeConversationId={active} activeProjectMain={active === main.id}
+      onNewChat={() => {}} onPick={() => {}} onTogglePin={() => {}} onArchive={() => {}}
+      onOpenProjectChat={async () => {}} onNewProjectChat={() => {}} />)
+    for (const html of [render('main'), render('main', 123)]) {
+      const disclosure = html.match(/<button[^>]*class="[^"]*sb-proj-toggle[^"]*"[^>]*>/)?.[0]
+      expect(disclosure).toContain('aria-expanded="true"')
+      const heading = html.match(/<button[^>]*class="sb-proj-head on"[^>]*>/)?.[0]
+      expect(heading).toContain('aria-current="page"')
+      expect(heading).not.toContain('aria-expanded')
+      expect(html).toContain('class="sb-proj-act sb-proj-new"')
+      expect(html).not.toContain('data-conversation-id="main"')
+      expect(html).toContain('data-conversation-id="thread"')
+    }
+    expect(render('thread')).not.toContain('class="sb-proj-head on"')
+  })
+
   it('项目名截断保留尾部标识，远程项目保留主机名', () => {
     const uuid = '4c2ad716-c6b7-4d9b-8f31-123456789abc'
     const local = renderToStaticMarkup(<Sidebar

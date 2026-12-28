@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isProjectChatHistoryQuery, isProjectChatQuery, isProjectChatTarget } from '../../shared/project-chat'
 import type { DesktopMobileTargetSubmit, ExecutionTargetRef } from '../../shared/desktop-remote'
 import { parseSubscribeFrame } from './subscribe-frame'
 import { parseRemoteWorkspaceQuery } from './remote-workspace'
@@ -18,7 +19,7 @@ const OPS = new Set([
   'projects', 'projectAction', 'directories', 'directoriesPage', 'providers', 'commands', 'sessions', 'sessionsPage', 'sessionAction', 'sessionDelete',
   'desktop', 'toolPanel',
   'workspace', 'fileDownload', 'history', 'historyPage', 'historyPreview', 'historyVersion', 'historyTurnsPage',
-  'subscribe', 'submit', 'submitAtLog', 'intentStatusAtLog', 'output', 'answerQuestion', 'stop'
+  'subscribe', 'submit', 'submitAtLog', 'projectChat', 'projectHistory', 'projectSubmit', 'intentStatusAtLog', 'output', 'answerQuestion', 'stop'
 ])
 
 type DesktopTargetClient = {
@@ -155,10 +156,16 @@ function parseRequest(value: unknown): Record<string, unknown> {
     historyPreview: ['op', 'historyScope', 'providerId', 'cwd', 'externalSessionId', 'agentProfileId'], historyVersion: ['op', 'historyScope', 'providerId', 'cwd', 'externalSessionId', 'agentProfileId'],
     historyTurnsPage: ['op', 'historyScope', 'providerId', 'cwd', 'externalSessionId', 'agentProfileId', 'before', 'limit', 'snapshot', 'includeBackground'],
     submit: ['op', 'intentId', 'detail', 'knownLogId', 'mode'], submitAtLog: ['op', 'intentId', 'detail', 'knownLogId', 'mode'],
+    projectChat: ['op', 'cwd', 'rootId'], projectHistory: ['op', 'cwd', 'rootId', 'conversationId', 'before'],
+    projectSubmit: ['op', 'intentId', 'detail', 'knownLogId', 'mode'],
     intentStatusAtLog: ['op', 'intentId', 'knownLogId'], output: ['op', 'runId', 'cursor'],
     answerQuestion: ['op', 'runId', 'answerId', 'response'], stop: ['op', 'runId']
   }
   exact(value, keys[op]!)
+  if (op === 'projectChat' || op === 'projectHistory') {
+    const { op: _operation, ...query } = value
+    if (!(op === 'projectChat' ? isProjectChatQuery(query) : isProjectChatHistoryQuery(query))) fail('invalid_target_request')
+  }
   if (op === 'submitAtLog' && !text(value.knownLogId, 128)) fail('invalid_target_request')
   if (op === 'directories' && value.path !== undefined && !text(value.path, 4096)) fail('invalid_target_request')
   if (op === 'directoriesPage') {
@@ -180,7 +187,7 @@ function parseRequest(value: unknown): Record<string, unknown> {
       value.snapshot !== undefined && !text(value.snapshot, MAX_HISTORY_SNAPSHOT) || value.encoding !== undefined && value.encoding !== 'deflate')) fail('invalid_target_request')
   if (op === 'historyTurnsPage' && (value.before !== undefined && (!integer(value.before) || value.before < 0) || value.limit !== undefined && (!integer(value.limit) || value.limit < 1 || value.limit > 100) ||
       value.snapshot !== undefined && !text(value.snapshot, MAX_HISTORY_SNAPSHOT) || value.includeBackground !== undefined && typeof value.includeBackground !== 'boolean')) fail('invalid_target_request')
-  if ((op === 'submit' || op === 'submitAtLog') && (!text(value.intentId, 128) || !text(value.detail, MAX_FRAME) ||
+  if ((op === 'submit' || op === 'submitAtLog' || op === 'projectSubmit') && (!text(value.intentId, 128) || !text(value.detail, MAX_FRAME) ||
       value.knownLogId !== undefined && !text(value.knownLogId, 128) || claimModeOf(value.mode) === 'invalid')) fail('invalid_target_request')
   if (op === 'intentStatusAtLog' && (!text(value.intentId, 128) || value.knownLogId !== undefined && !text(value.knownLogId, 128))) fail('invalid_target_request')
   if (['output', 'stop'].includes(op) && !text(value.runId, 128)) fail('invalid_target_request')
@@ -201,10 +208,11 @@ function parseRequest(value: unknown): Record<string, unknown> {
   }
   if (op === 'workspace') validateWorkspaceQuery(value.query)
   if (op === 'fileDownload') parseRemoteFileDownloadQuery(value.query)
-  if (op === 'submit' || op === 'submitAtLog') {
+  if (op === 'submit' || op === 'submitAtLog' || op === 'projectSubmit') {
     let routing: unknown
     try { routing = JSON.parse(value.detail as string) } catch { fail('invalid_target_request') }
     if (!record(routing)) fail('invalid_target_request')
+    if (op === 'projectSubmit' ? !isProjectChatTarget(routing.projectChat) : routing.projectChat !== undefined) fail('invalid_target_request')
     // Swift JSONEncoder key order can differ after restart. Both the durable
     // hash and downstream ledger must see the same bytes for the same payload.
     return { ...structuredClone(value), detail: canonical(routing) }
@@ -244,7 +252,7 @@ export class ExecutionTargetRouter {
       request.subscriptionId = createHash('sha256').update(peer).update(target.binding).digest('hex').slice(0, 32)
     }
     let response: unknown
-    if (op === 'submit' || op === 'submitAtLog') {
+    if (op === 'submit' || op === 'submitAtLog' || op === 'projectSubmit') {
       response = await this.#client().mobileSubmit({ target, phonePeerFingerprint: peer, phoneIntentId: request.intentId as string, payloadHash: executionTargetPayloadHash(request), request, authorizePeer: () => this.#authorizePeer(peer) })
     } else if (op === 'intentStatusAtLog') {
       response = await this.#client().mobileIntentStatus({ target, phonePeerFingerprint: peer, phoneIntentId: request.intentId as string,

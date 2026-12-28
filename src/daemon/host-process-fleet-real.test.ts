@@ -128,6 +128,40 @@ describe('production daemon host fleet scheduled execution', () => {
     }
   }, 30_000)
 
+  it('skips an overlong model before dispatch and sends the 128-character fallback exactly once', async () => {
+    const root = tempDir()
+    const inputsFile = join(root, 'smoke-inputs.jsonl')
+    vi.stubEnv('SCRY_ELECTRON_SMOKE_INPUTS', inputsFile)
+    const daemon = await startTestDaemon({ root })
+    try {
+      const localId = daemon.host.fleet!.localId
+      await waitForAvailableMachine(daemon, localId)
+      const draft = onceDraft(localId, daemon.workspace, 'model boundary', 'native composer complete model-boundary', Date.now() + 120_000)
+      const fallback = { provider: 'codex' as const, model: 'b'.repeat(128) }
+      draft.models = { preferred: { provider: 'codex', model: 'a'.repeat(129) }, fallbacks: [fallback] }
+      const created = await daemon.localOp('fleetDesktop', 'request', [{
+        op: 'schedule.create', clientRequestId: 'model-create', draft
+      }])
+      expect(created.error).toBeUndefined()
+      const { schedule } = created.result as { schedule: Schedule }
+      expect(schedule.models).toEqual(draft.models)
+      const request = { op: 'schedule.run', clientRequestId: 'model-run', scheduleId: schedule.id }
+      const reply = await daemon.localOp('fleetDesktop', 'request', [request])
+      expect(reply.error).toBeUndefined()
+      const { run } = reply.result as { run: ScheduleRun }
+      const sink = daemon.host.orchestrationAuthority!.sink
+      await vi.waitFor(() => expect(['settled', 'failed']).toContain(sink.getRun(run.runId!)?.lifecycle), { timeout: 15_000 })
+      expect.soft(run.model).toEqual(fallback)
+      expect.soft(sink.getRun(run.runId!)).toMatchObject({ lifecycle: 'settled', modelId: fallback.model })
+      const replay = await daemon.localOp('fleetDesktop', 'request', [request])
+      expect(replay.result).toMatchObject({ run: { id: run.id, runId: run.runId } })
+      expect(sink.listEvents().filter(event => event.type === 'run.intent_recorded')).toHaveLength(1)
+      expect(jsonLines(inputsFile)).toMatchObject([{ providerId: 'codex', model: { id: fallback.model }, permissionMode: 'default' }])
+    } finally {
+      await daemon.dispose()
+    }
+  }, 30_000)
+
   it('retains the execution identity when dispatch immediately fails repository trust', async () => {
     const daemon = await startTestDaemon()
     try {

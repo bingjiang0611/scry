@@ -27,6 +27,9 @@ extension ConnectionCopy {
   static func activityOverflow(_ count: Int) -> String { "另有 \(count) 条，请搜索定位" }
   static let expanded = "已展开"
   static let collapsed = "已收起"
+  static func projectDisclosure(_ name: String) -> String { "\(name) 的会话列表" }
+  static func openProjectChat(_ name: String, host: String) -> String { "打开 \(host) 上 \(name) 的项目主对话" }
+  static func activityProject(_ name: String, host: String) -> String { "\(name) 主对话 · \(host)" }
   static let sendMessage = "发送"
   static let hideKeyboard = "收起键盘"
   static let attachmentMenu = "附件"

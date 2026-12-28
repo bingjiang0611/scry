@@ -315,6 +315,7 @@ enum ConnectionCopy {
   static let modelUnavailable = "所选模型不属于当前 Provider"
   static let effortUnavailable = "所选推理强度不属于当前模型"
   static let permissionUnavailable = "所选权限不属于当前 Provider"
+  static let permissionRequired = "发送前请选择运行权限"
   static let authorizedProjects = "已授权项目"
   static let chooseThisFolder = "选择此文件夹"
   static let subfolders = "子文件夹"
@@ -430,7 +431,7 @@ enum ConnectionCopy {
   private static let providerNames: [String: String] = [
     "anthropic": "Anthropic", "openai": "OpenAI", "openrouter": "OpenRouter", "gemini": "Gemini",
     "claude-code": "Claude Code", "claude": "Claude", "codex": "Codex", "qoder": "Qoder",
-    "opencode": "OpenCode", "local": "Local", "pi": "Pi", "antigravity": "Antigravity"
+    "opencode": "OpenCode", "local": "Local", "pi": "Pi", "rotom": "Rotom", "antigravity": "Antigravity"
   ]
 
   static func providerLabel(_ providerId: String) -> String {
@@ -458,8 +459,13 @@ enum ConnectionCopy {
   static let toolRange90 = "90 天"
   static let analyticsTitle = "用量分析"
   static let analyticsCost = "成本"
-  static let analyticsCostNote = "按 Provider 公布单价估算"
-  static let analyticsCostPartial = "部分模型没有单价，成本是下界"
+  static func analyticsCostNote(_ totals: G0Transport.ToolPanelPayload.Totals) -> String? {
+    guard totals.costUsd != nil, totals.costKnownRows > 0 else { return nil }
+    var parts = ["\(totals.costKnownRows) 条成本记录"]
+    if totals.estimatedCostRows > 0 { parts.append("\(totals.estimatedCostRows) 条估算") }
+    if totals.inferredCostRows > 0 { parts.append("\(totals.inferredCostRows) 条推断") }
+    return parts.joined(separator: " · ")
+  }
   static let analyticsTokens = "Token"
   static let analyticsBreakdown = "构成"
   static let analyticsByModel = "按模型"
@@ -468,11 +474,29 @@ enum ConnectionCopy {
   static let analyticsZeroDailyCost = "已记录日期的成本为零"
   static let analyticsNoDailyRecord = "当日无记录"
   static let analyticsDailyTokens = "每日 Token"
-  static let analyticsByProvider = "按 Provider"
-  static let analyticsTokenCoverage = "Token 覆盖度"
+  static func analyticsByProvider(_ analytics: G0Transport.ToolPanelPayload.Analytics) -> String {
+    let title = "按 Provider"
+    guard analytics.byProviderTruncated else { return title }
+    return "\(title) · \(rowsLimited(analytics.byProvider.count))"
+  }
+  static let analyticsTokenUsage = "Token 用量"
+  static func analyticsTokenCoverage(_ rows: Int) -> String {
+    "\(rows) 条记录提供了输入或输出 Token"
+  }
   static let analyticsDetail = "明细"
   static let analyticsApprox = "≈"
   static let analyticsLowerBound = "下界"
+
+  static func analyticsModelLabels(_ row: G0Transport.ToolPanelPayload.ModelRow) -> (title: String, detail: String?) {
+    let title = row.provider == "qoder" ? providerLabel(row.provider) : (row.model ?? unattributed)
+    var parts: [String] = []
+    for case let id? in [row.agent, row.gateway, row.provider] where !id.isEmpty {
+      let label = providerLabel(id)
+      if row.provider == "qoder" && id == row.provider { continue }
+      if !parts.contains(label) { parts.append(label) }
+    }
+    return (title, parts.isEmpty ? nil : parts.joined(separator: " · "))
+  }
   static let llmTitle = "LLM 性能"
   static let llmRunning = "正在运行"
   static let llmHistory = "历史"

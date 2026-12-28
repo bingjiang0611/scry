@@ -101,6 +101,8 @@ export function createDaemonRemoteAssembly(deps: DaemonRemoteAssemblyDeps) {
     descriptors: () => providers.providerRegistry.describe(),
     profiles: pi.listPiProfiles,
     resolveProfile: pi.resolvePiProfile,
+    rotomProfiles: pi.listRotomProfiles,
+    resolveRotomProfile: pi.resolveRotomProfile,
     authorizeWorkspace: workspace.resolveRemoteProjectDirectory,
     controls: (context) => session.withProviderOperation(
       context.providerId,
@@ -135,6 +137,7 @@ export function createDaemonRemoteAssembly(deps: DaemonRemoteAssemblyDeps) {
 
   const forkOperations = createForkOperations({
     resolveKnownProjectDirectory: workspace.resolveKnownProjectDirectory,
+    configuredRemotePermissionMode,
     providerRegistry: providers.providerRegistry,
     providerOperationGate: session.providerOperationGate,
     contextAdmission: session.contextAdmission,

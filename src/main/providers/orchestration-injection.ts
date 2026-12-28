@@ -20,13 +20,15 @@ export const INJECTION_TIER: Readonly<Record<ProviderId, InjectionTier>> = {
   antigravity: 'in-memory',
   qoder: 'private-file',
   opencode: 'private-file',
-  pi: 'env'
+  pi: 'env',
+  rotom: 'env'
 }
 
 export const ORCHESTRATION_SERVER_NAME = MCP_SERVER_NAME
 
 export interface OrchestrationInjection {
   tier: InjectionTier
+  sessionTools?: boolean
   serverName: typeof ORCHESTRATION_SERVER_NAME
   url: string
   /** Handed to the Provider once; never placed on argv or in a log. */
@@ -48,6 +50,7 @@ export interface OrchestrationInjection {
 
 export interface PrepareOrchestrationInjectionInput {
   providerId: ProviderId
+  sessionTools?: boolean
   providerSessionKey: string
   url: string
   credential: string
@@ -78,6 +81,7 @@ export async function prepareOrchestrationInjection(
   const cleanups: Array<() => void | Promise<void>> = []
   return {
     tier,
+    ...(input.sessionTools ? { sessionTools: true } : {}),
     serverName: ORCHESTRATION_SERVER_NAME,
     url: input.url,
     credential: input.credential,

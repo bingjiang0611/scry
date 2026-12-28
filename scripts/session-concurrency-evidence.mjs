@@ -16,7 +16,7 @@ const TAIL_MARKER = 'COMPLETE_LARGE_TOOL_TAIL'
 export const HARNESS_FILES = ['scripts/session-concurrency-bench.mjs', 'scripts/session-concurrency-page.mjs',
   'scripts/session-concurrency-report.mjs', 'scripts/session-concurrency-aggregate.mjs',
   'scripts/session-concurrency-contract.mjs', 'scripts/session-concurrency-lanes.mjs',
-  'scripts/session-concurrency-evidence.mjs', 'scripts/session-concurrency-electron.mjs',
+  'scripts/session-concurrency-evidence.mjs', 'scripts/electron-debug-port.mjs', 'scripts/session-concurrency-electron.mjs',
   'scripts/session-concurrency-ui.mjs', 'scripts/session-concurrency-validate.mjs',
   'scripts/session-concurrency-pool.mjs', 'scripts/daemon-resource-sampling.mjs',
   'scripts/owned-daemon-app.mjs', 'scripts/owned-app-processes.mjs',

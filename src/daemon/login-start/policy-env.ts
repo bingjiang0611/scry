@@ -24,7 +24,7 @@ export const LOGIN_START_POLICY_ENV_KEYS = [
 export type LoginStartPolicyEnvKey = (typeof LOGIN_START_POLICY_ENV_KEYS)[number]
 
 const POLICY_KEY_SET: ReadonlySet<string> = new Set(LOGIN_START_POLICY_ENV_KEYS)
-const KNOWN_PROVIDERS: ReadonlySet<ProviderId> = new Set(['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity'])
+const KNOWN_PROVIDERS: ReadonlySet<ProviderId> = new Set(['claude', 'codex', 'qoder', 'opencode', 'pi', 'rotom', 'antigravity'])
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/
 
 export function isLoginStartPolicyEnvKey(key: string): key is LoginStartPolicyEnvKey {

@@ -48,6 +48,8 @@ export interface ToolCallContext {
   tool: string
   args: unknown
   seq: number
+  /** Aborted when the MCP request is interrupted or the call budget expires. */
+  signal?: AbortSignal
 }
 
 export interface ToolGroup {

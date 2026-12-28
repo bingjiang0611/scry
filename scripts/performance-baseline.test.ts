@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { applyTraceBatch } from '../src/renderer/format'
 import {
   activeTurn,
+  assertAnalyticsProviders,
   assertCompleteProjection,
   deliverTrace,
   duplicateTraceControl,
@@ -94,6 +95,22 @@ if (process.env.SCRY_ABAB_WORKER !== '1') describe('fixed production-path perfor
       rmSync(fixture.root, { recursive: true, force: true })
     }
   }, 120_000)
+
+  it('checks both analytics lists and the distribution of turns, even when their lengths match', () => {
+    const legacy = ['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity']
+      .map(providerId => ({ providerId, turns: providerId === 'codex' ? 240 : 0 }))
+    const expanded = [...legacy, { providerId: 'rotom', turns: 0 }]
+    assertAnalyticsProviders(legacy, [...legacy].reverse(), 240)
+    assertAnalyticsProviders(expanded, [...expanded].reverse(), 240)
+    for (const bad of [
+      legacy, [...legacy, legacy[0]], [...legacy, { providerId: 'other', turns: 0 }],
+      expanded.map(row => row.providerId === 'codex' ? { ...row, turns: 239 } : row),
+      expanded.map(row => row.providerId === 'rotom' ? { ...row, turns: 1 } : row)
+    ]) {
+      expect(() => assertAnalyticsProviders(expanded, bad, 240)).toThrow()
+      expect(() => assertAnalyticsProviders(bad, expanded, 240)).toThrow()
+    }
+  })
 
   it('negative control: real duplicate publication increases transfer work', () => {
     const normal = deliverTrace(events)

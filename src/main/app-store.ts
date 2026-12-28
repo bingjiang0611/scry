@@ -13,6 +13,7 @@ import {
   cachedCatalogReader,
   catalogFileKey,
   cleanupAtomicTemps,
+  type JsonValidator,
   parsedJson,
   readJsonRecoverable,
   writeAtomic,
@@ -43,7 +44,7 @@ export function cleanupAppStoreAtomicTemps(userDataDir: string): void {
   }
 }
 
-const SESSION_PROVIDERS = new Set<SessionProviderId>(['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity', 'legacy_unknown'])
+const SESSION_PROVIDERS = new Set<SessionProviderId>(['claude', 'codex', 'qoder', 'opencode', 'pi', 'rotom', 'antigravity', 'legacy_unknown'])
 const RUNTIME_PROVIDERS = new Set<RuntimeProvider>(['claude_sdk', 'codex_cli', 'qoder_cli', 'opencode_server', 'pi_rpc', 'antigravity_acp'])
 
 export function isSessionProviderId(value: unknown): value is SessionProviderId {
@@ -76,6 +77,16 @@ function isAppSessionArray(value: unknown): value is AppSession[] {
   })
 }
 
+function refreshBackup<T>(file: string, current: T, isValid: JsonValidator<T>): void {
+  const path = `${file}.bak`
+  const backup = parsedJson(path, isValid)
+  // A hard link to the live primary would share in-place corruption.
+  if (backup.status !== 'valid' || JSON.stringify(backup.value) !== JSON.stringify(current) ||
+      catalogFileKey(path) === catalogFileKey(file)) {
+    writeAtomic(path, current)
+  }
+}
+
 export function createRecentFoldersStore(userDataDir: string) {
   const file = join(userDataDir, 'recent-folders.json')
   const read = cachedCatalogReader<string[]>(file, [], isStringArray)
@@ -84,12 +95,7 @@ export function createRecentFoldersStore(userDataDir: string) {
     const current = read()
     const next = [dir, ...current.value.filter((entry) => entry !== dir)].slice(0, 8)
     if (current.health.source === 'primary' && JSON.stringify(next) === JSON.stringify(current.value)) {
-      // Repeated selections have no new primary state, but retain the previous
-      // write's backup-refresh semantics and repair a missing/corrupt backup.
-      const backup = parsedJson<string[]>(`${file}.bak`, isStringArray)
-      if (backup.status !== 'valid' || JSON.stringify(backup.value) !== JSON.stringify(current.value)) {
-        writeAtomic(`${file}.bak`, current.value)
-      }
+      refreshBackup(file, current.value, isStringArray)
       return
     }
     writeJsonRecoverable(file, next, isStringArray)
@@ -163,13 +169,16 @@ export function createAppSessionStore(
   }
   // Other processes wait on the file lock; a write nested inside the mirror hook of this process
   // re-enters it, so a moved file key means the mutation is redone on the newer rows.
-  const applyMutation = (mutate: (list: AppSession[]) => void, attempts = 8): void => withFileLock(file, () => {
+  const applyMutation = (mutate: (list: AppSession[]) => void | 'refresh-backup', attempts = 8): void => withFileLock(file, () => {
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       const key = primaryKey()
       const current = load()
       const list = clone(current)
-      mutate(list)
-      if (lastHealth.source === 'primary' && JSON.stringify(normalize(list)) === JSON.stringify(current)) return
+      const effect = mutate(list)
+      if (lastHealth.source === 'primary' && JSON.stringify(normalize(list)) === JSON.stringify(current)) {
+        if (effect === 'refresh-backup') refreshBackup(file, current, isAppSessionArray)
+        return
+      }
       beforeMirrorWrite?.(current, normalize(list))
       if (primaryKey() !== key) continue
       writeJsonRecoverable(file, list, isAppSessionArray, lastHealth.status === 'ready' ? current : undefined)
@@ -232,7 +241,7 @@ export function createAppSessionStore(
     cwd: string
     projectCwd?: string
     prompt: string
-  }): void => {
+  }, intent: 'activity' | 'settlement' = 'activity'): void => {
     if (!args.externalSessionId) return
     applyMutation((list) => {
     const sameScope = (session: AppSession): boolean =>
@@ -279,6 +288,11 @@ export function createAppSessionStore(
     }
     const now = Date.now()
     if (ex) {
+      // The previous backup may still hold a pending run. Preserve the terminal
+      // binding there without publishing another activity event.
+      const settled = intent === 'settlement' && args.runId !== undefined && ex.runId === args.runId &&
+        ex.lastRunOutcome !== undefined && args.lastRunOutcome === undefined && sameScope(ex) && ex.runtimeProvider === args.runtimeProvider &&
+        ex.sessionId === args.externalSessionId && ex.externalSessionId === args.externalSessionId
       ex.sessionId = args.externalSessionId
       ex.externalSessionId = args.externalSessionId
       // A newer run invalidates the previous result before its terminal event arrives.
@@ -288,6 +302,7 @@ export function createAppSessionStore(
       ex.agentProfileId = args.agentProfileId ?? ex.agentProfileId
       if (args.projectCwd) ex.projectCwd = args.projectCwd
       // Keep the first input as the default title; later turns only refresh activity.
+      if (settled) return 'refresh-backup'
       ex.ts = now
     }
     else

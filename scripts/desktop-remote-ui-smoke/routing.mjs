@@ -96,16 +96,19 @@ export async function runRouting({ driver, localBefore }) {
     const fullName = document.getElementById(name.getAttribute('aria-describedby'))
     return name.scrollWidth <= name.clientWidth || (fullName?.textContent === 'Project A' && fullName.checkVisibility({ checkOpacity: true }))
   })()`, 'hovering the project name reveals it in full even when actions reduce available space')
-  check(await read(`(() => {
+  const actionGeometry = await read(`(() => {
     const row = document.querySelector('${hovered}')
     const host = row.querySelector('.sb-host-tag').getBoundingClientRect()
     const actions = row.querySelector('.sb-proj-acts')
-    return host.width === ${projectRows[0].hostWidth} && host.right <= actions.getBoundingClientRect().left &&
-      actions.children.length === 2 && [...actions.children].every(button => {
+    return { width: row.clientWidth, hostWidth: host.width, hostRight: host.right, actionsLeft: actions.getBoundingClientRect().left,
+      clickable: actions.children.length === 2 && [...actions.children].every(button => {
         const rect = button.getBoundingClientRect()
         return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
-      })
-  })()`), 'Remote project actions shrank or obscured the host tag')
+      }) }
+  })()`)
+  check(actionGeometry.hostWidth === projectRows[0].hostWidth && actionGeometry.hostRight <= actionGeometry.actionsLeft &&
+    actionGeometry.clickable, 'Remote project actions shrank or obscured the host tag: ' +
+    JSON.stringify({ before: projectRows[0].hostWidth, ...actionGeometry }))
   await capture('remote-project-actions')
   await driver.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await driver.pointFor('textarea[aria-label="描述任务"]') })
   await wait('!document.querySelector(".sb-remote-proj .pname[data-cut]") && !document.querySelector(".text-tooltip")', 'project labels and tooltips reset after hover')

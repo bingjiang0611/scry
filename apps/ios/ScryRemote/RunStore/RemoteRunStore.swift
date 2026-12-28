@@ -295,7 +295,7 @@ final class RemoteRunStore {
   var historyFollowingLatest = true
   var historyWindow: G0Transport.RunHistoryTurnsPage?
   var historyWindowKey: String?
-  var piBackground: G0Transport.RunHistoryBackground?
+  var historyBackground: G0Transport.RunHistoryBackground?
   /// D6: the host's cursor (`d6:<n>`) for the page older than the loaded window. The detail cursor
   /// wins over the archive offset when present: appended turns never repeat or skip with it.
   var historyDetailCursor: String?
@@ -328,6 +328,7 @@ final class RemoteRunStore {
   static let metadataFreshness: TimeInterval = 5 * 60
   #if DEBUG
   var mockMode = false
+  var failNextPreviewControlsRead = false
   // Fixture: the first archived-catalog read fails, the retry confirms an empty list.
   var archiveFixtureReadCount = 0
   // Fixture: the host reports a permission the restored choice no longer names.
