@@ -20,6 +20,24 @@ const baseProgress = (overrides: Partial<WorkspacePrepareProgress> = {}): Worksp
 })
 
 describe('WorktreeSetupCard', () => {
+  it('keeps verification visibly pending until the workspace is confirmed', () => {
+    const html = renderToStaticMarkup(
+      <WorktreeSetupCard progress={baseProgress({ stage: 'verifying', workspacePrepared: true, cancellable: false })} />
+    )
+    expect(html).toContain('正在核对工作区')
+    expect(html).not.toContain('已复用')
+    expect(html).not.toContain(copy.cancelSetup)
+  })
+
+  it('distinguishes preparing, skipped and verified dependency reuse', () => {
+    const render = (dependencies?: WorkspacePrepareProgress['dependencies']) => renderToStaticMarkup(
+      <WorktreeSetupCard progress={baseProgress({ stage: 'dependencies', workspacePrepared: true, dependencies })} />
+    )
+    expect(render()).toContain('正在复用可用的依赖')
+    expect(render({ status: 'skipped', reason: 'disabled' })).toContain('创建时未复用依赖（当时已关闭依赖复用）')
+    expect(render({ status: 'reused', source: 'cache', files: 33, bytes: 500 })).toContain('从缓存复用了 33 个依赖文件')
+  })
+
   it('renders preparing stage without a fabricated checkout percentage', () => {
     const html = renderToStaticMarkup(
       <WorktreeSetupCard progress={baseProgress()} onCancel={() => {}} />

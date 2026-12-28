@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
-import { decodedBase64ByteLength, isSupportedImageMimeType, type AgentInputAttachment } from '../../shared/runtime'
+import { decodedBase64ByteLength, isSupportedImageMimeType } from '../../shared/runtime-input'
+import type { AgentInputAttachment } from '../../shared/runtime-types'
 import type { RunLifecycle } from './session-ledger'
 
 export const DESKTOP_ATTACHMENT_CHUNK_BYTES = 256 * 1024

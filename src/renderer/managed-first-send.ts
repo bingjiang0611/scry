@@ -54,8 +54,13 @@ export async function prepareWorkspaceWithReceipt(
       repositoryId: selection.intent.repositoryId,
       operationId: selection.operationId
     })
-    if (status.status === 'available' && status.data?.phase === 'prepared' && status.data.workspace)
-      return status.data.workspace
+    const receipt = status.status === 'available' ? status.data : null
+    if (receipt?.cancelled) throw new Error(receipt.operation.message, { cause: error })
+    if (receipt?.phase === 'prepared' && receipt.operation.status === 'succeeded' &&
+        receipt.operation.action === 'prepareWorkspace' && receipt.operation.id === selection.operationId &&
+        receipt.operation.repositoryId === selection.intent.repositoryId &&
+        receipt.workspace?.operationId === selection.operationId)
+      return receipt.workspace
     if (status.status === 'available' && status.data && ['git_requested', 'start_requested'].includes(status.data.phase))
       throw new Error(workspaceCopy.unknown, { cause: error })
     throw error

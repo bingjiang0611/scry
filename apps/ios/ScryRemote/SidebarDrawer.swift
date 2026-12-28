@@ -147,7 +147,7 @@ struct SidebarDrawer: View {
           if !run.hasConnection { notPairedEmpty }
           HomeSessions(expandedProjects: $expandedProjects, touching: touchingSessions,
                        canShowEmpty: run.hasConnection && failure == nil && !refreshing && catalogVerified,
-                       onOpen: open, onNewTask: onNewSession,
+                       drawerOpen: isPresented, onOpen: open, onOpenProject: openProject, onNewTask: onNewSession,
                        onRowAction: handle,
                        onOpenTool: { kind in
                          let scope = targets.toolPanelScope
@@ -367,6 +367,12 @@ struct SidebarDrawer: View {
     Binding(get: { actions.failure != nil }, set: { if !$0 { actions.failure = nil } })
   }
 
+  private func openProject(_ root: HomeSessionCatalog.Root) {
+    guard targets.targetScopes.contains(root.scope) else { return }
+    onCollapse()
+    model.openProjectChat(scope: root.scope, cwd: root.cwd, label: root.label, target: root.target)
+  }
+
   private func open(_ row: ExecutionTargetCoordinator.HomeSession) {
     guard let opened = row.openedSession else { return }
     // The session opens behind the drawer, so the list must not stay on top of it.
@@ -419,7 +425,7 @@ struct SidebarDrawer: View {
     ForEach(targets.pendingScopes) { scope in
       let store = targets.store(for: scope)
       if store.hasUnresolvedRun {
-        Button { targets.select(scope); model.route = .chat } label: {
+        Button { model.returnToRun(scope: scope) } label: {
           HStack {
             Image(systemName: store.observationInterrupted ? "wifi.exclamationmark" : "bubble.left.and.bubble.right")
             VStack(alignment: .leading, spacing: 3) {
@@ -464,6 +470,14 @@ struct SidebarDrawer: View {
               }
               if pending.uncertainty != nil {
                 UnknownSendRecoveryBar(store: store, intentId: pending.intentId, showReconcile: true)
+              }
+              if let target = pending.identity.projectChat {
+                Button(ProjectChatCopy.openConversation) {
+                  onCollapse()
+                  model.openProjectChat(scope: scope, cwd: pending.routing.cwd,
+                                        label: projectName(pending.routing.cwd), target: target)
+                }
+                .font(Typography.meta.weight(.semibold)).frame(minHeight: 44)
               }
             }.padding(.vertical, 12)
           }

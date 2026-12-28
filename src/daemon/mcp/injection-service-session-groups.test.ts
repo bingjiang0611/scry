@@ -222,10 +222,12 @@ describe('the injection service registers the session group', () => {
     const service = await startDaemonInjectionService({ authority: () => ready, authorityWaitMs: 20 })
     services.push(service)
     const first = await service.ensure({ sessionKey: 'sess-a', providerSessionKey: 'psess-early', providerId: 'codex' })
+    expect(first?.sessionTools).not.toBe(true)
     const refused = await callRaw(first!.url!, first!.credential, 'scry_session_send')
     expect(refused.error, JSON.stringify(refused)).toBeTruthy()
     ready = authority
     const second = await service.ensure({ sessionKey: 'sess-a', providerSessionKey: 'psess-second', providerId: 'codex' })
+    expect(second?.sessionTools).toBe(true)
     const sent = await call(second!.url!, second!.credential, 'scry_session_send', {
       sessionKey: 'sess-b',
       message: 'second session',

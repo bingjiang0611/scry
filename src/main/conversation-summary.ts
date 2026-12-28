@@ -35,6 +35,7 @@ export function conversationSummary(
   const summary: ConversationSummary = {
     id: conversation.id,
     cwd: conversation.cwd,
+    ...(conversation.projectMain ? { projectMain: true } : {}),
     ...(conversation.delegation ? { delegation: structuredClone(conversation.delegation) } : {}),
     ...(conversation.deletion ? { deletion: structuredClone(conversation.deletion), blockedReason: '统一对话正在删除或已删除，不能执行' } : {}),
     ...(conversation.fork ? { fork: { sourceConversationId: conversation.fork.sourceConversationId, sourceRunId: conversation.fork.sourceRunId,
@@ -60,6 +61,8 @@ export function conversationSummary(
     ...(latest && providerId ? { lastTurn: { runId: latest.runId, providerId } } : {}),
     ...(lastRunOutcome ? { lastRunOutcome } : {}),
     ...(delivering ? { activeRunId: pending.runId } : {}),
+    ...(pending && projection?.activeRunId === pending.commandId && pending.runId !== pending.commandId
+      ? { activeTraceRunId: pending.runId } : {}),
     ...(pending ? { blockedReason: delivering ? '当前轮仍在投递' : '投递结果尚未确认，且没有可关联的运行；请重启核查' } : {})
   }
   return projection ? withConversationProjection(summary, projection) : summary

@@ -172,7 +172,8 @@ extension RemoteRunStore {
   }
 
   func selectionMatches(_ session: SessionIdentity) -> Bool {
-    session.scope == targetScope && chosen?.path == session.cwd &&
+    if session.projectChat != nil && session != modelSelectionSession { return false }
+    return session.scope == targetScope && chosen?.path == session.cwd &&
       chosenProvider?.id == session.providerId && chosenProvider?.agentProfileId == session.agentProfileId
   }
 
@@ -328,10 +329,13 @@ extension RemoteRunStore {
     if let session = modelSelectionSession,
        session.providerId != provider.id || session.agentProfileId != provider.agentProfileId { return nil }
     let gateway = loadConnection().map { RemoteHistoryCache.catalogKey(connection: $0, target: targetScope) } ?? "preview"
-    let fields = [gateway, provider.id, provider.agentProfileId ?? "",
-                  modelSelectionSession == nil ? "new" : "session",
-                  modelSelectionSession?.cwd ?? "", modelSelectionSession?.externalSessionId ?? "",
-                  modelSelectionSession?.localId ?? ""]
+    let fields: [String]
+    if let session = modelSelectionSession, let target = session.projectChat {
+      fields = [gateway, provider.id, provider.agentProfileId ?? "", "project", session.cwd, target.rootId, target.conversationId]
+    } else {
+      fields = [gateway, provider.id, provider.agentProfileId ?? "", modelSelectionSession == nil ? "new" : "session",
+                modelSelectionSession?.cwd ?? "", modelSelectionSession?.externalSessionId ?? "", modelSelectionSession?.localId ?? ""]
+    }
     return SHA256.hash(data: try! JSONEncoder().encode(fields)).map { String(format: "%02x", $0) }.joined()
   }
 

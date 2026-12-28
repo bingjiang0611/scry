@@ -45,7 +45,7 @@ export interface DaemonRunRuntimeDeps {
   admitBudgetMs?: number
   bridge?: TraceOutputBridge
   onWarn?: (message: string, detail?: unknown) => void
-  runTraces?: Pick<RunTraceRouter, 'route' | 'settle'> & Partial<Pick<RunTraceRouter, 'publishStopState'>> & NonNullable<QuestionSinks['subscription']>
+  runTraces?: Pick<RunTraceRouter, 'route' | 'settle'> & Partial<Pick<RunTraceRouter, 'publishStopState' | 'publishAvailable'>> & NonNullable<QuestionSinks['subscription']>
 }
 
 const TERMINAL_LIFECYCLES: ReadonlySet<string> = new Set(TERMINAL_RUN_LIFECYCLE_NAMES)
@@ -327,7 +327,10 @@ export class DaemonRunRuntime {
       cursor.after = read.cursor
       cursor.pushed = [...(run?.items ?? [])]
       cursor.resyncRequired = false
-      if (run) cursor.latest = run
+      if (run) {
+        cursor.latest = run
+        this.#deps.runTraces?.publishAvailable?.(run.runId)
+      }
     }
     return run
   }
@@ -403,6 +406,7 @@ export class DaemonRunRuntime {
     cursor.pushed = plan.pushed
     cursor.after = read.cursor
     cursor.resyncRequired = false
+    if (cursor.latest) this.#deps.runTraces?.publishAvailable?.(cursor.latest.runId)
     return plan.events.length > 0
   }
 

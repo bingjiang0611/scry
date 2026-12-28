@@ -118,6 +118,16 @@
       "why": "DesktopRemoteClient：本 App 连接其他宿主的客户端"
     },
     {
+      "channel": "desktopRemote:projectChat",
+      "route": "main",
+      "why": "DesktopRemoteClient：按已配对的连接与目录打开或复核远端项目主对话"
+    },
+    {
+      "channel": "desktopRemote:projectHistory",
+      "route": "main",
+      "why": "DesktopRemoteClient：读取已核实归属的远端项目对话历史"
+    },
+    {
       "channel": "desktopRemote:projectAction",
       "route": "main",
       "why": "DesktopRemoteClient：本 App 连接其他宿主的客户端"

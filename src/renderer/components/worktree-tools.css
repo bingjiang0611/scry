@@ -1,0 +1,109 @@
+.worktree-reuse {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+  font-size: var(--text-sm);
+  color: var(--fg);
+}
+
+.worktree-reuse input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.workspace-reuse-setting {
+  padding: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
+.workspace-reuse-result {
+  color: var(--dim);
+  font-size: var(--text-xs);
+  flex-shrink: 1;
+}
+
+.sc-header-actions:has([data-worktree-tools]) {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex-shrink: 1;
+}
+
+.sc-header:has([data-worktree-tools]) > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.modal.worktree-tools-dialog { width: min(560px, 92vw); }
+.modal.worktree-tools-dialog .modal-head { justify-content: space-between; }
+
+.modal.worktree-tools-dialog .worktree-tools-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.worktree-tools-body > * { flex-shrink: 0; }
+.worktree-tools-body p { margin: 0; }
+.worktree-tools-body small, .worktree-empty {
+  display: block;
+  color: var(--dim);
+  font-size: var(--text-xs);
+}
+.worktree-tools-body small { margin-top: var(--space-1); }
+.worktree-current, .worktree-row-actions, .worktree-confirm,
+.worktree-snapshot-title, .worktree-snapshot, .worktree-preference {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.worktree-current .ico, .worktree-snapshot-title .ico {
+  width: 16px;
+  height: 16px;
+}
+
+.worktree-preference, .worktree-snapshot-title, .worktree-snapshot {
+  justify-content: space-between;
+}
+
+.worktree-snapshot-title {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.worktree-snapshot-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.worktree-snapshot {
+  padding-block: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.worktree-snapshot-label {
+  min-width: 0;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.worktree-snapshot-label .badge { margin-left: var(--space-2); }
+.worktree-confirm { justify-content: flex-end; }
+.worktree-field { display: grid; gap: var(--space-2); }
+.worktree-field input {
+  min-width: 0;
+  border: 1px solid var(--border2);
+  border-radius: var(--r-sm);
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  padding: var(--space-2);
+}
+.worktree-field input:focus-visible { outline: 2px solid var(--accent); }

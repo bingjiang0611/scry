@@ -32,6 +32,7 @@ import { invokeChannels } from './preload-channels.fixture'
 
 
 const desktopChannels = {
+  projectChat: 'desktopRemote:projectChat', projectHistory: 'desktopRemote:projectHistory',
   list: 'desktopRemote:list', pair: 'desktopRemote:pair', finishPairing: 'desktopRemote:finishPairing',
   updateSsh: 'desktopRemote:updateSsh', connect: 'desktopRemote:connect', disconnect: 'desktopRemote:disconnect', forget: 'desktopRemote:forget',
   catalog: 'desktopRemote:catalog', setViewedSession: 'desktopRemote:setViewedSession', providerControls: 'desktopRemote:providerControls', commands: 'desktopRemote:commands', workspaceChoices: 'desktopRemote:workspaceChoices', validateWorkspaceBranch: 'desktopRemote:validateWorkspaceBranch', projectAction: 'desktopRemote:projectAction', sessionAction: 'desktopRemote:sessionAction', directories: 'desktopRemote:directories', selectDirectory: 'desktopRemote:selectDirectory', history: 'desktopRemote:history', trace: 'desktopRemote:trace', traceDelta: 'desktopRemote:traceDelta',
@@ -175,7 +176,8 @@ describe('preload IPC boundary', () => {
   })
 
   it('exposes read-only workspace selection routes without arbitrary Git execution', async () => {
-    expect(Object.keys(api.workspaceSelection).sort()).toEqual(['cancelStart', 'inspectStart', 'prepare', 'read', 'validateBranch'])
+    expect(Object.keys(api.workspaceSelection).sort()).toEqual(['cancelStart', 'inspectStart', 'prepare', 'read', 'tools', 'validateBranch'])
+    expect(Object.keys(api.workspaceSelection.tools!).sort()).toEqual(['configure', 'read', 'snapshot'])
     const request = { cwd: '/workspace', kind: 'branches' as const, query: 'topic' }
     await api.workspaceSelection.read(request)
     expect(electron.invoke).toHaveBeenLastCalledWith('workspaceSelection:read', request)
@@ -190,6 +192,15 @@ describe('preload IPC boundary', () => {
     expect(electron.invoke).toHaveBeenLastCalledWith('workspaceSelection:inspectStart', pending)
     await api.workspaceSelection.cancelStart(pending)
     expect(electron.invoke).toHaveBeenLastCalledWith('workspaceSelection:cancelStart', pending)
+    const ref = { repositoryId: name.repositoryId }
+    await api.workspaceSelection.tools!.read(ref)
+    expect(electron.invoke).toHaveBeenLastCalledWith('workspaceSelection:tools', ref)
+    const setting = { ...ref, action: 'reuse' as const, enabled: false }
+    await api.workspaceSelection.tools!.configure(setting)
+    expect(electron.invoke).toHaveBeenLastCalledWith('workspaceSelection:configure', setting)
+    const save = { ...pending, action: 'save' as const, expectedRevision: 'b'.repeat(64) }
+    await api.workspaceSelection.tools!.snapshot(save)
+    expect(electron.invoke).toHaveBeenLastCalledWith('workspaceSelection:snapshot', save)
   })
 
   it('exposes only enumerated desktop business operations, never arbitrary transport IPC', async () => {
@@ -202,6 +213,11 @@ describe('preload IPC boundary', () => {
       expect(electron.invoke.mock.calls[0]?.[0], method).toBe(channel)
     }
     const context = { providerId: 'codex', cwd: '/remote', externalSessionId: 'native-session' }
+    const project = { cwd: '/remote', rootId: 'managed-root', conversationId: 'child', before: 20 }
+    await api.desktopRemote.projectChat('host', { cwd: project.cwd })
+    expect(electron.invoke).toHaveBeenLastCalledWith('desktopRemote:projectChat', 'host', { cwd: '/remote' })
+    await api.desktopRemote.projectHistory('host', project)
+    expect(electron.invoke).toHaveBeenLastCalledWith('desktopRemote:projectHistory', 'host', project)
     await api.desktopRemote.trace('host', context, 'canonical-run')
     expect(electron.invoke).toHaveBeenLastCalledWith('desktopRemote:trace', 'host', context, 'canonical-run', undefined)
     await api.desktopRemote.history('host', context, 2, 'snapshot', 'd6:3')

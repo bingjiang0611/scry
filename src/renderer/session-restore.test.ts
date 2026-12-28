@@ -62,6 +62,13 @@ describe('stored session selection', () => {
       .toEqual(['conversationId', 'cwd', 'providerId', 'sessionId'])
   })
 
+  it('remembers the exact project root when restoring an open work thread', () => {
+    const storage = storageOf()
+    const thread = { ...storedConversation, projectRootId: 'project-root' }
+    persistSessionSelection(thread, storage)
+    expect(readStoredSessionSelection(storage)).toEqual(thread)
+  })
+
   it('keeps records written before conversations were remembered readable', () => {
     const storage = storageOf({ [SESSION_SELECTION_STORAGE_KEY]: JSON.stringify(selection) })
     expect(readStoredSessionSelection(storage)?.conversationId).toBeUndefined()

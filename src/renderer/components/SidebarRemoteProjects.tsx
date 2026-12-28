@@ -18,7 +18,8 @@ import { useRemoteCatalogs } from '../hooks/useRemoteCatalogs'
 import { remoteSessionAttentionKey } from '@shared/remote-session-attention'
 import { hostState } from './LocationPicker'
 import { Icon } from './primitives/Icon'
-import { CutText } from './primitives/CutText'
+import { ProjectHeading } from './ProjectHeading'
+import { REMOTE_PROJECT_CHAT_COPY } from '../constants/remote-project-chat-copy'
 import { ProviderGlyph } from './ProviderGlyph'
 import type { ComposerDraftStore } from '../composer-drafts'
 import { remoteDraftKey } from './RemoteChat'
@@ -29,6 +30,7 @@ export interface ActiveRemoteLocation {
   connectionId: string
   cwd: string
   externalSessionId?: string
+  projectMain?: boolean
 }
 
 export type RemoteProjectGroup = ReturnType<typeof useRemoteProjectGroups>[number]
@@ -43,7 +45,6 @@ function remoteGroupProjectMeta(group: RemoteProjectGroup): ProjectMeta {
   }
 }
 
-// Only projects that have sessions are listed; empty host projects stay in the location picker.
 export function useRemoteProjectGroups(query: string, archived = false) {
   const { connections, refreshing, error: readError } = useDesktopConnections()
   const catalogs = useRemoteCatalogs()
@@ -56,9 +57,16 @@ export function useRemoteProjectGroups(query: string, archived = false) {
     const projectsByPath = new Map(catalog.projects.map((project) => [project.path, project]))
     const removedPaths = new Set(catalog.removedProjectPaths ?? [])
     const byProject = new Map<string, RemoteSessionRef[]>()
+    if (!archived) {
+      const worktrees = new Set(catalog.sessions.filter(item => item.projectCwd && item.projectCwd !== item.cwd).map(item => item.cwd))
+      for (const { path, label } of catalog.projects) {
+        if (removedPaths.has(path) || worktrees.has(path)) continue
+        if (!ql || [path, label, connection.label].some(value => value.toLowerCase().includes(ql))) byProject.set(path, [])
+      }
+    }
     for (const session of catalog.sessions) {
-      if (!session.externalSessionId || Boolean(session.archivedAt) !== archived) continue
-      const groupCwd = session.projectCwd ?? session.cwd
+      if (Boolean(session.archivedAt) !== archived || (!session.externalSessionId && (archived || !session.projectMain))) continue
+      const groupCwd = session.projectMain ? session.cwd : session.projectCwd ?? session.cwd
       if (!archived && removedPaths.has(groupCwd)) continue
       const name = projectsByPath.get(groupCwd)?.label ?? basename(groupCwd)
       if (ql && !session.label.toLowerCase().includes(ql) && !name.toLowerCase().includes(ql) && !groupCwd.toLowerCase().includes(ql) && !connection.label.toLowerCase().includes(ql)) continue
@@ -74,7 +82,7 @@ export function useRemoteProjectGroups(query: string, archived = false) {
         cwd,
         name: projectRef?.label ?? basename(cwd),
         ...(projectRef?.pinnedAt ? { pinnedAt: projectRef.pinnedAt } : {}),
-        mtime: Math.max(...sessions.map((session) => session.ts)),
+        mtime: Math.max(0, ...sessions.map((session) => session.ts)),
         canManage: catalog.sessionActions === true && state === 'connected',
         canManageProjects: catalog.projectActions === true && state === 'connected',
         canDelete: catalog.sessionDelete === true && state === 'connected',
@@ -95,6 +103,7 @@ export function SidebarRemoteProjects({
   onToggle,
   onPickSession,
   onNewProjectChat,
+  onOpenProjectChat,
   onArchiveSession,
   onArchivedSession,
   onRemovedProject
@@ -107,6 +116,7 @@ export function SidebarRemoteProjects({
   onToggle: (key: string) => void
   onPickSession: (connectionId: string, session: RemoteSessionRef) => void
   onNewProjectChat: (connectionId: string, cwd: string) => void
+  onOpenProjectChat?: (connectionId: string, cwd: string) => void
   onArchiveSession?: (connectionId: string, session: RemoteSessionRef) => void
   onArchivedSession?: (connectionId: string, session: RemoteSessionRef) => void
   onRemovedProject?: (connectionId: string, cwd: string) => void
@@ -189,7 +199,8 @@ export function SidebarRemoteProjects({
       {error && <div className="sb-catalog-warning" role="alert">{error}</div>}
       {groups.map((group) => {
         const open = layout === 'activity' || !collapsed.has(group.key)
-        const projectSelected = active?.connectionId === group.connection.id && active.cwd === group.cwd && !active.externalSessionId
+        const sessions = layout === 'activity' ? group.sessions : group.sessions.filter(item => !item.projectMain)
+        const projectSelected = active?.connectionId === group.connection.id && active.cwd === group.cwd && active.projectMain === true
         const manageTitle = group.canManageProjects
           ? projectCopy.manage(group.name)
           : group.needsProjectUpgrade
@@ -198,19 +209,12 @@ export function SidebarRemoteProjects({
         return (
           <div key={group.key} className={`sb-proj sb-remote-proj ${open ? 'open' : ''}`} data-connection-id={group.connection.id}>
             {layout === 'projects' && <div className={`sb-proj-row ${projectSelected ? 'active' : ''}`}>
-              <button
-                type="button"
-                className={`sb-proj-head ${projectSelected ? 'on' : ''}`}
-                aria-label={`${group.name} · ${group.connection.label} · ${group.cwd}`}
-                aria-expanded={open}
-                onClick={() => onToggle(group.key)}
-              >
-                <Icon name="folder" className="sb-project-folder" />
-                <CutText text={group.name} mode="middle" className="pname" />
-                {!open && group.sessions.length > 0 && <span className="sb-proj-count">{group.sessions.length}</span>}
-                <span className="sb-host-tag" data-state={group.state} title={`在 ${group.connection.label} 上执行`}>{group.connection.label}</span>
-                {group.pinnedAt && <Icon name="pin" className="sb-project-pin" />}
-              </button>
+              <ProjectHeading name={group.name} label={`${group.name} · ${group.connection.label} · ${group.cwd}`}
+                active={projectSelected} expanded={open} count={sessions.length} pinned={Boolean(group.pinnedAt)}
+                onToggle={() => onToggle(group.key)}
+                onOpen={onOpenProjectChat ? () => onOpenProjectChat(group.connection.id, group.cwd) : undefined}
+                host={<span className="sb-host-tag" data-state={group.state}
+                  title={REMOTE_PROJECT_CHAT_COPY.onHost(group.connection.label)}>{group.connection.label}</span>} />
               <span className="sb-proj-acts">
                 <button
                   type="button"
@@ -237,8 +241,10 @@ export function SidebarRemoteProjects({
             {open && (
               <div className="sb-sess-list">
                 {group.needsUpgrade && <p className="sb-empty" role="status">{copy.upgrade(group.connection.label)}</p>}
-                {group.sessions.map((session) => {
-                  const selected = active?.connectionId === group.connection.id && active.cwd === session.cwd && active.externalSessionId === session.externalSessionId
+                {sessions.map((session) => {
+                  const main = session.projectMain ? { rootId: session.sessionId, conversationId: session.sessionId } : undefined
+                  const selected = main ? projectSelected : active?.connectionId === group.connection.id && active.cwd === session.cwd &&
+                    !active.projectMain && active.externalSessionId === session.externalSessionId
                   const provider = providerIdForAgentId(session.providerId)
                   const running = group.state === 'connected' && session.isActive === true
                   // A blocked run is still active; the host reports how many questions it waits on.
@@ -251,14 +257,15 @@ export function SidebarRemoteProjects({
                         type="button"
                         className={['sb-sess', selected && 'active', running && 'running', waitingAnswer > 0 && 'waiting', unread && 'unread'].filter(Boolean).join(' ')}
                         data-provider={session.providerId}
-                        data-remote-session={session.externalSessionId}
+                        data-remote-session={main ? undefined : session.externalSessionId}
+                        data-remote-project-main={main?.rootId}
                         aria-current={selected ? 'true' : undefined}
                         title={`${session.label}\n${group.connection.label} · ${session.cwd}`}
-                        onContextMenu={(event) => openMenu(event, group, session)}
+                        onContextMenu={main ? undefined : (event) => openMenu(event, group, session)}
                         onClick={() => onPickSession(group.connection.id, session)}
                       >
                         <span className="sb-session-main">
-                          {draftStore && <SessionDraftIndicator store={draftStore} draftKey={remoteDraftKey(group.connection.id, session.cwd, session.externalSessionId)} />}
+                          {draftStore && <SessionDraftIndicator store={draftStore} draftKey={remoteDraftKey(group.connection.id, session.cwd, session.externalSessionId, main)} />}
                           <span className="sb-sesstext">{session.label || sessionCopy.noPreview}</span>
                         </span>
                         <span className="sb-session-meta">
@@ -274,7 +281,7 @@ export function SidebarRemoteProjects({
                           {unread && <span className="sb-unread" role="status" aria-label={copy.unreadResult} title={copy.unreadResult} />}
                         </span>
                       </button>
-                      <span className="sb-sess-acts" title={!group.canManage ? copy.upgrade(group.connection.label) : undefined}>
+                      {!main && <span className="sb-sess-acts" title={!group.canManage ? copy.upgrade(group.connection.label) : undefined}>
                         <button type="button" className="sb-act" aria-haspopup="menu" disabled={!group.canManage || pending}
                           aria-label={`会话操作：${session.label}`} onClick={event => openMenu(event, group, session)}>···</button>
                         <button type="button" className={`sb-act ${session.pinnedAt ? 'on' : ''}`} disabled={!group.canManage || pending}
@@ -284,7 +291,7 @@ export function SidebarRemoteProjects({
                           aria-label={copy.archiveLabel(session.label)}
                           title={copy.archiveHint}
                           onClick={() => dispatch(group, session, { kind: 'archive', archived: true })}><Icon name="archive" /></button>
-                      </span>
+                      </span>}
                     </div>
                   )
                 })}

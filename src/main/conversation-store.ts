@@ -38,6 +38,7 @@ import {
   findSideChatCommand,
   finishDeletion,
   finishFork,
+  openProjectMain,
   retireConversationBinding,
   updateConversationMetadata,
   type ConversationSeed,
@@ -211,7 +212,7 @@ export class ConversationStore implements ConversationLedger {
    * silently dropped.
    */
   async discardEmpty(id: string): Promise<boolean> {
-    return this.discardEmptyDraft(id, (conversation) => conversation.delegation === undefined)
+    return this.discardEmptyDraft(id, (conversation) => !conversation.projectMain && conversation.delegation === undefined)
   }
 
   /** Failed delegated creation cleans only its own untouched draft, never a live child. */
@@ -398,6 +399,10 @@ export class ConversationStore implements ConversationLedger {
 
   create(cwd: string, seed?: ConversationSeed): Promise<Conversation> {
     return createConversation(this, cwd, seed)
+  }
+
+  openProjectMain(cwd: string): Promise<Conversation> {
+    return openProjectMain(this, cwd)
   }
 
   createSideChat(seed: SideChatConversationSeed): Promise<{ conversation: Conversation; created: boolean }> {

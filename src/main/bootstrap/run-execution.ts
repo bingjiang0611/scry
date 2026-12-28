@@ -194,9 +194,13 @@ export async function startRun(
           adoptProviderSessionInjection(provisionalScope, sessionScope(nativeSessionId))
         }
       }
+      // Session tools may be unavailable even when the history endpoint is running.
+      // Keep an already-reserved restart note and its single-use receipt intact.
+      const projectInput = orchestration?.sessionTools && adapter.historicalContext && options.ledgerRunId && !options.restartNote
+        ? managedConversation?.projectInput?.(options.ledgerRunId) : undefined
       const runtimeStartup = await startRunProviderAndRegister({
         ...(orchestration ? { orchestration } : {}),
-        options,
+        options: projectInput ? { ...options, restartNote: { text: projectInput.text } } : options,
         providerId,
         runtimeProvider,
         providerRegistry,
@@ -212,7 +216,7 @@ export async function startRun(
         attachments,
         codexHookTrust,
         openCodePluginTrust,
-        managedInputTextHash,
+        managedInputTextHash: projectInput?.inputTextHash ?? managedInputTextHash,
         displayPrompt,
         handle,
         steering,

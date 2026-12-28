@@ -62,7 +62,7 @@ export interface AppViewContext {
   remoteAdoptedSession?: string
   setRemoteAdoptedSession: Dispatch<SetStateAction<string | undefined>>
   remoteSurfaces: ReturnType<typeof useSessionRightSurfaces>
-  remoteSurfaceKey: string
+  remoteSurfaceKey: string | null
   remotePanelVisible: boolean
   sidebarPane: ResizablePaneState
   surfacePane: ResizablePaneState

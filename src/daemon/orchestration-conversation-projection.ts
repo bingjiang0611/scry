@@ -2,10 +2,12 @@ import type { ReadConversationProjection } from '../main/conversation-service-de
 import type { Conversation } from '../shared/conversation'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
+import { isDelegationNotice } from '../host-runtime/orchestration/run-metadata'
 import type { SessionDiscoverPayload, SessionImportPayload } from '../host-runtime/orchestration/orchestrator-commands'
 
 interface MirroredMetadata {
   revision: number
+  projectMain?: true
   titleHash: string
   pinnedAt: number | null
   archivedAt: number | null
@@ -28,6 +30,7 @@ export function createConversationProjectionAccess(getSink: () => EventSink | un
     const prior = raw ? JSON.parse(raw) as MirroredMetadata : undefined
     const metadata: MirroredMetadata = {
       revision: conversation.revision,
+      ...(conversation.projectMain ? { projectMain: true as const } : {}),
       titleHash: sha256Hex(canonicalJson(conversation.title ?? null)),
       pinnedAt: conversation.pinnedAt ?? null,
       archivedAt: conversation.archivedAt ?? null
@@ -61,6 +64,28 @@ export function createConversationProjectionAccess(getSink: () => EventSink | un
     const { revSeq, legacy, title, pinnedAt, archivedAt, activeRunId } = session
     return {
       revSeq, legacy, title, pinnedAt, archivedAt, activeRunId,
+      delegationNoticeIds: turns => {
+        // messageLaunch uses the ledger run ID as the command, while the archive
+        // uses the App trace ID. A similar prompt is never identity evidence.
+        const commands = new Map(turns.filter(turn => turn.origin === 'dispatch').map(turn => [turn.commandId, turn]))
+        const ids = new Set<string>()
+        if (!commands.size) return ids
+        const rows = sink.handle.db.prepare(`
+          SELECT run_id AS ledgerId, app_run_id AS traceId, lifecycle, origin, scope, owner_actor AS ownerActor,
+                 intent_command_id AS intentCommandId, delegation_refs AS delegationRefs
+            FROM orch_p_run WHERE session_key = ? AND cwd = ? AND run_id IN (SELECT value FROM json_each(?))
+        `).all(session.sessionKey, conversation.cwd, canonicalJson([...commands.keys()])) as Array<
+          Parameters<typeof isDelegationNotice>[0] & { ledgerId: string; traceId: string | null; lifecycle: string }
+        >
+        for (const row of rows) {
+          const turn = commands.get(row.ledgerId)
+          if (!turn || !isDelegationNotice(row)) continue
+          // Before the bound marker, only the active dispatch can own a pending turn.
+          if (row.traceId === turn.runId || (row.traceId === null && row.ledgerId === activeRunId &&
+              row.lifecycle === 'dispatched' && turn.delivery.status === 'pending')) ids.add(turn.runId)
+        }
+        return ids
+      },
       turnOrdinals: (runIds) => {
         const rows = sink.handle.db.prepare(
           'SELECT run_id, ordinal FROM orch_p_turn WHERE session_key = ? AND run_id IN (SELECT value FROM json_each(?))'

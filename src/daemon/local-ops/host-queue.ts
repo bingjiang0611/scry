@@ -3,6 +3,7 @@ import { canonicalJson, sha256Hex } from '../../host-runtime/orchestration/canon
 import type { EventSink } from '../../host-runtime/orchestration/event-sink'
 import { findNativeSession } from '../../host-runtime/orchestration/native-session-lookup'
 import { readHandoffSynced } from '../../host-runtime/orchestration/provider-session-records'
+import { isDelegationNotice } from '../../host-runtime/orchestration/run-metadata'
 import {
   MAX_PAYLOAD_BYTES,
   PROMPT_PREVIEW_MAX_CHARS,
@@ -27,6 +28,8 @@ type QueueRow = Omit<HostQueueRow, 'queueHeld' | 'promptText' | 'attachmentCount
   body: string | null
   pendingStart: string | null
   intentCommandId: string | null
+  ownerActor: string
+  scope: string
   intentDigest: string | null
   grantId: string | null
   delegationRefs: string | null
@@ -38,7 +41,7 @@ type QueueRow = Omit<HostQueueRow, 'queueHeld' | 'promptText' | 'attachmentCount
 const queueRows = `SELECT r.run_id AS runId, r.session_key AS sessionKey, r.lifecycle, r.queue_position AS queuePosition,
        r.queue_held AS queueHeld, r.origin, r.intent_seq AS intentSeq, r.prompt_preview AS promptPreview,
        r.queue_steer_state AS steerState, r.queue_steer_evidence AS steerEvidence, r.body,
-       r.intent_command_id AS intentCommandId, r.intent_detail_sha256 AS intentDigest,
+       r.owner_actor AS ownerActor, r.scope, r.intent_command_id AS intentCommandId, r.intent_detail_sha256 AS intentDigest,
        r.grant_id AS grantId, r.delegation_refs AS delegationRefs, o.payload AS pendingStart
   FROM orch_p_run r LEFT JOIN orch_outbox o
     ON o.run_id = r.run_id AND o.kind = 'provider.run.start' AND o.state = 'pending'`
@@ -78,6 +81,7 @@ export const hostQueueLocalOps: DaemonLocalOpGroup = (deps) => ({
           const text = queuedInput(row)
           return {
             ...row,
+            ...(isDelegationNotice(row) ? { delegationNotice: true as const, promptPreview: null } : {}),
             queueHeld: row.queueHeld === 1,
             promptText: text?.prompt ?? null,
             attachmentCount: text?.attachments ?? 0,

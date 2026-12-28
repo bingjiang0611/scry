@@ -64,6 +64,7 @@ export const TURN_DIFF_REVIEW_COPY = {
 } as const
 
 export const META_PROMPT_COPY = {
+  targetUnavailable: '无法确认目标会话，请返回会话后重试。',
   libraryEmpty: '还没有提示词',
   libraryEmptyDetail: '新建提示词后，就能在这里预览和编辑。',
   create: '新建提示词',

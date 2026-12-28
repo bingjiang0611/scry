@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import type { WorkspacePrepareProgress } from '@shared/workspace-selection'
 import { workspaceCopy as copy } from '../constants/workspace-copy'
+import { dependencySummary, worktreeCopy } from '../constants/worktree-copy'
 import { Disclosure } from './Disclosure'
 import { Button } from './primitives/Button'
 import { Icon } from './primitives/Icon'
@@ -35,7 +36,7 @@ export function WorktreeSetupCard({ progress, cancelling = false, onCancel }: Wo
   const detailsId = useId()
   const isCancelling = cancelling || progress.stage === 'cancelling'
   const prepareStatus: 'done' | 'active' = progress.workspacePrepared ? 'done' : 'active'
-  const checkoutDone = progress.stage === 'verifying' || progress.stage === 'completed'
+  const checkoutDone = progress.stage === 'verifying' || progress.stage === 'dependencies' || progress.stage === 'completed'
   const checkoutStatus: 'done' | 'active' | 'pending' = checkoutDone
     ? 'done'
     : progress.stage === 'checking_out'
@@ -97,6 +98,15 @@ export function WorktreeSetupCard({ progress, cancelling = false, onCancel }: Wo
               </div>
             )}
           </div>
+          {(progress.stage === 'dependencies' || progress.stage === 'verifying' || progress.dependencies) && (
+            <div className="worktree-setup-step">
+              <StepBadge status={!progress.dependencies ? 'active'
+                : progress.dependencies.status === 'reused' ? 'done' : 'pending'} />
+              <span className="worktree-setup-step-label">{progress.dependencies
+                ? dependencySummary(progress.dependencies)
+                : progress.stage === 'verifying' ? worktreeCopy.verifying : worktreeCopy.preparing}</span>
+            </div>
+          )}
         </div>
         <div className="worktree-setup-footer">
           <button

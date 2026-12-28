@@ -89,7 +89,9 @@ export function useManagedFirstSend(context: ManagedFirstSendContext) {
     const conversation = outcome.conversation
     const key = conversationDraftKey(conversation)
     integrations.rememberSessionModel(conversationModelKey(conversation, target), { model: input.request.model, effort: input.request.effort })
-    migrateRightSurface(draftKey, key)
+    // A retained workbench owns its cwd, including any live terminal. Leave it
+    // with the original draft when a first send bound a different worktree.
+    if (!outcome.preparedWorkspace || outcome.preparedWorkspace.cwd === selectedCwd) migrateRightSurface(draftKey, key)
     sessionSelectionSeqRef.current += 1
     selectSessionId(null)
     setCwd(selectedCwd ? conversation.cwd : null)

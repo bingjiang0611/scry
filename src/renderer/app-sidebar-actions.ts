@@ -1,4 +1,5 @@
 import type { RemoteSessionRef } from '@shared/desktop-remote'
+import type { OpenProjectChat } from './project-chat'
 import type { ProjectMeta } from './env'
 import type { RemotePromptQueueStore } from './remote-prompt-queue'
 import type { AppView, RemoteTarget } from './app-types'
@@ -8,7 +9,8 @@ import { openFleetSession, requestFleetEntry } from './fleet-store'
 
 export interface AppSidebarActionsContext {
   startNewConversation: () => Promise<void>
-  openRemoteLocation: (connectionId: string, cwd: string, session?: RemoteSessionRef) => void
+  openRemoteLocation: (connectionId: string, cwd: string, session?: RemoteSessionRef, projectMain?: boolean) => void
+  openProjectChat: OpenProjectChat
   remoteQueueStore: RemotePromptQueueStore
   view: AppView
   remoteTarget: RemoteTarget | null
@@ -36,13 +38,14 @@ export interface AppSidebarActionsContext {
 export function useAppSidebarActions(context: AppSidebarActionsContext) {
   const { startNewConversation, openRemoteLocation, remoteQueueStore, view, remoteTarget, remoteAdoptedSession, pickSession,
     togglePinSession, archiveSession, renameSession, togglePinConversation, archiveConversation, renameConversation,
-    newConversationInProject, pickConversation, toggleProjectPin, renameProject,
+    newConversationInProject, openProjectChat, pickConversation, toggleProjectPin, renameProject,
     removeProject, undoArchive, changeView, openSkills, openMcp, openMetaPrompts, setSettingsTab } = context
 
   const sidebarActions = {
     onNewChat: useEventCallback(startNewConversation),
     onPickRemoteSession: useEventCallback((connectionId: string, remoteSession: RemoteSessionRef) => openRemoteLocation(connectionId, remoteSession.cwd, remoteSession)),
     onNewRemoteProjectChat: useEventCallback((connectionId: string, remoteCwd: string) => openRemoteLocation(connectionId, remoteCwd)),
+    onOpenRemoteProjectChat: useEventCallback((connectionId: string, remoteCwd: string) => openRemoteLocation(connectionId, remoteCwd, undefined, true)),
     onArchiveRemoteSession: useEventCallback((connectionId: string, remoteSession: RemoteSessionRef) => {
       remoteQueueStore.clearSession(remoteDraftKey(connectionId, remoteSession.cwd, remoteSession.externalSessionId))
     }),
@@ -67,6 +70,7 @@ export function useAppSidebarActions(context: AppSidebarActionsContext) {
     onArchiveConversation: useEventCallback(archiveConversation),
     onRenameConversation: useEventCallback(renameConversation),
     onNewProjectChat: useEventCallback(newConversationInProject),
+    onOpenProjectChat: useEventCallback(openProjectChat),
     onPickConversation: useEventCallback(pickConversation),
     onToggleProjectPin: useEventCallback(toggleProjectPin),
     onRenameProject: useEventCallback(renameProject),

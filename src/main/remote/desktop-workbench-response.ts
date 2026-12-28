@@ -1,4 +1,4 @@
-import type { DesktopWorkbenchRequest } from '../../shared/desktop-workbench'
+import { isScOperationAction, type DesktopWorkbenchRequest } from '../../shared/desktop-workbench'
 
 function object(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value) }
 function string(value: unknown): value is string { return typeof value === 'string' }
@@ -10,7 +10,9 @@ function terminal(value: unknown): boolean {
   return object(value) && string(value.id) && string(value.cwd) && number(value.pid) && number(value.cols) && number(value.rows)
 }
 function operation(value: unknown): boolean {
-  return object(value) && string(value.id) && string(value.repositoryId) && number(value.startedAt) && string(value.message) && ['stage', 'unstage', 'commit', 'fetch', 'push', 'createPr', 'review', 'merge'].includes(String(value.action)) && ['running', 'succeeded', 'failed', 'unknown'].includes(String(value.status))
+  return object(value) && string(value.id) && string(value.repositoryId) && number(value.startedAt) && string(value.message) &&
+    isScOperationAction(value.action) &&
+    string(value.status) && ['running', 'succeeded', 'failed', 'unknown'].includes(value.status)
 }
 export function validateDesktopWorkbenchResponse(query: DesktopWorkbenchRequest, value: unknown): void {
   let valid = false

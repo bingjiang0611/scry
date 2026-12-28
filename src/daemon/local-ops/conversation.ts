@@ -87,6 +87,7 @@ export const conversationLocalOps: DaemonLocalOpGroup = (deps) => {
   deps.links.prepareConversationDeletion = table.prepareConversationDeletion
   deps.links.sideChatCascade = table.sideChatCascade
   const ops = withoutEvent(table.handlers)
+  if (deps.projectChat) ops['conversation:projectChat'] = deps.projectChat
   const send = ops['conversation:send'] as (request: unknown) => Promise<unknown>
   ops['conversation:send'] = conversationSend.answer(async (request: unknown) => {
     const hydrated = await hydrateManagedSend(deps, request)

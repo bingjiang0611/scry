@@ -32,7 +32,7 @@ function ownsNativeSession(conversation: Conversation, turn: ConversationTurn, s
 
 export function createSessionCatalog({
   recentStore, projectStore, userDataDir, publishDataUpdated, unsettledRuns, getProviderRegistry,
-  forkManagedConversation, startAppRun, homeDir, resolveKnownProjectDirectory, projection, handoffCursor
+  forkManagedConversation, startAppRun, homeDir, resolveKnownProjectDirectory, projection, handoffCursor, projectCoordinator
 }: {
   recentStore: ReturnType<typeof createWorkspaceRuntime>['recentStore']
   projectStore: ReturnType<typeof createWorkspaceRuntime>['projectStore']
@@ -47,8 +47,9 @@ export function createSessionCatalog({
   resolveKnownProjectDirectory: (cwd: string) => string
   /** F: the handoff cursor reader the daemon supplies; absent in builds without an orchestration store. */
   handoffCursor?: ConversationServiceDeps['handoffCursor']
+  projectCoordinator?: ConversationServiceDeps['projectCoordinator']
   projection?: {
-    read(): AppSession[] | undefined
+    read(excludeConversation?: (id: string, cwd: string) => boolean): AppSession[] | undefined
     beforeMirrorWrite(previous: readonly AppSession[], next: readonly AppSession[]): void
     readConversation: ReadConversationProjection
     recordConversation(conversation: Conversation): void
@@ -69,8 +70,17 @@ export function createSessionCatalog({
       })
     return traceCatalogRecovery
   }
-  const listProjectCatalog = async (): Promise<ProjectMeta[]> => {
-    const projected = projection?.read()
+  const listProjectCatalog = async () => {
+    // A queued wake can replace lastRunId before the running turn's native binding
+    // is durable. The projection still identifies the exact conversation owner.
+    const owners = projection && await conversationStore().loadOwnership()
+    const projected = projection?.read((id, cwd) => {
+      const owner = owners?.get(id)
+      if (!owner || owner.cwd !== cwd) return false
+      if (owner.projectMain) return true
+      const parent = owner.delegation && owners?.get(owner.delegation.parentSessionKey)
+      return parent?.projectMain === true && parent.cwd === cwd
+    })
     if (!projected) void recoverTraceCatalogOnce()
     const sessionProjects = appSessionStore().listProjects(projected)
     // 无项目对话各自使用一个持久专属目录：它们是同一个「不绑定项目」分组，
@@ -174,6 +184,7 @@ export function createSessionCatalog({
     forkNative: forkManagedConversation,
     supportsHistoricalInput: (providerId) => getProviderRegistry().get(providerId).historicalContext === true,
     ...(handoffCursor === undefined ? {} : { handoffCursor }),
+    ...(projectCoordinator ? { projectCoordinator } : {}),
     legacyRotomBinding: (input) => resolveLegacyRotomBinding(input, {
       resolveLegacyRotomProfile: async (id) => {
         const profile = await legacyRotomProfiles.resolveLegacyRotomProfile(id)

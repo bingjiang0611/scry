@@ -7,8 +7,10 @@ import type { TraceEvent } from '../../shared/trace'
 import type { LoadedSessionTurn } from '../../shared/session-history'
 import type { DesktopDeviceIdentity, DesktopSshTunnel } from './desktop-transport'
 import type { DesktopLaneConnector } from './desktop-lane'
+import { isProjectChatTarget, isProjectConversationId } from '../../shared/project-chat'
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const AGENT_WAKE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 export const MAC_RUN_ID = /^(?:remote-)?run-[0-9a-z]{1,24}-[0-9a-z]{1,12}$/
 export const HASH = /^[a-f0-9]{64}$/
 export const B64URL = /^[A-Za-z0-9_-]+$/
@@ -84,6 +86,9 @@ export function pathText(value: unknown, max = 16_384): value is string { return
 export function port(value: unknown): value is number { return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 65535 }
 export function uuid(value: unknown): value is string { return typeof value === 'string' && UUID.test(value) }
 export function validRunId(value: unknown): value is string { return typeof value === 'string' && (UUID.test(value) || MAC_RUN_ID.test(value)) }
+export function validOrchestrationRunId(value: unknown): value is string {
+  return validRunId(value) || (typeof value === 'string' && AGENT_WAKE_ID.test(value))
+}
 export function hash(value: unknown): value is string { return typeof value === 'string' && HASH.test(value) }
 export function digest(bytes: Uint8Array): string { return createHash('sha256').update(bytes).digest('hex') }
 export function canonicalJson(value: unknown): string { const encoded = JSON.stringify(value); if (!encoded || Buffer.byteLength(encoded) > 1_310_720) fail('desktop_request_too_large'); return encoded }
@@ -152,6 +157,8 @@ export function validateState(value: unknown): EncryptedState {
       if (!record(item.origin) || !HASH.test(String(item.origin.phonePeerFingerprint)) || !uuid(item.origin.phoneIntentId) ||
           !HASH.test(String(item.origin.targetBinding)) || !HASH.test(String(item.origin.payloadHash))) fail('desktop_state_corrupt')
     }
+    if (item.context.projectChat !== undefined && (!isProjectChatTarget(item.context.projectChat) ||
+        item.context.externalSessionId !== undefined)) fail('desktop_state_corrupt')
     return structuredClone(item) as unknown as DesktopRemoteIntent
   })
   return { version: 1, identity, connections, intents }
@@ -184,7 +191,11 @@ export function context(value: unknown): DesktopRemoteContext {
   if (!record(value) || !text(value.cwd, 16_384) || !text(value.providerId, 256) ||
       (value.agentProfileId !== undefined && !text(value.agentProfileId, 256)) ||
       (value.externalSessionId !== undefined && !text(value.externalSessionId, 256))) fail('invalid_context')
-  return { cwd: value.cwd, providerId: value.providerId, ...(value.agentProfileId ? { agentProfileId: value.agentProfileId } : {}), ...(value.externalSessionId ? { externalSessionId: value.externalSessionId } : {}) }
+  if (value.projectChat !== undefined && (!isProjectChatTarget(value.projectChat) || value.externalSessionId !== undefined ||
+      !value.cwd.startsWith('/'))) fail('invalid_project_chat_target')
+  return { cwd: value.cwd, providerId: value.providerId, ...(value.agentProfileId ? { agentProfileId: value.agentProfileId } : {}),
+    ...(value.externalSessionId ? { externalSessionId: value.externalSessionId } : {}),
+    ...(value.projectChat ? { projectChat: value.projectChat } : {}) }
 }
 
 export function validateCertificate(certificatePEM: unknown, anchorPEM: string, publicKeySHA256: string): { certificatePEM: string; certificateSHA256: string; expiresAt: number } {
@@ -229,6 +240,7 @@ export function validateProvider(value: unknown): RemoteProviderRef {
 }
 export function validateSession(value: unknown): RemoteSessionRef {
   if (!record(value) || !text(value.sessionId, 256) || !text(value.providerId, 256) || !text(value.cwd, 16_384) || !text(value.label, 512) || !Number.isSafeInteger(value.ts) ||
+      (value.projectMain !== undefined && (value.projectMain !== true || !isProjectConversationId(value.sessionId))) ||
       (value.projectCwd !== undefined && !text(value.projectCwd, 16_384)) ||
       (value.externalSessionId !== undefined && !text(value.externalSessionId, 256)) || (value.agentProfileId !== undefined && !text(value.agentProfileId, 256)) ||
       (value.pinnedAt !== undefined && (!Number.isSafeInteger(value.pinnedAt) || Number(value.pinnedAt) <= 0)) || (value.archivedAt !== undefined && (!Number.isSafeInteger(value.archivedAt) || Number(value.archivedAt) <= 0)) ||

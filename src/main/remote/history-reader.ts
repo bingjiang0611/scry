@@ -20,6 +20,7 @@ type HistoryContext = Parameters<typeof readTraceArchiveVersionAsync>[0] & {
   legacyRotom?: boolean
 }
 type PageRequest = { before?: number; limit: number; snapshot?: string }
+type NativeHistoryPage = RemoteHistoryTurnsPage & { source: Exclude<RemoteHistoryTurnsPage['source'], 'managed_conversation'> }
 type ActiveReader = () => ActiveRun | undefined
 type HistoryRun = Pick<ActiveRun, 'runId' | 'userText' | 'items'>
 
@@ -126,7 +127,7 @@ export async function readRemoteHistoryVersion(args: HistoryContext, active: Act
   return sourceVersion(args, selectedActive(args, active))
 }
 
-type SessionDisplay = { turns: RemoteHistoryTurn[]; source: RemoteHistoryTurnsPage['source']; sourceWarning?: 'native_unavailable'; background?: RemoteBackgroundSummary }
+type SessionDisplay = { turns: RemoteHistoryTurn[]; source: NativeHistoryPage['source']; sourceWarning?: 'native_unavailable'; background?: RemoteBackgroundSummary }
 const MAX_SESSION_BYTES = 256 * 1024 * 1024
 const sessionDisplays = new Map<string, { value: SessionDisplay; bytes: number }>()
 const sessionBuilds = new Map<string, Promise<SessionDisplay>>()
@@ -211,7 +212,7 @@ async function sessionDisplay(args: HistoryContext, parts: string[], active: boo
 // Return one page. Session reconciliation and the unscoped Claude merge may read beyond it.
 export async function readRemoteHistoryTurnsPage(
   args: HistoryContext, request: PageRequest, active: ActiveReader
-): Promise<RemoteHistoryTurnsPage> {
+): Promise<NativeHistoryPage> {
   const current = selectedActive(args, active)
   const run = current ? { runId: current.runId, userText: current.userText, items: structuredClone(current.items) } : undefined
   const version = await sourceVersion(args, run)
@@ -228,7 +229,7 @@ export async function readRemoteHistoryTurnsPage(
   let turns: RemoteHistoryTurnsPage['turns']
   let offset: number
   let totalTurns: number
-  let source: RemoteHistoryTurnsPage['source']
+  let source: NativeHistoryPage['source']
   let sourceWarning: 'native_unavailable' | undefined
   let background: RemoteBackgroundSummary | undefined
 

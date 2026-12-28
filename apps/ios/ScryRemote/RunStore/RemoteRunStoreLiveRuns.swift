@@ -130,7 +130,15 @@ extension RemoteRunStore {
 
   // Runs other than the watched one that wait for a decision.
   var waitingLiveRuns: [G0Transport.LiveRun] {
-    liveRuns.filter { $0.runId != runId && openLiveQuestion($0) != nil }
+    liveRuns.filter { live in
+      guard live.runId != runId, openLiveQuestion(live) != nil else { return false }
+      // A Mac-originated task appears under its trace ID in the live list.
+      // The focused project watches the ledger ID and already owns this question.
+      if let identity = activeSessionIdentity, identity.projectChat != nil, runId != nil,
+         live.origin == "mac", live.runId == liveHostRunId, live.cwd == identity.cwd,
+         live.providerId == identity.providerId, live.agentProfileId == identity.agentProfileId { return false }
+      return true
+    }
   }
 
   func openLiveQuestion(_ run: G0Transport.LiveRun) -> G0Transport.RunQuestionRequest? {

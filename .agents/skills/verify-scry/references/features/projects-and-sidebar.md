@@ -2,6 +2,13 @@
 
 ## Sub-features
 
+- 项目名打开固定的主对话。箭头只改变工作线程的展开状态，`+` 新建普通会话。空主对话与普通草稿互不覆盖。置顶、折叠、重命名和重启不改变主会话身份。
+- 快速点 A、B、A，逆序返回三个请求时仍停在 A。远程动态中打开主对话后点工作线程，主行应取消当前项标记。两项都在 `scripts/desktop-remote-ui-smoke/project-chat.mjs` 中复验。
+- 首次打开只建空会话，不调用模型。工作列表只展示归属明确的直接任务，优先列出待处理项。主机不可用、缺权限和暂不支持分派都有明确反馈。
+- 待子任务完成，让主对话读取并确认结果。核对实时输出、重新打开后的历史与手机历史都保留回答和分页位置。已核实来源的系统通知不显示为用户输入，用户手动发送相同文本仍原样显示。见 `src/daemon/project-chat-history.test.ts` 和 `src/renderer/conversation-turn-projection.test.ts`。
+- 运行 `node scripts/desktop-remote-ui-smoke.mjs --scenario=project`。另一设备在两次查询间完成一轮，桌面要读到新结果并保留草稿。子任务插入提示词后回到原线程，点项目名恢复主对话草稿，全程不自动发送。
+- 主对话执行期间再排入一条委派通知，侧栏不能额外出现同一对话的原生行。打开等待中的子任务，连续回答问题并返回主对话，看到原任务完成。停止一个任务不影响已完成的同伴。用 `src/main/bootstrap/session-catalog-single-row.test.ts` 和 `src/renderer/conversation-turn-projection.test.ts` 核对临时别名、运行归属和过期问题。
+
 - 项目列表：本地项目按最近活动/置顶排序，可折叠；没有项目时显示「选择文件夹」空态。每个会话行统一 52px 两行：第一行标题/草稿，第二行以 Provider 标开头（worktree 后接 branch 标、再是项目名/时间或状态），行内不显示 gutter 状态图标。
 - 协作分组：属于同一协作树的会话按真实父子关系折叠到父行下（保留根行位置），显示 Provider 与协作状态和活动任务数；活动子会话按 cwd/Provider/profile 或会话身份自动展开所在组，显式展开收起可切换且不误开同 cwd 其他 Provider 或非活动组；没有匹配关系的行原位显示。
 - 项目行操作：hover 出现「新建会话」`+` 和 `···` 菜单；菜单可置顶、重命名、在 Finder 中显示、移除项目。
@@ -11,9 +18,17 @@
 
 ## How to get to it (user POV)
 
-打开 App 看左侧栏：顶栏左侧圆钮可收起/展开侧栏（`⌘B`/`Ctrl+B`），右侧双联胶囊提供按需滑出搜索与新建会话。点项目整行展开或折叠（收起态显示淡色计数）；hover 项目行右侧 `+` 进入新会话草稿，`···` 管理项目。6 项工具入口收在底部可折叠「工作台」抽屉内，同排右侧为设置图标。
+用 `⌘B` 或 `Ctrl+B` 展开侧栏。点项目名进入主对话，点箭头查看或收起工作线程，点会话标题直接续聊。项目行右侧 `+` 打开独立草稿，`···` 管理项目。顶栏仍可搜索和新建会话，底部抽屉保留工作台和设置。
 
 ## 怎么验证
+
+- 运行 `src/daemon/project-chat-tasks.test.ts`，确认括号、冒号、引号等标点后的本机绝对路径不会进入任务标题或下一轮协调提示。正常的 CI/CD 等标签仍保留。
+- 运行 `node scripts/daemon-ipc-matrix.mjs --check`。主机处理 `conversation:projectChat`，配对桌面经主进程的 `desktopRemote:projectChat` 和 `desktopRemote:projectHistory` 访问。
+- 本机主对话完成后，从普通线程切到动态页，点击完成项应回到同一主对话。再切回项目页，只保留项目名入口和普通线程，没有原生副本。
+- 手机发起的轮次若在等人回答，桌面动态和后台提示都按同一条实时提问判断，控制仍绑定主机记录。主对话只随项目置顶。
+
+- `npx vitest run src/main/conversation-project-main.test.ts src/daemon/host-process-project-chat.test.ts src/renderer/project-chat.test.ts src/renderer/components/ProjectChatSummary.test.tsx src/renderer/session-restore.test.ts`。核对相同主机同时进入只产生一个主对话，主机或项目改变后不能沿用旧绑定。
+- 构建后执行 `node scripts/electron-security-smoke.mjs --dev-unified-conversation-only --project-chat`。拖到最窄侧栏，用 Tab、回车和空格分别操作项目名与箭头。核对普通和主对话草稿、首发、重载和直接选择。打开项目不产生调用，实际发送两次恰好有两次受控 Provider 输入。
 
 - 单测：`npx vitest run src/renderer/components/SidebarProjects.collaboration.test.tsx src/renderer/sidebar-view.test.ts src/renderer/components/RemoteLocation.test.tsx src/renderer/components/WorkspacePicker.test.tsx src/main/bootstrap/project-channels.test.ts src/daemon/host-process-project.test.ts src/daemon/host-process-known-projects.test.ts src/daemon/host-process-remote-session-actions.test.ts`
 - 真实 App：用临时 `userData/projects.json` 预置 `[{"cwd":"<临时工作区>","lastOpenedAt":1}]` 启动 test 实例，确认项目出现。

@@ -24,7 +24,7 @@
 
 - 协作分组用 `npx vitest run src/renderer/collaboration-model.test.ts src/renderer/components/SidebarProjects.collaboration.test.tsx` 验证。
 - 单测：`npx vitest run src/renderer/sidebar-activity.test.ts src/renderer/sidebar-activity-side-chat.test.ts src/renderer/sidebar-run-state.test.ts src/renderer/components/SidebarDrafts.test.tsx src/renderer/components/SidebarLiveRow.test.tsx src/renderer/session-archive-effects.test.ts`
-- 渲染夹具：`node scripts/session-capability-ui-smoke.mjs --sidebar-activity-only` 覆盖统一 52px、Provider/branch 顺序、分组标题光球、行无 gutter 图标、未读完成先进待查看、折叠组、FLIP、reduced-motion/forced-colors、搜索与清理；只证明组件状态与分组映射，不证明主进程落盘。
+- 渲染夹具：`node scripts/session-capability-ui-smoke.mjs --sidebar-activity-only` 覆盖统一 52px、相对时间使用等宽数字、Provider/branch 顺序、分组标题光球、行无 gutter 图标、未读完成先进待查看、折叠组、FLIP、reduced-motion/forced-colors、搜索与清理。只证明组件状态与分组映射，不证明主进程落盘。
 - 动效单测：`npx vitest run src/renderer/motion.test.ts src/renderer/radius-system.test.ts src/renderer/design-system.test.ts src/renderer/components/SidebarLiveRow.test.tsx`。
 - 真实 App：`npm run build && node scripts/electron-security-smoke.mjs --dev-conversation-ownership-only`，再跑 `node scripts/electron-security-smoke.mjs --dev-unified-conversation-only` 覆盖对话管理路径。
 - 发送一轮并等它真正结算，确认行进入正确分组；失败、取消、需要回答各准备一次。

@@ -21,7 +21,7 @@ import {
   isPermissionModeWithin,
   type AgentPermissionMode
 } from '../shared/runtime-types'
-import type { FleetRunCreateInput, FleetRunStopRequest, FleetScheduleUpdateInput } from './fleet-store-types'
+import type { FleetRunCreateInput, FleetRunStopRequest, FleetScheduleCreateInput, FleetScheduleUpdateInput } from './fleet-store-types'
 import { fleetModelDenial, type FleetModelDenialCode } from './fleet-policy'
 
 export type FleetServiceErrorCode =
@@ -59,15 +59,7 @@ export interface FleetServiceStore {
   getSchedule(scheduleId: string): Schedule | null
   getScheduleRecord(scheduleId: string): FleetServiceScheduleRecord | null
   listSchedules(query?: { state?: ScheduleState | 'all'; cursor?: string; limit?: number }): FleetSchedulePage
-  createSchedule(input: {
-    draft: ScheduleDraft
-    origin: FleetOrigin
-    clientRequestId?: string
-    permissionCeiling?: AgentPermissionMode
-    scheduleNextRun?: boolean
-    callerPermissionCeiling?: AgentPermissionMode
-    nextRunAt?: number | null
-  }): { schedule: Schedule; replayed: boolean }
+  createSchedule(input: FleetScheduleCreateInput): { schedule: Schedule; replayed: boolean }
   updateSchedule(input: FleetScheduleUpdateInput): { schedule: Schedule; replayed: boolean }
   deleteSchedule(input: {
     scheduleId: string
@@ -266,10 +258,9 @@ export function createFleetService(deps: FleetServiceDeps): FleetService {
     const ceiling = callerCeiling(caller)
     const draft = input.draft
     validateTrigger(draft.trigger)
-    assertScheduleModels(caller, draft.models, ceiling)
-    // The store validates dependencies after its receipt replay and writes plan, nextRunAt, receipt and change log in one transaction.
     return store.createSchedule({
       draft,
+      validateModels: newWriteModelCheck(caller, ceiling),
       origin: caller.origin,
       clientRequestId: input.clientRequestId,
       permissionCeiling: ceiling,

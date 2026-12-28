@@ -1,5 +1,5 @@
 import { parseWorkspaceStartSelection } from './workspace-selection-input.js'
-import { boundedControlValue, normalizeAgentAttachments } from './runtime-input.js'
+import { boundedControlValue, isCommandId, normalizeAgentAttachments } from './runtime-input.js'
 import { isAgentPermissionMode, isProviderId, type ProviderId } from './runtime-types.js'
 import type { AgentForkSessionRequest, AgentStartRequest, NormalizedAgentStartRequest, RuntimeProvider } from './runtime-types.js'
 
@@ -46,12 +46,6 @@ export function runtimeProviderForProviderId(providerId: ProviderId): RuntimePro
   if (providerId === 'pi' || providerId === 'rotom') return 'pi_rpc'
   if (providerId === 'antigravity') return 'antigravity_acp'
   return 'claude_sdk'
-}
-
-const COMMAND_ID_PATTERN = /^[A-Za-z0-9_:-]{8,128}$/
-
-export function isCommandId(value: string): boolean {
-  return COMMAND_ID_PATTERN.test(value)
 }
 
 export function normalizeAgentStartRequest(payload: AgentStartRequest): NormalizedAgentStartRequest {

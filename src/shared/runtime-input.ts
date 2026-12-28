@@ -143,6 +143,10 @@ export function sanitizeApprovalWarning(value: unknown, maxLength = 400): string
   return flattened.length > maxLength ? `${flattened.slice(0, maxLength - 1)}…` : flattened
 }
 
+export function isCommandId(value: string): boolean {
+  return /^[A-Za-z0-9_:-]{8,128}$/.test(value)
+}
+
 export function isSupportedImageMimeType(value: string): value is AgentImageMimeType {
   return value === 'image/png' || value === 'image/jpeg' || value === 'image/gif' || value === 'image/webp'
 }

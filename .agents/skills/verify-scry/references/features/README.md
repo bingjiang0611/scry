@@ -21,7 +21,7 @@ Scry 桌面端和宿主能力的按功能区清单，给改功能的人查「去
 
 ### 会话与侧栏
 
-- [projects-and-sidebar](projects-and-sidebar.md)：项目列表、搜索、折叠、置顶、重命名、移除项目。
+- [projects-and-sidebar](projects-and-sidebar.md) 覆盖项目主对话、工作线程、项目列表、搜索、折叠、置顶、重命名和移除项目。
 - [session-rows-and-activity](session-rows-and-activity.md)：会话行、运行/等待/未读状态、动态分组、后台通知。
 - [new-session-and-composer](new-session-and-composer.md)：新建会话、选区、首条发送、输入框、附件、命令、模型和权限控件。
 - [live-turn-and-controls](live-turn-and-controls.md)：流式回复、工具卡、思考、停止、失败恢复和重试。

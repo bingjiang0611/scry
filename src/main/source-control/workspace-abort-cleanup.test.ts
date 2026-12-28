@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ScGit } from './git'
 import { ScProcess } from './process'
 import { cancelledBranchLockPath, cleanupAbortedWorkspaceWorktree } from './workspace-git'
@@ -61,7 +61,55 @@ async function createLock(commonDir: string, branchRef: string): Promise<string>
 }
 
 describe('cancelled worktree cleanup ref-lock safety', () => {
-  it('removes only the exact ownerless lock after the Git child has closed', async () => {
+  it.each([true, false])('preserves an ignored write just before cleanup (completed checkout: %s)', async completed => {
+    const identity = await git.identity(repo)
+    const path = await managedPath(identity, 'cancel-late-file')
+    const branchRef = 'refs/heads/cancel/late-file'
+    nativeGit('worktree', 'add', '-b', 'cancel/late-file', path, baseHead)
+    await writeFile(join(identity.commonDir, 'info/exclude'), '.env.local\n')
+    const run = git.run.bind(git)
+    let saved = false
+    vi.spyOn(git, 'run').mockImplementation(async (cwd, args, ...options) => {
+      if (!saved && args.includes('worktree') && (args.includes('move') || args.includes('remove'))) {
+        await writeFile(join(path, '.env.local'), 'keep my edit')
+        saved = true
+      }
+      return run(cwd, args, ...options)
+    })
+    const result = await cleanupAbortedWorkspaceWorktree(git, identity, path, branchRef, baseHead, userData, completed)
+    expect(saved).toBe(true)
+    expect(result.cleaned).toBe(false)
+    const entry = nativeGit('worktree', 'list', '--porcelain', '-z').split('\0\0')
+      .find(row => row.split('\0').includes('branch ' + branchRef))
+    const retained = entry!.split('\0')[0].slice('worktree '.length)
+    expect(result).toMatchObject({ reason: expect.stringContaining(retained) })
+    expect(await readFile(join(retained, '.env.local'), 'utf8')).toBe('keep my edit')
+    expect(nativeGit('-C', retained, 'rev-parse', 'HEAD')).toBe(baseHead)
+  })
+
+  it('never removes a new directory at the old cancellation path', async () => {
+    const identity = await git.identity(repo)
+    const path = await managedPath(identity, 'cancel-recreated')
+    const branchRef = 'refs/heads/cancel/recreated'
+    nativeGit('worktree', 'add', '-b', 'cancel/recreated', path, baseHead)
+    const run = git.run.bind(git)
+    let saved = false
+    vi.spyOn(git, 'run').mockImplementation(async (cwd, args, ...options) => {
+      const result = await run(cwd, args, ...options)
+      if (!saved && args.includes('worktree') && args.includes('move')) {
+        await mkdir(path)
+        await writeFile(join(path, 'new'), 'mine')
+        saved = true
+      }
+      return result
+    })
+    const result = await cleanupAbortedWorkspaceWorktree(git, identity, path, branchRef, baseHead, userData, true)
+    expect(result.cleaned).toBe(false)
+    expect(await readFile(join(path, 'new'), 'utf8')).toBe('mine')
+    expect(nativeGit('rev-parse', branchRef)).toBe(baseHead)
+  })
+
+  it('never assumes the exact ref lock belongs to a Git child that has already closed', async () => {
     const identity = await git.identity(repo)
     const path = await managedPath(identity, 'cancel-topic')
     const branchRef = 'refs/heads/cancel/topic'
@@ -69,8 +117,79 @@ describe('cancelled worktree cleanup ref-lock safety', () => {
 
     const result = await cleanupAbortedWorkspaceWorktree(git, identity, path, branchRef, baseHead, userData)
 
-    expect(result).toEqual({ cleaned: true })
-    expect(existsSync(lock)).toBe(false)
+    expect(result).toMatchObject({ cleaned: false, reason: expect.stringContaining('锁') })
+    expect(await readFile(lock, 'utf8')).toBe('owned by cancelled fixture\n')
+  })
+
+  it('leaves a branch without evidence of checkout ownership after an interrupted add', async () => {
+    const identity = await git.identity(repo)
+    const path = await managedPath(identity, 'interrupted-unowned')
+    await rm(path, { recursive: true })
+    nativeGit('branch', 'cancel/foreign', baseHead)
+    expect(await cleanupAbortedWorkspaceWorktree(git, identity, path, 'refs/heads/cancel/foreign', baseHead, userData))
+      .toMatchObject({ cleaned: false })
+    expect(nativeGit('rev-parse', 'refs/heads/cancel/foreign')).toBe(baseHead)
+  })
+
+  it('removes an unchanged branch after removing its own registered checkout', async () => {
+    const identity = await git.identity(repo)
+    const path = await managedPath(identity, 'cancel-topic')
+    nativeGit('worktree', 'add', '-b', 'cancel/topic', path, baseHead)
+    expect(await cleanupAbortedWorkspaceWorktree(git, identity, path, 'refs/heads/cancel/topic', baseHead, userData))
+      .toEqual({ cleaned: true })
+    expect(nativeGit('branch', '--list', 'cancel/topic')).toBe('')
+  })
+
+  it('preserves a concurrent branch update after the cleanup preflight', async () => {
+    const identity = await git.identity(repo)
+    const path = await managedPath(identity, 'cancel-race')
+    const branchRef = 'refs/heads/cancel/race'
+    nativeGit('worktree', 'add', '-b', 'cancel/race', path, baseHead)
+    nativeGit('commit', '--allow-empty', '-m', 'concurrent change')
+    const next = nativeGit('rev-parse', 'HEAD')
+    const original = git.run.bind(git)
+    let advanced = false
+    vi.spyOn(git, 'run').mockImplementation(async (cwd, args, ...options) => {
+      const result = await original(cwd, args, ...options)
+      if (args.includes('for-each-ref') && args.includes(branchRef) && !advanced) {
+        nativeGit('update-ref', branchRef, next, baseHead)
+        advanced = true
+      }
+      return result
+    })
+    expect(await cleanupAbortedWorkspaceWorktree(git, identity, path, branchRef, baseHead, userData))
+      .toMatchObject({ cleaned: false })
+    expect(advanced).toBe(true)
+    expect(nativeGit('rev-parse', branchRef)).toBe(next)
+  })
+
+  it.each(['new worktree', 'existing checkout', 'under lock'])('preserves a late checkout after cancellation preflight (%s)', async kind => {
+    const identity = await git.identity(repo)
+    const path = await managedPath(identity, 'cancel-late')
+    const other = join(root, 'other-worktree')
+    const branchRef = 'refs/heads/cancel/late'
+    nativeGit('worktree', 'add', '-b', 'cancel/late', path, baseHead)
+    if (kind !== 'new worktree') nativeGit('worktree', 'add', '--detach', other, baseHead)
+    const run = git.run.bind(git)
+    let checkedOut = false
+    let branchChecked = false
+    vi.spyOn(git, 'run').mockImplementation(async (cwd, args, ...options) => {
+      const result = await run(cwd, args, ...options)
+      if (args.includes('for-each-ref') && args.includes(branchRef)) branchChecked = true
+      const ready = kind !== 'under lock' || existsSync(join(identity.commonDir, branchRef + '.lock'))
+      if (branchChecked && ready && !checkedOut && args.includes('worktree') && args.includes('list')) {
+        if (kind !== 'new worktree') nativeGit('-C', other, 'switch', 'cancel/late')
+        else nativeGit('worktree', 'add', other, 'cancel/late')
+        checkedOut = true
+      }
+      return result
+    })
+    expect(await cleanupAbortedWorkspaceWorktree(git, identity, path, branchRef, baseHead, userData))
+      .toMatchObject({ cleaned: false })
+    expect(checkedOut).toBe(true)
+    expect(nativeGit('-C', other, 'symbolic-ref', 'HEAD')).toBe(branchRef)
+    expect(nativeGit('-C', other, 'rev-parse', 'HEAD')).toBe(baseHead)
+    expect(nativeGit('-C', other, 'status', '--porcelain')).toBe('')
   })
 
   it('keeps the lock while another worktree references the branch', async () => {

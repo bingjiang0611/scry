@@ -128,7 +128,7 @@ export class HostController {
     return submitIntent(this.#deps(), peerCertSHA256, input)
   }
 
-  async submitReceivedIntent(peer: string, input: { intentId: string; detail?: string; knownLogId?: string }): Promise<SubmitResult> {
+  async submitReceivedIntent(peer: string, input: Parameters<typeof submitReceivedIntent>[2]): Promise<SubmitResult> {
     return await submitReceivedIntent(this.#deps(), peer, input)
   }
 

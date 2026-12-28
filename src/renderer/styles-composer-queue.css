@@ -399,6 +399,10 @@
   gap: 2px;
   min-width: 0;
 }
+.queue-actions > .btn {
+  width: auto;
+  white-space: nowrap;
+}
 .queue-edit-cancel {
   min-height: 26px;
   padding: 0 8px;

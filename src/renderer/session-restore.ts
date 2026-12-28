@@ -8,6 +8,7 @@ export interface StoredSessionSelection {
   externalSessionId?: string
   agentProfileId?: string
   conversationId?: string
+  projectRootId?: string
 }
 
 export const SESSION_SELECTION_STORAGE_KEY = 'scry.session-selection.v1'
@@ -37,7 +38,8 @@ export function parseStoredSessionSelection(raw: string | null): StoredSessionSe
     providerId,
     externalSessionId: optionalString(record.externalSessionId),
     agentProfileId: optionalString(record.agentProfileId),
-    conversationId: optionalString(record.conversationId)
+    conversationId: optionalString(record.conversationId),
+    projectRootId: optionalString(record.projectRootId)
   }
 }
 

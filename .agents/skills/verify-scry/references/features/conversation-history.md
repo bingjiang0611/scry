@@ -14,6 +14,8 @@
 
 ## 怎么验证
 
+- 运行 `npx vitest run src/daemon/project-chat-history.test.ts src/renderer/remote-project-history.test.ts`。跨端项目历史从 `managed_conversation` 读取。每页最多 10 轮，向前传上页 offset，撤回的轮次不再展示。超出预算、结果未知或归档缺失时保留部分证据标记。验证不泄露协调说明、审批参数、内部引用和工具输出。
+
 - `src/daemon/host-process-delegation.test.ts` 中确认委派结果并取消尚未投递的通知。重启后在原对话连续发送，来回切换 Codex 和 Qoder。每次切回只应交接对方新增的提问和回答。取消通知保留在执行记录中，不占用户可见的对话轮次。
 
 - 单测：`npx vitest run src/renderer/conversation-history-paging.test.ts src/renderer/history-autoload.test.ts src/renderer/history-older-batch.test.ts src/renderer/session-history-cache.test.ts src/renderer/conversation-view-restore.test.ts src/renderer/components/PinnedSummary.test.tsx src/main/conversation-history.test.ts src/main/conversation-history-reader.test.ts`

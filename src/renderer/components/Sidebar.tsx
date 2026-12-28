@@ -2,7 +2,7 @@ import type { SessionSaveState } from '../session-save-state'
 // 会话行的置顶与存档是行内 hover 按钮；删除只在设置的「已存档会话」里发生，这里没有删除入口。
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { relTime } from '../format'
-import { sidebarActivity } from '../sidebar-activity'
+import { conversationQuestionRunId, sidebarActivity } from '../sidebar-activity'
 import { SIDEBAR_ACTIVITY_COPY as activityCopy, SIDEBAR_PROJECT_COPY as projectCopy } from '../constants/copy'
 import { SidebarActivity } from './SidebarActivity'
 import { SessionRow } from './SidebarSessionRow'
@@ -49,6 +49,7 @@ export const Sidebar = memo(function Sidebar({
   activeCwd,
   activeSessionId = null,
   activeConversationId,
+  activeProjectMain,
   onPickConversation,
   activeProviderId,
   collaboration,
@@ -71,6 +72,7 @@ export const Sidebar = memo(function Sidebar({
   onArchiveConversation,
   onRenameConversation,
   onNewProjectChat,
+  onOpenProjectChat,
   onToggleProjectPin,
   onRenameProject,
   onRemoveProject,
@@ -103,6 +105,7 @@ export const Sidebar = memo(function Sidebar({
   activeRemote = null,
   onPickRemoteSession,
   onNewRemoteProjectChat,
+  onOpenRemoteProjectChat,
   onArchiveRemoteSession,
   onArchivedRemoteSession,
   onRemovedRemoteProject
@@ -112,6 +115,7 @@ export const Sidebar = memo(function Sidebar({
   activeCwd: string | null
   activeSessionId?: string | null
   activeConversationId?: string
+  activeProjectMain?: boolean
   onPickConversation?: (conversation: ConversationSummary) => void
   activeProviderId?: SessionProviderId
   collaboration?: SessionCollaboration
@@ -134,6 +138,7 @@ export const Sidebar = memo(function Sidebar({
   onArchiveConversation?: (conversation: ConversationSummary) => Promise<void>
   onRenameConversation?: (conversation: ConversationSummary, title: string) => Promise<void>
   onNewProjectChat?: (cwd: string) => void
+  onOpenProjectChat?: (cwd: string) => Promise<void>
   onToggleProjectPin?: (project: ProjectMeta) => void
   onRenameProject?: (project: ProjectMeta, name: string) => void | Promise<void>
   onRemoveProject?: (project: ProjectMeta) => void | Promise<void>
@@ -168,6 +173,7 @@ export const Sidebar = memo(function Sidebar({
   activeRemote?: ActiveRemoteLocation | null
   onPickRemoteSession?: (connectionId: string, session: RemoteSessionRef) => void
   onNewRemoteProjectChat?: (connectionId: string, cwd: string) => void
+  onOpenRemoteProjectChat?: (connectionId: string, cwd: string) => void
   onArchiveRemoteSession?: (connectionId: string, session: RemoteSessionRef) => void
   onArchivedRemoteSession?: (connectionId: string, session: RemoteSessionRef) => void
   onRemovedRemoteProject?: (connectionId: string, cwd: string) => void
@@ -291,13 +297,17 @@ export const Sidebar = memo(function Sidebar({
     onPick={onPick} onTogglePin={onTogglePin} onArchive={onArchive}
     saveState={sessionSaves?.get(sessionKey(cwd, session))}
     onMenu={onRenameSession ? openSessionMenu : undefined} />
-  const renderConversation = (conversation: ConversationSummary) => <SidebarConversationRow
-    key={conversation.id} conversation={conversation} motionKey={view === 'projects' ? `conversation:${conversation.id}` : undefined}
-    active={activeConversationId === conversation.id} draftStore={draftStore}
-    unread={unreadSessionKeys.has(conversationAttentionKey(conversation.id))}
-    waitingForAnswer={Boolean(conversation.activeRunId && waitingQuestionRunIds.has(conversation.activeRunId))}
-    backgroundWork={conversationBackgroundWork(backgroundWorkByRun, conversation.id, conversation.lastTurn?.runId)}
-    onPick={onPickConversation} onTogglePin={onTogglePinConversation} onArchive={onArchiveConversation} onRename={onRenameConversation} />
+  const renderConversation = (conversation: ConversationSummary) => {
+    const questionRunId = conversationQuestionRunId(conversation)
+    return <SidebarConversationRow
+      key={conversation.id} conversation={conversation} motionKey={view === 'projects' ? `conversation:${conversation.id}` : undefined}
+      active={activeConversationId === conversation.id} draftStore={draftStore}
+      unread={unreadSessionKeys.has(conversationAttentionKey(conversation.id))}
+      waitingForAnswer={Boolean(questionRunId && waitingQuestionRunIds.has(questionRunId))}
+      backgroundWork={conversationBackgroundWork(backgroundWorkByRun, conversation.id, conversation.lastTurn?.runId)}
+      onPick={onPickConversation} onTogglePin={conversation.projectMain ? undefined : onTogglePinConversation}
+      onArchive={onArchiveConversation} onRename={onRenameConversation} />
+  }
   const activityToggleLabel = view === 'activity' ? projectCopy.returnToProjects : projectCopy.activityView
   return (
     <aside className="sidebar" id={id} aria-label="会话导航" data-sidebar-view={view}>
@@ -424,11 +434,13 @@ export const Sidebar = memo(function Sidebar({
             activeCwd={activeCwd} activeSessionId={activeSessionId} activeConversationId={activeConversationId}
             activeProviderId={activeProviderId} activeAgentProfileId={activeAgentProfileId}
             collapsed={collapsed} toggle={toggle}
+            activeProjectMain={activeProjectMain} onOpenProjectChat={onOpenProjectChat}
             onNewProjectChat={onNewProjectChat} openProjectMenu={openProjectMenu}
             collaboration={collaboration}
             renderSession={renderSession} renderConversation={renderConversation}
             renderRemoteProject={(project) => <SidebarRemoteProjects key={project.key} groups={[project]}
               draftStore={draftStore} active={activeRemote} collapsed={collapsed} onToggle={toggle}
+              onOpenProjectChat={onOpenRemoteProjectChat}
               onPickSession={onPickRemoteSession!} onNewProjectChat={onNewRemoteProjectChat!}
               onArchiveSession={onArchiveRemoteSession} onArchivedSession={onArchivedRemoteSession}
               onRemovedProject={onRemovedRemoteProject} />} />

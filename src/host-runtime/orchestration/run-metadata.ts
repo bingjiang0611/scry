@@ -63,3 +63,18 @@ export function normalizeDelegationWakeRefs(value: unknown): string[] | null {
 export function isManagedDelegationWake(actor: string, commandId: string): boolean {
   return actor === 'system' && commandId.startsWith(DELEGATION_WAKE_COMMAND_PREFIX)
 }
+
+/** The local queue reads raw SQLite columns. Subscriptions use the decoded run projection. */
+export function isDelegationNotice(row: {
+  origin?: string | null
+  scope: string
+  ownerActor: string
+  intentCommandId?: string | null
+  delegationRefs?: string | string[] | null
+}): boolean {
+  const refs = row.delegationRefs
+  if (row.origin !== 'agent' || row.scope !== 'system' || !refs ||
+      !isManagedDelegationWake(row.ownerActor, row.intentCommandId ?? '')) return false
+  try { return normalizeDelegationWakeRefs(typeof refs === 'string' ? JSON.parse(refs) : refs) !== null }
+  catch { return false }
+}

@@ -128,9 +128,12 @@ export function ChatView(props: ChatViewProps) {
               description={sessionEvidenceGap.status === 'unavailable' ? SESSION_EMPTY_COPY.readUnavailableDetail : undefined} />
           : hasSelectedSession
             ? emptyState
-              ? <EmptyState size={emptyState.status === 'pending-first-send' ? 'page' : 'card'} status={emptyState.status ?? 'new-side-chat'}
-                  picture="message" title={emptyState.status === 'pending-first-send' ? emptyState.title : SESSION_EMPTY_COPY.sideChat}
-                  description={emptyState.status === 'pending-first-send' ? emptyState.detail : undefined} />
+              ? emptyState.status === 'project-main'
+                ? <EmptyState size="page" status={emptyState.status} picture={<EmptyStateArtwork scene="conversation" />}
+                    title={emptyState.title} description={emptyState.detail} />
+                : <EmptyState size={emptyState.status === 'pending-first-send' ? 'page' : 'card'} status={emptyState.status ?? 'new-side-chat'}
+                    picture="message" title={emptyState.status === 'pending-first-send' ? emptyState.title : SESSION_EMPTY_COPY.sideChat}
+                    description={emptyState.status === 'pending-first-send' ? emptyState.detail : undefined} />
               : <EmptyState size="page" status="pending-evidence" picture="message" title={SESSION_EMPTY_COPY.waiting}
                   description={SESSION_EMPTY_COPY.waitingDetail(remoteHost)} />
             : <EmptyState size="page" className={`unbound-empty${cwd ? ' bound' : ''}`} title={SESSION_EMPTY_COPY.firstTitle}

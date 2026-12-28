@@ -8,6 +8,15 @@ const taskLabel = '[[generated/后端转全栈 — 前端学习路线|AI-Native 
 const workspaces = ['/Users/example/myNote', '/Users/example/a/much/longer/project/path']
 const browserUrl = 'http://localhost:8791/index.html'
 const source = `- [ ] ${taskLabel}\n\n- [ ] 第二条待读任务用于保持与真实清单相同的 loose list 结构\n\n\`待读清单.md\`\n\n\`~/Papers/reading/report.md\`\n\n\`${browserUrl}\``
+const report = `##### 测试范围
+
+| 检查项 | 状态 | 用时 |
+| --- | --- | ---: |
+| 网络重连 | \`passed\` | 118 ms |
+
+| Mon | Tue | Wed | Thu | Fri | Sat | Sun |
+| --- | --- | --- | --- | --- | --- | --- |
+| 101 | 102 | 103 | 104 | 105 | 106 | 107 |`
 
 const assert = (ok: unknown, message: string): void => { if (!ok) throw new Error(message) }
 const wait = (check: () => boolean, label: string): Promise<void> => {
@@ -48,7 +57,7 @@ async function run(): Promise<void> {
             <div className="workspace-preview">
               <article className="md workspace-preview-content">
                 <WorkspaceFileLinkProvider workspaces={workspaces} onOpen={(target) => opened.push(target)}>
-                  <MarkdownImpl>{source}</MarkdownImpl>
+                  <MarkdownImpl>{source + '\n\n' + report}</MarkdownImpl>
                 </WorkspaceFileLinkProvider>
               </article>
             </div>
@@ -76,6 +85,21 @@ async function run(): Promise<void> {
   assert(checkbox.getBoundingClientRect().width > 0, 'task checkbox must remain visible')
   assert(textBox.width >= itemBox.width * 0.7, `task text must use the row width: ${textBox.width}/${itemBox.width}`)
   assert(textBox.height < 120, `task text must wrap horizontally instead of one character per line: ${textBox.height}`)
+
+  const [summary, week] = document.querySelectorAll<HTMLElement>('.md-table-scroll')
+  assert(summary.scrollWidth === summary.clientWidth, 'A short three-column report must fit the preview')
+  assert(week.scrollWidth > week.clientWidth,
+    `A wide report must scroll inside the table: ${week.scrollWidth}/${week.clientWidth}, cell ${week.querySelector('th')!.offsetWidth}`)
+  const preview = week.parentElement!
+  assert(preview.scrollWidth === preview.clientWidth,
+    `A wide report must not widen the preview: ${preview.scrollWidth}/${preview.clientWidth}`)
+  const heading = document.querySelector('h5')!
+  const bounds = heading.getBoundingClientRect()
+  assert(summary.getBoundingClientRect().top - bounds.bottom < bounds.top - heading.previousElementSibling!.getBoundingClientRect().bottom,
+    'The heading must sit closer to its report than to the preceding paragraph')
+  const fontSize = (element: Element) => parseFloat(getComputedStyle(element).fontSize)
+  assert(fontSize(heading) >= fontSize(heading.parentElement!), 'Deep headings must not shrink below body text')
+  assert(fontSize(summary.querySelector('code')!) >= 12, 'Table code must stay at least as large as supporting text')
 
   const links = [...document.querySelectorAll<HTMLButtonElement>('.md-file-ref')]
   links.forEach((link) => link.click())

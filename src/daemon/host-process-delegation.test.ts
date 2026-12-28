@@ -5,9 +5,12 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanupTempDirs } from './host-process.fixtures'
 import { AuthorityMcpTrustGate } from './orchestration-trust-gate'
-import { startTestDaemon } from './host-process.harness'
+import { pairTestOwner, startTestDaemon } from './host-process.harness'
+import type { ProjectChatSnapshot } from '../shared/project-chat'
 import { ProviderRegistry } from '../main/providers/registry'
 import { createAppSessionStore } from '../main/app-store'
+import { ConversationStore } from '../main/conversation-store'
+import { readTraceArchiveTurnForHistory } from '../main/transcript-archive'
 import { generateDesktopDeviceIdentity } from '../main/remote/desktop-transport'
 import { MCP_SERVER_NAME } from './mcp/base-server'
 import { setDaemonInjectionService } from './mcp/injection-service'
@@ -109,9 +112,10 @@ const PARENT_TARGET = {
 async function startHeldParent(
   daemon: Awaited<ReturnType<typeof startTestDaemon>>,
   spy: ReturnType<typeof createRunSpy>,
-  prompt = `side chat hold ${PARENT_SECRET}`
+  prompt = `side chat hold ${PARENT_SECRET}`,
+  projectRoot?: string
 ) {
-  const id = (await daemon.localOp('conversation', 'create', [daemon.workspace])).result.id as string
+  const id = projectRoot ?? (await daemon.localOp('conversation', 'create', [daemon.workspace])).result.id as string
   const preview = (await daemon.localOp('conversation', 'preview', [id, PARENT_TARGET])).result
   const sent = await daemon.localOp('conversation', 'send', [{
     conversationId: id,
@@ -157,6 +161,54 @@ async function startNativeParent(
 }
 
 describe('a daemon conversation delegates through its injected MCP session tools', () => {
+  it('shows the same project tasks on both clients without acknowledging results or opening unrelated conversations', async () => {
+    const spy = createRunSpy()
+    const daemon = await startTestDaemon()
+    try {
+      const peer = await pairTestOwner(daemon)
+      const cwd = daemon.workspace
+      const { rootId } = (await peer({ op: 'projectChat', cwd })).projectChat as ProjectChatSnapshot
+      const parent = await startHeldParent(daemon, spy, undefined, rootId)
+      const endpoint = parent.request.orchestration!
+      const specs = [
+        { title: 'iOS', task: 'dock badge question smoke' },
+        { title: 'Schedules', task: 'side chat report schedules-check' },
+        { title: 'Rotom', task: 'side chat report rotom-check' }
+      ].map(spec => ({ ...spec, clientRequestId: randomUUID() }))
+      const children = await Promise.all(specs.map(spec => callMcp(endpoint, 'scry_session_delegate', spec)))
+      for (const child of children) expect(child.value).toMatchObject({ status: 'accepted', parentRunId: parent.parentRunId })
+      const [ios, schedules, rotom] = children.map(child => child.value as { taskId: string; sessionKey: string })
+      expect((await callMcp(endpoint, 'scry_session_delegate', specs[1])).value.taskId).toBe(schedules.taskId)
+      const state = async (): Promise<ProjectChatSnapshot> =>
+        (await peer({ op: 'projectChat', cwd, rootId })).projectChat
+      await expect.poll(async () => (await state()).tasks.map(task => task.status), { timeout: 20_000 })
+        .toEqual(['blocked', 'completed', 'completed'])
+      const remote = await state()
+      expect(remote.tasks[0]).toMatchObject({ taskId: ios.taskId, conversationId: ios.sessionKey, blocker: 'question' })
+      expect(remote.tasks.map(task => task.taskId).sort()).toEqual([ios.taskId, schedules.taskId, rotom.taskId].sort())
+      expect((await daemon.localOp('conversation', 'projectChat', [{ cwd, rootId }])).result).toEqual(remote)
+      expect(JSON.stringify(remote)).not.toContain(PARENT_SECRET)
+      expect(JSON.stringify(remote)).not.toContain('schedules-check')
+      const detail = await peer({ op: 'projectHistory', cwd, rootId, conversationId: schedules.sessionKey })
+      expect(remote.tasks.find(task => task.taskId === schedules.taskId)?.historyRevision).toBeGreaterThan(0)
+      expect(detail.page).toMatchObject({ turns: [{ items: [{ kind: 'output', text: 'codex side chat reply: schedules-check' }] }] })
+      expect(JSON.stringify(detail)).not.toContain(PARENT_SECRET)
+      const blocker = await callMcp(endpoint, 'scry_session_wait', { taskId: ios.taskId, timeoutMs: 10_000 })
+      expect(blocker.value.task).toMatchObject({ blocker: { kind: 'question', canAnswer: false } })
+      expect((await callMcp(endpoint, 'scry_session_interrupt', { taskId: ios.taskId })).isError).toBe(false)
+      for (const child of [schedules, rotom]) {
+        const result = await callMcp(endpoint, 'scry_session_read', { taskId: child.taskId })
+        expect(result.value).toMatchObject({ confirmed: true, task: { status: 'completed' } })
+      }
+      await expect.poll(async () => (await state()).tasks.find(row => row.taskId === ios.taskId)?.status,
+        { timeout: 15_000 }).toBe('stopped')
+      await daemon.request({ op: 'stop', runId: parent.parentRunId })
+      await waitForSettledLocalRuns(daemon)
+    } finally {
+      await daemon.dispose()
+    }
+  }, 60_000)
+
   it('continues after a withdrawn wake and carries only the missing turns across Providers after restart', async () => {
     const spy = createRunSpy()
     let daemon = await startTestDaemon()
@@ -473,9 +525,18 @@ describe('a daemon conversation delegates through its injected MCP session tools
       if (parent.conversationId) {
         const page = (await daemon.localOp('conversation', 'read', [parent.conversationId])).result
         expect(page.turns).toHaveLength(2)
-        expect(page.turns[1]).toMatchObject({
-          commandId: wake!.runId, delivery: { status: 'accepted' }, history: { userText: request.prompt }
+        const stored = (await new ConversationStore(daemon.userDataDir).required(parent.conversationId)).turns[1]!
+        expect(stored.runId).toBe(page.turns[1].runId)
+        expect(stored.archive).toBeDefined()
+        const archive = await readTraceArchiveTurnForHistory({
+          userDataDir: daemon.userDataDir, cwd: daemon.workspace, providerId: 'codex',
+          runId: stored.runId, sessionId: stored.archive!.sessionId, providerTurnId: stored.archive!.providerTurnId
         })
+        expect(archive.turn.userText).toBe(request.prompt)
+        expect(page.turns[1]).toMatchObject({
+          commandId: wake!.runId, delivery: { status: 'accepted' }, delegationNotice: true, history: { userText: '' }
+        })
+        expect(page.turns[1]).not.toHaveProperty('submittedPrompt')
       } else {
         const sessionKey = sink.getRun(parent.parentRunId)?.sessionKey
         expect(sessionKey).toBeTruthy()

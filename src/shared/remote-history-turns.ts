@@ -24,8 +24,9 @@ export interface RemoteHistoryTurnsPage {
   totalTurns: number
   hasOlder: boolean
   snapshot: string
-  source: 'active_memory' | 'indexed_archive' | 'index_rebuild' | 'monolithic' | 'claude_transcript' | 'pi_native' | 'rotom_native'
+  source: 'active_memory' | 'indexed_archive' | 'index_rebuild' | 'monolithic' | 'claude_transcript' | 'pi_native' | 'rotom_native' | 'managed_conversation'
   completeness: 'partial' | 'complete'
+  pageComplete?: true
   sourceWarning?: 'native_unavailable'
   background?: RemoteBackgroundSummary
 }

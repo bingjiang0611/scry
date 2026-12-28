@@ -14,6 +14,7 @@ export const HOST_QUEUE_COPY = {
   releasing: '正在放行',
   releaseRefused: (reason: string) => `宿主拒绝放行：${reason}`,
   fromAgent: '由 Agent 排队',
+  delegationNotice: '任务进展等待当前对话接收',
   empty: '宿主队列为空',
   loading: '正在读取宿主队列',
   unavailable: (reason: string) => `读不到宿主队列：${reason}`,

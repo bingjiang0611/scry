@@ -14,6 +14,8 @@
 
 ## 怎么验证
 
+- 项目先收到任务编号，执行机之后才送到第一份内容时，仍在看的会话应自动接上回复和提问。切走或取消订阅后不得收到旧轮内容。运行 `npx vitest run src/main/run-trace-router.test.ts src/renderer/run-trace-stream-session.test.ts`，核对就绪通知先到和后到两种顺序。
+
 - 单测：`npx vitest run src/renderer/run-stop-status.test.ts src/renderer/streaming/StreamingAnswer.test.ts src/renderer/streaming/reveal.test.tsx src/renderer/completed-turn-flow.test.ts src/renderer/conversation-turn-projection.test.ts src/renderer/components/ChatTurnAssistant.test.tsx src/renderer/components/ThinkingWait.test.ts`
 - 真实 App/IPC：`npm run build && node scripts/electron-security-smoke.mjs --dev-unified-conversation-only`，覆盖首轮发送、停止和故障后恢复；另跑 `npx vitest run src/main/conversation-service.test.ts src/main/conversation-turn-history.test.ts`。
 - 核对副作用：停止请求到达 Provider 进程并真正终止，之后不再出现 token；终态写成 cancelled/stopped/interrupted，重开页面仍能看到。

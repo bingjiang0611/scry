@@ -8,11 +8,20 @@ Scry 是一个本地优先的 AI coding agent 观测与治理桌面应用。它�
 
 - 在桌面界面中启动和停止 agent turn，流式查看模型输出与工具调用。
 - 按工作目录管理新会话、历史会话和最近项目。
+- 新建 Git 工作树时默认复用本机依赖，在「源代码管理」里保存、恢复快照或从快照开新分支。
 - 在本机托管会话的右侧面板中打开 **＋ → Artifacts**，查看设计画板、交互网页、Markdown 和图片。
 - 汇总 token、cost、duration、tool/MCP 调用与文件读写足迹。
 - 提供对话、会话纵览、账单卫士、MCP 信任、跨会话分析和诊断视图。
-- 通过 Provider adapter 接入 Claude、Codex、Qoder、OpenCode 和 Pi；各 Provider 的可用能力取决于本机 CLI/SDK 与登录状态。
+- 通过 Provider adapter 接入 Claude、Codex、Qoder、OpenCode、Pi、Rotom 和 Antigravity。可用能力取决于本机安装与登录状态。
 - 独立的 `scry-turn-recorder` CLI 已迁至独立仓库 [`bingjiang0611/scry-turn-recorder`](https://github.com/bingjiang0611/scry-turn-recorder)；它和 App 互不依赖。
+
+## 在项目里安排工作
+
+点项目名，回到这个项目的**主对话**。箭头只展开或收起会话列表，`+` 仍用来开普通会话。点已有会话可直接续聊。主对话和普通会话分别保存草稿，打开项目不会启动模型。
+
+在主对话里可以说「请分别排查 iOS 滚动、定时任务和 Rotom 的问题。能独立验证的分开做，遇到需要我决定的事告诉我。」有会话工具权限的 Agent 可以直接回答或分派工作。任务列表优先显示需要处理的事项。点进去可查看执行对话、直接追问或处理提问。批准仍针对具体操作。
+
+桌面端和配对的 iPhone 连接同一台执行机、打开同一个项目时，共用这段对话。执行机需要保持在线。当前 Claude 适配器不接入 Scry 会话工具。需要分派时，选择已配置且支持会话工具的 Agent，例如 Codex。旧主机不支持时，请先更新主机。
 
 ## 定时任务（Fleet）
 
@@ -23,6 +32,30 @@ Scry 是一个本地优先的 AI coding agent 观测与治理桌面应用。它�
 普通用户从桌面侧栏的 Fleet 入口操作即可，不需要终端或 MCP。内置 `scry_mcp` 的 Fleet 工具面向 Agent，提供 `scry_schedule_*`、`scry_machine_*`、`scry_session_create` 和 `scry_schedule_notify`；示例：`scry_schedule_create({"clientRequestId":"nightly-1","draft":{...}})`、`scry_schedule_list({"limit":20})`、`scry_schedule_history({"scheduleId":"..."})`、`scry_machine_select({"placement":{"mode":"auto"}})`、`scry_schedule_notify({"summary":"..."})`。参数与错误码以 `scry_mcp` 工具 schema 为准。
 
 当前集成状态：桌面界面、daemon 的存储/调度/服务层、真实 host 运行时接线、内置 MCP 的 Fleet 工具、多机同步与 `fleetPeer` 传输、iOS 端 SwiftUI 代码和推送服务端代码已合入。当前验收只覆盖隔离环境：`node scripts/fleet-schedule-smoke.mjs`（Node 22）驱动桌面 Fleet 入口验证未来计划的创建、暂停、编辑、恢复、重启回读和删除，全程不触发执行；`src/daemon/host-process-fleet-real.test.ts`（Node 24）经真实 daemon host、orchestrator 与 smoke Provider 验证到点 dispatch、Provider 失败记为失败、重启不重复投递，并核对 `session.read` 能读回用户提示与精确助手正文（不含工具结果/凭据）且重启后仍可读；`src/daemon/host-process-fleet-mcp.test.ts` 另验证计划运行经内置 `scry_mcp` 成功发送 `scry_schedule_notify`，普通会话、非 `agent` 策略和停止后的凭据均被拒绝。当前仍不宣称真实机器、真实 Provider、真实用户环境 App 交互或 APNs 真机推送已端到端验收；iOS 推送配置说明见 [docs/agent/fleet-push.md](docs/agent/fleet-push.md)。
+
+## 新建工作树和恢复改动
+
+新会话选好项目后，在输入框下方选择新建工作树，再发送第一条消息。Scry 默认在检出后、启动 Agent 前准备依赖。无需安装 Clove、执行预热命令或更换包管理器。
+
+- 首次使用时，Scry 会检查项目根目录里已经安装的 npm、pnpm 或 Composer 依赖。支持 npm 的 packages 锁文件、pnpm 9 格式的独立安装目录和 Composer 2 的标准 vendor 目录。清单、锁文件和安装记录匹配，且目标目录被 Git 忽略时，才会复制到新工作树并建立本机缓存。大项目首次复制需要时间，可以在进度卡上取消。
+- 之后优先使用该项目匹配的缓存。清单或锁文件变化后重新检查。每个项目保留最近一份缓存，创建工作树时清理超过 30 天未用的缓存，并按最近使用顺序保留最多 10 个项目、合计 4 GiB。修改副本不会改动原项目或缓存。
+- npm 和 pnpm 的命令入口需要与包声明匹配。Scry 还会检查包声明的 `main`、`module` 与 `exports` 明确列出的文件是否存在，不执行包代码，也不推断条件导出、通配符和自定义加载器。pnpm 生成的标准启动脚本若写入了原项目的依赖搜索路径，Scry 只在副本中将它改成相对路径，避免新工作树读取原项目里的依赖。
+- 对 Composer，Scry 会检查项目根目录的 `files` 和 `psr-4` 自动加载映射及启动文件。自定义根类映射、生成结果过期或无法静态核对的布局会跳过复用。
+- 缺少依赖或不支持项目布局时仍可使用新工作树，按项目原有方式安装即可。Scry 不下载依赖、不执行安装脚本，也不改动已有工作树里的依赖。多种锁文件、工作区布局、指向目录外的链接或硬链接、超过 2 GiB 或 15 万项的依赖目录会跳过。复用的是本机安装结果，切换 Node 版本后可能需要重建原生模块。
+
+在本机会话右侧打开「＋ → 源代码管理 → 工作树」。这里可以查看创建时的复用结果、按项目关闭复用或清除缓存。清除缓存会保留各工作树和快照。
+
+「保存快照」保存暂存区、未暂存改动和未被 Git 忽略的新文件。恢复前会自动备份当前改动，保留快照之外后来新增的文件。恢复要求分支和提交均未变化。也可以选「新建工作树」，从快照所在提交开独立分支，保留当前会话。快照只存于本机，不创建提交、不推送。
+
+每份快照用一个本地 Git 引用（`refs/scry/snapshots/` 下）保留已有的基准提交，避免切换分支或改写历史后被 Git 回收。删除快照时一并释放。引用不含未提交的文件内容。手动镜像推送整个仓库时，这些引用也会被推送。
+
+还原期间若编辑器仍在写旧文件，自动备份会额外保留被换下的原文件，直到删除该备份。可在应用数据目录的 `worktree-snapshots/<工作树标识>/<自动备份标识>/original-N` 找回后续写入，N 对应同目录 `manifest.json` 中 `data.changes` 从 0 开始的序号。还原自动备份仍使用备份时的内容。待替换文件和备份不在同一文件系统时，请从快照新建工作树。
+
+每棵工作树最多保存 30 份快照，含自动备份。容量满时先删除不再需要的快照。一次最多 256 个变更路径、单个文件版本 8 MiB、总计 32 MiB。遇到链接、Git 规则变更或已知敏感文件名会拒绝保存。文件名检查无法识别正文里的所有秘密。
+
+还原时若需要从提交重建文件，且可能涉及 CRLF 换行转换，Scry 会在写入前停止并提示原因。存在 Git 替换引用时，暂不支持保存、恢复和从快照创建分支。单份快照清单损坏时，该条目会标为无法读取，其他快照仍可使用。
+
+如果准备过程被中断，Scry 会先核对目标。取消时如果工作树已经有改动，会保留文件。遇到未确认的记录，请在「源代码管理 → 操作记录」核查现场，再重新选择工作区。
 
 ## 编辑和预览会话作品
 

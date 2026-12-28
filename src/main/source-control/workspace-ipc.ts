@@ -1,5 +1,6 @@
 import type { IpcMainInvokeEvent } from 'electron'
-import type { WorkspaceChoicesRequest } from '../../shared/workspace-selection'
+import type { WorkspaceChoicesRequest, WorkspacePrepareProgress } from '../../shared/workspace-selection'
+import type { DependencyChange, WorktreeSnapshotRequest } from '../../shared/worktree-tools'
 import { parseWorkspaceStartSelection } from '../../shared/workspace-selection-input'
 import { choice, hash, object, text } from './ipc'
 import type { SourceControlService } from './service'
@@ -27,10 +28,44 @@ export function parseWorkspaceChoicesRequest(value: unknown): WorkspaceChoicesRe
   }
 }
 
+function uuid(value: unknown): string {
+  const id = text(value, 36)
+  if (!operationIdPattern.test(id)) throw new Error('无效操作标识')
+  return id.toLowerCase()
+}
+
+function parseDependencyChange(value: unknown): DependencyChange {
+  const input = object(value)
+  const repositoryId = hash(input.repositoryId)
+  if (input.action === 'clear') return { repositoryId, action: 'clear' }
+  if (input.action !== 'reuse' || typeof input.enabled !== 'boolean') throw new Error('无效依赖设置')
+  return { repositoryId, action: 'reuse', enabled: input.enabled }
+}
+
+function parseSnapshotRequest(value: unknown): WorktreeSnapshotRequest {
+  const input = object(value)
+  const request = {
+    operationId: uuid(input.operationId), repositoryId: hash(input.repositoryId),
+    expectedRevision: hash(input.expectedRevision)
+  }
+  const action = choice(input.action, ['save', 'restore', 'delete', 'fork'])
+  if (action === 'save') return { ...request, action }
+  const snapshotId = uuid(input.snapshotId)
+  return action === 'fork' ? { ...request, action, snapshotId, branch: text(input.branch, 240) }
+    : { ...request, action, snapshotId }
+}
+
 export function registerWorkspaceSelectionIpc(
   handle: (channel: string, listener: (event: IpcMainInvokeEvent, request: unknown) => unknown) => void,
-  service: SourceControlService
+  service: SourceControlService,
+  onProgress?: (progress: WorkspacePrepareProgress) => void
 ): void {
+  handle('workspaceSelection:tools', (_event, request) =>
+    service.worktreeTools().read({ repositoryId: hash(object(request).repositoryId) }))
+  handle('workspaceSelection:configure', (_event, request) =>
+    service.worktreeTools().configure(parseDependencyChange(request)))
+  handle('workspaceSelection:snapshot', (_event, request) =>
+    service.worktreeTools(onProgress).snapshot(parseSnapshotRequest(request)))
   handle('workspaceSelection:read', (_event, request) =>
     service.workspaceChoices(parseWorkspaceChoicesRequest(request)))
   handle('workspaceSelection:prepare', (_event, request) => {
@@ -38,7 +73,7 @@ export function registerWorkspaceSelectionIpc(
     return service.prepareWorkspace({
       cwd: text(input.cwd),
       workspace: parseWorkspaceStartSelection(input.workspace)
-    })
+    }, { onProgress })
   })
   handle('workspaceSelection:inspectStart', (_event, request) => {
     const input = object(request)

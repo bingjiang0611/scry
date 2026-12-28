@@ -43,7 +43,10 @@ enum ToolKind: String, CaseIterable, Identifiable {
   }
 }
 
-enum Route: Hashable { case home, newSession, chat, pair, transcript, settings, toolPanel(ToolKind, ExecutionTargetScope), fleet, notifications }
+enum Route: Hashable {
+  case home, newSession, chat, pair, transcript, settings, toolPanel(ToolKind, ExecutionTargetScope), fleet, notifications
+  case projectChat(ProjectChatRoute)
+}
 
 // The session the owner opened to READ its past conversation (read-only replay).
 // Plain identity fields (no transport coupling); externalSessionId is required -
@@ -132,11 +135,36 @@ final class AppModel: ObservableObject {
     openedSession = session
     route = .transcript
   }
+
+  func openProjectChat(scope: ExecutionTargetScope, cwd: String, label: String,
+                       target: G0Transport.ProjectChatTarget? = nil) {
+    if targetCoordinator.targetScopes.contains(scope) { targetCoordinator.select(scope) }
+    route = .projectChat(ProjectChatRoute(scope: scope, cwd: cwd, label: label, target: target))
+  }
+
+  func returnToRun(scope: ExecutionTargetScope) {
+    let store = targetCoordinator.store(for: scope)
+    if let session = store.activeSessionIdentity, let target = session.projectChat {
+      openProjectChat(scope: scope, cwd: session.cwd, label: URL(fileURLWithPath: session.cwd).lastPathComponent,
+                      target: target)
+    } else {
+      targetCoordinator.select(scope)
+      route = .chat
+    }
+  }
+
+  func answerPresentedQuestion(_ presented: RemoteRunStore.QuestionIdentity, owner: RemoteRunStore,
+                               answers: [String: String], cancel: Bool = false) {
+    let current = route == .newSession ? targetCoordinator.newTaskStore : targetCoordinator.selectedStore
+    guard canShowWorkspace, owner === current, owner.focusedQuestionIdentity == presented else { return }
+    owner.answerPendingQuestion(answers: answers, cancel: cancel)
+  }
   // Drafts belong to a conversation, not to a disposable route view. They stay
   // in memory only; attachments are never written to plaintext preferences.
   enum DraftKey: Hashable {
     case newTask(ExecutionTargetScope)
     case conversation(RemoteRunStore.SessionIdentity)
+    case project(ExecutionTargetScope, G0Transport.ProjectChatTarget)
   }
   private struct ScopedDraftKey: Hashable {
     let gatewayIdentity: String?
@@ -174,8 +202,11 @@ final class AppModel: ObservableObject {
   private func scopedDraftKey(_ key: DraftKey) -> ScopedDraftKey {
     let gateway: String?
     switch key {
-    case let .newTask(scope): gateway = scope.gatewayIdentity
+    case let .newTask(scope), let .project(scope, _): gateway = scope.gatewayIdentity
     case let .conversation(identity):
+      if let target = identity.projectChat {
+        return scopedDraftKey(.project(identity.scope ?? targetCoordinator.localScope, target))
+      }
       // Legacy local session ids stay wire/cache compatible, but drafts and
       // pending imports must still be isolated when the paired grant changes.
       gateway = identity.gatewayIdentity ?? connections.load().map { RemoteHistoryCache.catalogKey(connection: $0) }
@@ -184,6 +215,7 @@ final class AppModel: ObservableObject {
   }
 
   func bindDraft(externalSessionId: String, to identity: RemoteRunStore.SessionIdentity) {
+    guard identity.projectChat == nil else { return }
     let source = scopedDraftKey(.conversation(identity))
     let destination = scopedDraftKey(.conversation(identity.bound(to: externalSessionId)))
     guard source != destination, draftMoves[source] == nil else { return }
@@ -293,9 +325,10 @@ final class AppModel: ObservableObject {
     let payload = message.attachments.map(\.wireValue)
     let previousIntent = store.outbox.last?.intentId
     let accepted: Bool
-    if let target = store.composerIdentity(for: page), target.externalSessionId != nil {
+    if let target = store.composerIdentity(for: page), target.projectChat != nil || target.externalSessionId != nil {
       accepted = store.submitFollowUp(prompt: message.text, to: target, attachments: payload)
     } else {
+      guard page?.projectChat == nil else { return false }
       accepted = store.submit(prompt: message.text, providerId: provider.id, attachments: payload)
     }
     if accepted {
@@ -661,6 +694,10 @@ final class AppModel: ObservableObject {
   func goBack() {
     guard canGoBack else { return }
     if route == .pair { cancelPairing() }
+    if case let .projectChat(location) = route, let parent = location.parent {
+      route = .projectChat(parent)
+      return
+    }
     route = .home
   }
 

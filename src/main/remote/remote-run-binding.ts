@@ -7,6 +7,7 @@ import { traceEventToOutputChunk } from './trace-output'
 import { startLegacyRemoteRun } from './remote-run-binding-legacy'
 import { claimConversationLaunch, type ConversationRunMarker, type ManagedLaunch } from './managed-launches'
 import type { RemoteExecutionOutcome } from './remote-dispatcher'
+import { permissionEffectWithinCaller } from '../../shared/permission-policy'
 
 // The remote binding adapts an authenticated device intent to the canonical
 // App run lifecycle. Production supplies startAppRun from index.ts, so trust,
@@ -76,7 +77,7 @@ export interface RemoteRunBindingDependencies<M extends ConversationLaunchMarker
   }): Promise<RemoteRunCompletion>
   // Daemon mode: claims the launch a conversation intent names (managed-launches.ts).
   managedLaunch?(runId: string): ManagedLaunch<M> | undefined
-  messageLaunch?(runId: string, routing: RemoteIntentRouting): Promise<{
+  messageLaunch?(runId: string, routing: RemoteIntentRouting, verifyProjectChat?: RemoteRunInput['verifyProjectChat']): Promise<{
     permissionMode: NonNullable<AgentStartRequest['permissionMode']>
     launch?: ManagedLaunch<M>
     /** A final admission check may have withdrawn refs after the outbox claim. */
@@ -133,6 +134,7 @@ export interface RemoteRunInput {
   // the signature for clarity and for the correlation marker below.
   runId: string
   routing: RemoteIntentRouting
+  verifyProjectChat?: (owner: string) => Promise<void>
   // Opaque, non-secret, non-terminal progress marker sink (ledger.markProgress).
   progress(detail?: string): void
   // The assistant's REAL trace CONTENT sink (masked + bounded by the log). This
@@ -159,14 +161,27 @@ export function createRemoteRunBinding<M extends ConversationLaunchMarker = Conv
   let seq = 0
   const nextScryRunId = deps.nextScryRunId ?? (() => `remote-run-${Date.now().toString(36)}-${(seq++).toString(36)}`)
   return async function startRemoteRun(input: RemoteRunInput): Promise<RemoteExecutionOutcome> {
+    const { routing } = input
+    if (routing.projectChat && (!deps.startAppRun || !deps.messageLaunch || !input.verifyProjectChat ||
+        input.grantScope !== 'remote' || routing.conversation || routing.resume || routing.workspace ||
+        (deps.permissionModeOverride && !permissionEffectWithinCaller(
+          routing.providerId, deps.permissionModeOverride, routing.providerId, routing.permissionMode ?? 'default')))) {
+      throw new Error('invalid_message_target')
+    }
     if (deps.startAppRun) return startCanonicalRemoteRun(input)
     return startLegacyRemoteRun(deps, nextScryRunId(), input)
   }
 
-  async function startCanonicalRemoteRun({ runId: ledgerRunId, routing, progress, output, accepted, activity, requestUserInput, stopSignal, grantScope }: RemoteRunInput): Promise<RemoteExecutionOutcome> {
+  async function startCanonicalRemoteRun({ runId: ledgerRunId, routing, progress, output, accepted, activity, requestUserInput, stopSignal, grantScope, verifyProjectChat }: RemoteRunInput): Promise<RemoteExecutionOutcome> {
     // A conversation run carries only a marker; its request and run id are the launch's.
-    const message = !routing.conversation && deps.messageLaunch ? await deps.messageLaunch(ledgerRunId, routing) : undefined
+    const message = !routing.conversation && deps.messageLaunch ? await deps.messageLaunch(ledgerRunId, routing, verifyProjectChat) : undefined
     const launch = routing.conversation ? claimConversationLaunch(deps.managedLaunch, routing) : message?.launch
+    if (routing.projectChat && (!launch || launch.managedConversation.conversationId !== routing.projectChat.conversationId ||
+        message?.permissionMode !== (routing.permissionMode ?? 'default'))) {
+      const error = new Error('invalid_message_target')
+      launch?.failed(error)
+      throw error
+    }
     const prompt = message?.wakePrompt ?? (typeof routing.prompt === 'string' ? routing.prompt.trim() : '')
     if (prompt.length === 0 && !launch) throw new Error('remote_run_missing_prompt')
     const scryRunId = launch?.managedConversation.runId ?? nextScryRunId()

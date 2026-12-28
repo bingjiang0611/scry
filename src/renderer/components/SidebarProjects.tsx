@@ -6,7 +6,7 @@ import type { ProjectMeta, SessionMeta } from '../env'
 import { sessionMatchesSelection } from '../session-selection'
 import { SIDEBAR_PROJECT_COPY as copy } from '../constants/copy'
 import { Icon } from './primitives/Icon'
-import { CutText } from './primitives/CutText'
+import { ProjectHeading } from './ProjectHeading'
 import { EmptyState } from './primitives/EmptyState'
 import type { RemoteProjectGroup } from './SidebarRemoteProjects'
 import { Disclosure } from './Disclosure'
@@ -54,7 +54,7 @@ export function collabFoldOpen(overrides: CollabFoldOverrides, groupKey: string,
 
 export function SidebarProjects({
   projects, projectsError = null, canShowEmpty = true, q, remoteGroups, showRemote, activeCwd, activeSessionId,
-  activeConversationId, activeProviderId, activeAgentProfileId, collapsed, toggle,
+  activeConversationId, activeProjectMain, activeProviderId, activeAgentProfileId, collapsed, toggle, onOpenProjectChat,
   onNewProjectChat, openProjectMenu, renderSession, renderConversation, renderRemoteProject,
   onClearSearch, onChooseFolder, onRetryProjects, collaboration
 }: {
@@ -70,6 +70,8 @@ export function SidebarProjects({
   activeCwd: string | null
   activeSessionId: string | null
   activeConversationId?: string
+  activeProjectMain?: boolean
+  onOpenProjectChat?: (cwd: string) => Promise<void>
   activeProviderId?: SessionProviderId
   activeAgentProfileId?: string
   collapsed: ReadonlySet<string>
@@ -94,7 +96,7 @@ export function SidebarProjects({
       // A side-chat child is shown under its parent row and in its own group, never as a
       // root conversation: the root list stays the list of sources.
       ...projects.flatMap(project => (project.conversations ?? []).filter(conversation => conversation.pinnedAt && !conversation.archivedAt &&
-        !conversation.sideChat &&
+        !conversation.sideChat && !conversation.projectMain &&
         (!ql || conversation.title.toLowerCase().includes(ql) || project.cwd.toLowerCase().includes(ql)))
         .map(conversation => ({ kind: 'conversation' as const, conversation, pinnedAt: conversation.pinnedAt ?? 0 })))
     ].sort((a, b) => b.pinnedAt - a.pinnedAt)
@@ -102,7 +104,7 @@ export function SidebarProjects({
       .map((project) => ({
         ...project,
         conversations: (project.conversations ?? []).filter((conversation) => !conversation.pinnedAt && !conversation.archivedAt &&
-          !conversation.sideChat && (!ql || conversation.title.toLowerCase().includes(ql) || project.cwd.toLowerCase().includes(ql))),
+          !conversation.sideChat && !conversation.projectMain && (!ql || conversation.title.toLowerCase().includes(ql) || project.cwd.toLowerCase().includes(ql))),
         projectMatch: !ql || project.name.toLowerCase().includes(ql) || project.cwd.toLowerCase().includes(ql),
         sessions: project.sessions.filter((session) => !session.pinnedAt && matches(session))
       }))
@@ -253,23 +255,15 @@ export function SidebarProjects({
       const open = !collapsed.has(p.cwd)
       const threadCount = p.conversations.length + p.sessions.length
       const active = p.cwd ? p.cwd === activeCwd : activeCwd == null
-      const projectSelected = active && activeSessionId == null
+      const projectSelected = active && (activeConversationId ? activeProjectMain === true : activeSessionId == null)
       return (
         <div key={p.cwd} className={`sb-proj ${open ? 'open' : ''}`}>
           <div className={`sb-proj-row ${projectSelected ? 'active' : ''}`}>
-            <button
-              type="button"
-              className={`sb-proj-head ${projectSelected ? 'on' : ''}`}
-              aria-label={copy.projectLabel(p.name, p.cwd)}
-              aria-expanded={open}
-              data-project-path={p.cwd}
-              onClick={() => toggle(p.cwd)}
-            >
-              <Icon name="folder" className="sb-project-folder" />
-              <CutText text={p.name} mode="middle" className="pname" />
-              {!open && threadCount > 0 && <span className="sb-proj-count">{threadCount}</span>}
-              {p.pinnedAt && <Icon name="pin" className="sb-project-pin" />}
-            </button>
+            <ProjectHeading name={p.name} label={copy.projectLabel(p.name, p.cwd)} active={projectSelected}
+              current={projectSelected && activeProjectMain === true}
+              expanded={open} count={threadCount} pinned={Boolean(p.pinnedAt)} projectPath={p.cwd}
+              onToggle={() => toggle(p.cwd)}
+              onOpen={p.cwd && onOpenProjectChat ? () => onOpenProjectChat(p.cwd) : undefined} />
             {p.cwd && onNewProjectChat && (
               <span className="sb-proj-acts">
                 <button
