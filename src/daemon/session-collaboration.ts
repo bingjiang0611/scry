@@ -34,6 +34,10 @@ function rootStatus(members: CollaborationMember[]): CollaborationStatus {
   return 'completed'
 }
 
+function isSessionMessageRun(run: RunProjectionRow): boolean {
+  return (run.intentCommandId ?? '').startsWith('session-message:')
+}
+
 function status(run: RunProjectionRow): CollaborationStatus {
   if (run.lifecycle === 'failed' || run.outcome?.value === 'failed') return 'failed'
   if (run.lifecycle === 'cancelled' || run.outcome?.value === 'cancelled') return 'stopped'
@@ -42,11 +46,6 @@ function status(run: RunProjectionRow): CollaborationStatus {
   if (run.stopState === 'requested') return 'stopping'
   if (run.lifecycle === 'queued') return 'queued'
   return run.lifecycle === 'dispatched' ? 'running' : 'pending'
-}
-
-function isManagedTaskRun(run: RunProjectionRow): boolean {
-  const commandId = run.intentCommandId ?? ''
-  return !commandId.startsWith('session-message:') && !commandId.startsWith('agent-wake:')
 }
 
 function destination(session: SessionProjectionRow, run: RunProjectionRow): CollaborationMember['target'] {
@@ -78,7 +77,6 @@ export function sessionCollaboration(sink: EventSink, sessionKey: string, rootId
     let root = sink.getRun(runId)
     const ancestors = new Set<string>()
     while (root?.origin === 'agent' && root.parentRunId && !ancestors.has(root.runId)) {
-      if ((root.intentCommandId ?? '').startsWith('session-message:')) break
       ancestors.add(root.runId)
       root = sink.getRun(root.parentRunId)
     }
@@ -94,7 +92,7 @@ export function sessionCollaboration(sink: EventSink, sessionKey: string, rootId
     const visited = new Set<string>()
     let finishedAt = 0
     let live = false
-    const walk = (run: RunProjectionRow, parentKey: string | null, parentRowId: string | null, at: number, delivery: string | null, seq: number, transparent = false, ownedPath = true) => {
+    const walk = (run: RunProjectionRow, parentKey: string | null, parentRowId: string | null, at: number, delivery: string | null, seq: number, transparent = false, viaWake = false) => {
       if (!run.sessionKey || (!delivery && visited.has(run.runId))) return
       if (!delivery) visited.add(run.runId)
       const session = sink.getSession(run.sessionKey)
@@ -138,7 +136,8 @@ export function sessionCollaboration(sink: EventSink, sessionKey: string, rootId
         }
       }
       if (delivery) return
-      if (!transparent && parentKey && ownedPath && isManagedTaskRun(run) && !isTerminalRunLifecycle(run.lifecycle) && run.stopState !== 'requested') {
+      if (!transparent && parentKey && !(viaWake && isSessionMessageRun(run)) &&
+          !isTerminalRunLifecycle(run.lifecycle) && run.stopState !== 'requested') {
         owned.push(run.runId)
       }
       const childParentKey = transparent ? parentKey : session.sessionKey
@@ -146,8 +145,8 @@ export function sessionCollaboration(sink: EventSink, sessionKey: string, rootId
       for (const edge of children.all(run.runId, run.runId, run.sessionKey ?? '', `session_message:${run.sessionKey}`, run.runId) as Send[]) {
         const child = sink.getRun(edge.target)
         if (!child) continue
-        const childOwnedPath = edge.transparent === 1 ? ownedPath : ownedPath && isManagedTaskRun(child)
-        walk(child, childParentKey, childParentRowId, edge.at, edge.delivery, edge.seq, edge.transparent === 1, childOwnedPath)
+        walk(child, childParentKey, childParentRowId, edge.at, edge.delivery, edge.seq,
+          edge.transparent === 1, viaWake || edge.transparent === 1)
       }
     }
     const intent = db.prepare('SELECT at FROM orch_event WHERE seq=?').get(root.intentSeq) as { at: number } | undefined

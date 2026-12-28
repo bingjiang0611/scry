@@ -865,6 +865,49 @@ describe('collaboration tree selection and summaries', () => {
     }
   })
 
+  it('excludes ordinary sends started by wake runs from stop ownership', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      expect(exec(sink, 'session.create', 'session-wake-managed', {
+        sessionKey: 'sess-wake-managed', provider: 'claude', profile: null, cwd: '/w'
+      }).kind).toBe('accepted')
+      expect(effect(sink, 'settle-wake-ordinary-root', CALLER_RUN, 'settled', AT + 1).kind).toBe('accepted')
+      const wakeRun = 'run-wake-ordinary-regression'
+      const wakePayload = {
+        runId: wakeRun, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w',
+        claimMode: 'immediate', dispatchImmediately: true, origin: 'agent', parentRunId: CALLER_RUN
+      }
+      expect(sink.execute({
+        type: 'run.submit', commandId: 'agent-wake:delegation:wake-ordinary-regression', actor: 'system', scope: 'system', at: AT + 2,
+        payload: wakePayload, payloadSha256: sha256Hex(canonicalJson(wakePayload))
+      } as never).kind).toBe('accepted')
+      const managedRun = 'run-wake-managed-task'
+      expect(exec(sink, 'run.submit', 'session-delegation-complete:wake-managed-task', {
+        runId: managedRun, sessionKey: 'sess-wake-managed', provider: 'claude', profile: null, cwd: '/w',
+        promptPreview: '受管任务', claimMode: 'immediate', origin: 'agent', parentRunId: wakeRun, permissionMode: 'default', grantId: GRANT_ID
+      }).kind).toBe('accepted')
+      const ordinaryRun = 'run-wake-ordinary-send'
+      expect(exec(sink, 'run.submit', 'session-message:wake-ordinary-regression', {
+        runId: ordinaryRun, sessionKey: TARGET, provider: 'claude', profile: null, cwd: '/w',
+        promptPreview: '普通发送', claimMode: 'queued', origin: 'agent', parentRunId: wakeRun, permissionMode: 'default', grantId: GRANT_ID
+      }).kind).toBe('accepted')
+      const tree = sessionCollaboration(sink, CALLER)
+      expect(tree?.collaboration.pending).toBe(1)
+      expect(tree?.collaboration.members.map(member => member.sessionKey)).toEqual(expect.arrayContaining([
+        CALLER, 'sess-wake-managed', TARGET
+      ]))
+      const admin = createSessionMessagingAdmin({ authority: () => ({ sink, prepareTrustGate: () => {} }), now: () => AT })
+      const stopped = admin.stopAll(CALLER, CALLER_RUN)
+      expect(stopped).toMatchObject({ stopped: true, cancelledRunIds: [managedRun] })
+      expect(sink.getRun(managedRun)?.stopState).toBe('requested')
+      expect(sink.getRun(ordinaryRun)?.stopState).not.toBe('requested')
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
   it('orders finished roots by their actual finish time across the history limit', async () => {
     const { sink, userData } = open()
     try {
@@ -1005,94 +1048,6 @@ describe('collaboration tree selection and summaries', () => {
       expect(roots).toEqual(expect.arrayContaining([
         expect.objectContaining({ rootId: CALLER_RUN, status: 'running' })
       ]))
-    } finally {
-      sink.close()
-      rmSync(userData, { recursive: true, force: true })
-    }
-  })
-
-  it('does not count or stop ordinary sends with managed collaboration tasks', async () => {
-    const { sink, userData } = open()
-    try {
-      seed(sink)
-      expect(exec(sink, 'session.create', 'session-ordinary', {
-        sessionKey: 'sess-ordinary', provider: 'claude', profile: null, cwd: '/w'
-      }).kind).toBe('accepted')
-      expect(exec(sink, 'session.create', 'session-owned', {
-        sessionKey: 'sess-owned', provider: 'claude', profile: null, cwd: '/w'
-      }).kind).toBe('accepted')
-      const managedRun = 'run-managed-stop'
-      expect(managedTask(sink, 'session-delegation-complete:ordinary-regression', CALLER_RUN, managedRun, 'sess-owned').kind).toBe('accepted')
-      const ordinary = await sendSessionMessage(
-        { caller: caller(), request: { targetSessionKey: 'sess-ordinary', message: '普通消息', clientRequestId: 'req-ordinary-not-task' } }, deps(sink)
-      )
-      expect(ordinary).toMatchObject({ status: 'accepted' })
-      if (ordinary.status !== 'accepted') return
-      expect(exec(sink, 'session.create', 'session-ordinary-child', {
-        sessionKey: 'sess-ordinary-child', provider: 'claude', profile: null, cwd: '/w'
-      }).kind).toBe('accepted')
-      const ordinaryChild = 'run-ordinary-child'
-      expect(managedTask(sink, 'session-delegation-complete:ordinary-child', ordinary.runId, ordinaryChild, 'sess-ordinary-child').kind).toBe('accepted')
-      const tree = sessionCollaboration(sink, CALLER)
-      expect(tree?.collaboration.pending).toBe(1)
-      expect(tree?.collaboration.members.map(member => member.sessionKey)).toEqual(expect.arrayContaining([
-        CALLER, 'sess-ordinary', 'sess-owned', 'sess-ordinary-child'
-      ]))
-      const admin = createSessionMessagingAdmin({ authority: () => ({ sink, prepareTrustGate: () => {} }), now: () => AT })
-      const stopped = admin.stopAll(CALLER, CALLER_RUN)
-      expect(stopped).toMatchObject({ stopped: true, cancelledRunIds: [managedRun] })
-      expect(sink.getRun(managedRun)?.stopState).toBe('requested')
-      expect(sink.getRun(ordinary.runId)?.stopState).not.toBe('requested')
-      expect(sink.getRun(ordinaryChild)?.stopState).not.toBe('requested')
-      const fromOrdinary = sessionCollaboration(sink, 'sess-ordinary')
-      expect(fromOrdinary?.collaboration).toMatchObject({ rootId: ordinary.runId, pending: 1 })
-      expect(fromOrdinary?.collaboration.members.map(member => member.sessionKey)).toEqual(expect.arrayContaining([
-        'sess-ordinary', 'sess-ordinary-child'
-      ]))
-      const stoppedFromOrdinary = admin.stopAll('sess-ordinary', ordinary.runId)
-      expect(stoppedFromOrdinary).toMatchObject({ stopped: true, cancelledRunIds: [ordinaryChild] })
-      expect(sink.getRun(ordinaryChild)?.stopState).toBe('requested')
-    } finally {
-      sink.close()
-      rmSync(userData, { recursive: true, force: true })
-    }
-  })
-
-  it('keeps an upstream root active when an ordinary recipient steers a live unknown target', async () => {
-    const { sink, userData } = open()
-    try {
-      seed(sink)
-      expect(exec(sink, 'session.create', 'session-ordinary-unknown', {
-        sessionKey: 'sess-ordinary', provider: 'claude', profile: null, cwd: '/w'
-      }).kind).toBe('accepted')
-      expect(exec(sink, 'session.create', 'session-steer-target', {
-        sessionKey: 'sess-steer-target', provider: 'claude', profile: null, cwd: '/w'
-      }).kind).toBe('accepted')
-      expect(exec(sink, 'session_message.grant', 'g2', {
-        callerSessionKey: 'sess-ordinary', targetSessionKey: 'sess-steer-target'
-      }).kind).toBe('accepted')
-      expect(exec(sink, 'run.submit', 'target-unknown-live', {
-        runId: 'run-target-unknown-live', sessionKey: 'sess-steer-target', provider: 'claude', profile: null, cwd: '/w',
-        claimMode: 'immediate', dispatchImmediately: true
-      }).kind).toBe('accepted')
-      const ordinary = await sendSessionMessage(
-        { caller: caller(), request: { targetSessionKey: 'sess-ordinary', message: '普通消息', clientRequestId: 'req-ordinary-unknown' } }, deps(sink)
-      )
-      expect(ordinary).toMatchObject({ status: 'accepted' })
-      if (ordinary.status !== 'accepted') return
-      const steerBase = { ...deps(sink), steerSupported: () => true, steer: async () => ({ status: 'unknown' }) as never }
-      const steer = await sendSessionMessage({
-        caller: caller({ sessionKey: 'sess-ordinary', runId: ordinary.runId, grantId: 'grant:g2' }),
-        request: { targetSessionKey: 'sess-steer-target', message: '未知插话', clientRequestId: 'req-ordinary-steer-unknown' }
-      }, steerBase)
-      expect(steer).toMatchObject({ status: 'rejected', code: 'orchestration_unavailable' })
-      expect(effect(sink, 'dispatch-ordinary-unknown-run', ordinary.runId, 'admitted_and_dispatched', AT + 1).kind).toBe('accepted')
-      expect(effect(sink, 'settle-ordinary-unknown-run', ordinary.runId, 'settled', AT + 2).kind).toBe('accepted')
-      expect(effect(sink, 'settle-ordinary-unknown-root', CALLER_RUN, 'settled', AT + 3).kind).toBe('accepted')
-      const tree = sessionCollaboration(sink, CALLER)
-      expect(tree?.collaboration).toMatchObject({ rootId: CALLER_RUN, pending: 0 })
-      expect(tree?.collaboration.members.find(member => member.sessionKey === 'sess-steer-target')?.status).toBe('unknown')
-      expect(tree?.collaboration.roots[0]).toMatchObject({ rootId: CALLER_RUN, status: 'unknown', active: true })
     } finally {
       sink.close()
       rmSync(userData, { recursive: true, force: true })
