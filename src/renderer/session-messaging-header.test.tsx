@@ -308,3 +308,98 @@ describe('协作看板', () => {
     expect(/redacted/i.test(html)).toBe(false)
   })
 })
+
+
+describe('协作线程列表、筛选、轮次与停止确认', () => {
+  const threads = [
+    {
+      threadId: 'thread-panel', rootId: 'root-1', parentThreadId: null, sessionKey: 'panel', parentKey: 'root-session',
+      title: '面板排查', provider: 'codex' as const, status: 'running' as const, at: 30, task: '第二轮修复',
+      target: { kind: 'conversation' as const, conversationId: 'panel' }, canStop: true,
+      taskId: 'task-panel', parentRunId: 'run-root', grantId: 'grant-1',
+      rounds: [
+        { runId: 'run-panel-1', status: 'completed' as const, at: 10, task: '第一轮排查' },
+        { runId: 'run-panel-2', status: 'running' as const, at: 30, task: '第二轮修复' }
+      ]
+    },
+    {
+      threadId: 'thread-done', rootId: 'root-1', parentThreadId: null, sessionKey: 'done', parentKey: 'root-session',
+      title: '合并 PR', provider: 'pi' as const, status: 'completed' as const, at: 20, task: '合并并核对',
+      target: { kind: 'conversation' as const, conversationId: 'done' }, canStop: false,
+      rounds: [{ runId: 'run-done-1', status: 'completed' as const, at: 20, task: '合并并核对' }]
+    }
+  ]
+  const loaded = {
+    ...controls,
+    current: 'root-session',
+    tree: {
+      rootId: 'root-1', pending: 1, roots: [], threads,
+      members: [
+        { rowId: 'root-session', parentRowId: null, sessionKey: 'root-session', parentKey: null, title: '主会话', provider: 'pi' as const,
+          status: 'running' as const, at: 1, task: '整理协作面板', target: { kind: 'conversation' as const, conversationId: 'root' } },
+        { rowId: 'thread-panel', parentRowId: 'root-session', sessionKey: 'panel', parentKey: 'root-session', title: '面板排查', provider: 'codex' as const,
+          status: 'running' as const, at: 30, task: '第二轮修复', target: { kind: 'conversation' as const, conversationId: 'panel' } },
+        { rowId: 'thread-done', parentRowId: 'root-session', sessionKey: 'done', parentKey: 'root-session', title: '合并 PR', provider: 'pi' as const,
+          status: 'completed' as const, at: 20, task: '合并并核对', target: { kind: 'conversation' as const, conversationId: 'done' } }
+      ]
+    }
+  }
+
+  it('shows all threads with filter counts, latest-round summary, and expandable history rounds', () => {
+    const html = renderToStaticMarkup(<CollaborationTree controls={loaded} initialRoundsOpen={['thread-panel']} />)
+    expect(html).toContain('面板排查')
+    expect(html).toContain('合并 PR')
+    expect(html).toContain('第二轮修复')
+    expect(html).toContain('续派 · 共 2 轮')
+    expect(html).toContain('当前 · 第 2 轮')
+    expect(html).toContain('历史 · 第 1 轮')
+    expect(html).toContain('第一轮排查')
+    expect(html).toContain('>全部<span class="collab-filter-count">2</span>')
+    expect(html).toContain('>进行中<span class="collab-filter-count">1</span>')
+    expect(html).toContain('>已结束<span class="collab-filter-count">1</span>')
+    expect(html).toContain('主会话')
+    expect(html).toContain('整理协作面板')
+  })
+
+  it('filters active and ended threads and shows an empty state with a route to ended work', () => {
+    const active = renderToStaticMarkup(<CollaborationTree controls={loaded} initialFilter="active" />)
+    expect(active).toContain('面板排查')
+    expect(active).not.toContain('<span>合并 PR</span>')
+    const ended = renderToStaticMarkup(<CollaborationTree controls={loaded} initialFilter="ended" />)
+    expect(ended).toContain('合并 PR')
+    expect(ended).not.toContain('<span>面板排查</span>')
+    const finishedOnly = {
+      ...loaded,
+      tree: { ...loaded.tree, pending: 0, threads: [threads[1]!] }
+    }
+    const empty = renderToStaticMarkup(<CollaborationTree controls={finishedOnly} initialFilter="active" />)
+    expect(empty).toContain('没有进行中的任务')
+    expect(empty).toContain('查看已结束任务')
+  })
+
+  it('opens a second confirmation before stopping only the current round target', () => {
+    const html = renderToStaticMarkup(<CollaborationTree controls={loaded} initialConfirmThreadIds={['thread-panel']} />)
+    expect(html).toContain('role="dialog"')
+    expect(html).toContain('停止这项任务的当前轮？')
+    expect(html).toContain('面板排查 · 第 2 轮')
+    expect(html).toContain('仅停止下列任务的当前轮。主会话和其他执行不受影响。')
+    expect(html).toContain('停止 1 项任务')
+    expect(html).not.toContain('run-panel-1')
+  })
+
+  it('does not duplicate a visible grandchild when its ended parent is filtered out', () => {
+    const nested = [
+      { ...threads[1]!, threadId: 'thread-parent', rootId: 'root-1', title: '已结束父线程', parentThreadId: null, sessionKey: 'parent',
+        rounds: [{ runId: 'run-parent', status: 'completed' as const, at: 5, task: '已结束父任务' }] },
+      { ...threads[0]!, threadId: 'thread-child', rootId: 'root-1', title: '运行中子线程', parentThreadId: 'thread-parent', sessionKey: 'child',
+        rounds: [{ runId: 'run-child', status: 'running' as const, at: 10, task: '运行中子任务' }] },
+      { ...threads[0]!, threadId: 'thread-grandchild', rootId: 'root-1', title: '运行中孙线程', parentThreadId: 'thread-child', sessionKey: 'grandchild',
+        rounds: [{ runId: 'run-grandchild', status: 'running' as const, at: 15, task: '运行中孙任务' }] }
+    ]
+    const nestedLoaded = { ...loaded, tree: { ...loaded.tree, pending: 2, threads: nested } }
+    const html = renderToStaticMarkup(<CollaborationTree controls={nestedLoaded} initialFilter="active" />)
+    expect(html).not.toContain('已结束父线程')
+    expect(html.match(/<strong>运行中孙线程<\/strong>/g)).toHaveLength(1)
+    expect(html).toContain('>进行中<span class="collab-filter-count">2</span>')
+  })
+})

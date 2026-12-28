@@ -74,7 +74,9 @@ export const sessionMessagingLocalOps: DaemonLocalOpGroup = (deps) => {
 
     'sessionMessaging:stopAll': (async (...args: unknown[]) => {
       const input = objectArg(args)
-      const result = admin().stopAll(string(input, 'sessionKey'), 'rootId' in input ? string(input, 'rootId') : undefined)
+      const result = admin().stopAll(string(input, 'sessionKey'),
+        'rootId' in input ? string(input, 'rootId') : undefined,
+        'runId' in input ? string(input, 'runId') : undefined)
       if (result.stopped || result.cancelledRunIds.length) deps.pumpOrchestration?.()
       return result
     }) as LocalOpHandler

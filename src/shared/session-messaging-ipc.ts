@@ -55,6 +55,37 @@ export interface CollaborationMember {
     | { kind: 'conversation'; conversationId: string }
     | { kind: 'native'; cwd: string; sessionId: string; externalSessionId?: string; profile?: string; runId?: string }
     | null
+  rounds?: readonly CollaborationRound[]
+}
+
+export interface CollaborationRound {
+  runId: string
+  status: CollaborationStatus
+  at: number
+  task: string | null
+  rootId?: string
+  canStop?: boolean
+}
+
+export interface CollaborationThread {
+  threadId: string
+  rootId: string
+  rootIds?: readonly string[]
+  parentThreadId: string | null
+  sessionKey: string
+  parentKey: string | null
+  title: string | null
+  provider: SessionProviderId
+  status: CollaborationStatus
+  at: number
+  task: string | null
+  target: CollaborationMember['target']
+  rounds: readonly CollaborationRound[]
+  canStop: boolean
+  stopRunId?: string | null
+  taskId?: string | null
+  parentRunId?: string | null
+  grantId?: string | null
 }
 
 export interface CollaborationRoot {
@@ -77,6 +108,7 @@ export interface SessionCollaboration {
   members: CollaborationMember[]
   pending: number
   roots: readonly CollaborationRoot[]
+  threads?: readonly CollaborationThread[]
 }
 
 export interface SessionMessageGrantsResult {

@@ -25,7 +25,7 @@ export interface SessionMessagingAdmin {
   decideGrant(input: SessionMessageGrantDecisionInput): SessionMessageGrantDecisionResult
   revoke(grantId: string): SessionMessageRevokeResult
   setEnabled(input: SessionMessageSetEnabledInput): Promise<SessionMessageSetEnabledResult>
-  stopAll(sessionKey: string, rootId?: string): SessionMessageStopAllResult
+  stopAll(sessionKey: string, rootId?: string, runId?: string): SessionMessageStopAllResult
 }
 
 export interface SessionMessagingAdminDeps {
@@ -186,19 +186,24 @@ export function createSessionMessagingAdmin(deps: SessionMessagingAdminDeps): Se
       }
     },
 
-    stopAll(sessionKey, rootId) {
+    stopAll(sessionKey, rootId, runId) {
       const sink = deps.authority()?.sink
       if (!sink) return { stopped: false, cancelledRunIds: [], reason: UNAVAILABLE }
       const at = now()
+      if (runId && !rootId) return { stopped: false, cancelledRunIds: [], reason: 'invalid_target' }
       if (rootId) {
         const tree = sessionCollaboration(sink, sessionKey, rootId)
         const cancelledRunIds: string[] = []
         if (!tree?.owned.length) return { stopped: false, cancelledRunIds, reason: 'invalid_target' }
-        for (const runId of tree.owned.reverse()) {
-          const result = sink.execute(command({ type: 'run.stop', commandId: 'collaboration:stop:' + runId, at,
-            payload: { runId, scope: 'collaboration_member' } }))
+        const targets = runId ? tree.stopTargets.filter(target => target === runId) : [...tree.stopTargets].reverse()
+        if (targets.length === 0 || (runId && !tree.stopTargets.includes(runId))) {
+          return { stopped: false, cancelledRunIds, reason: 'invalid_target' }
+        }
+        for (const target of targets) {
+          const result = sink.execute(command({ type: 'run.stop', commandId: 'collaboration:stop:' + target, at,
+            payload: { runId: target, scope: 'collaboration_member' } }))
           if (result.kind === 'rejected') return { stopped: false, cancelledRunIds, reason: result.reason }
-          cancelledRunIds.push(runId)
+          cancelledRunIds.push(target)
         }
         syncDelegationDeliveries(sink, { now: at })
         return { stopped: true, cancelledRunIds }

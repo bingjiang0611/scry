@@ -342,6 +342,10 @@ Agent 额度页和顶栏浮层的百分比、积分直接显示数值，不再�
 
 ## Agents 面板展示已结束协作根（2026-12-28）
 
-会话协作面板新增根切换列表：当前树之外，同时列出其他进行中的协作与最近 5 个已结束的协作（带最终状态）。有活跃任务时不再隐藏已完成的委派；默认仍优先展示活跃根，用户切换后钉住所选根，新活跃根进入「其他进行中的协作」。标题任务数继续只统计当前树未结束的受管任务，停止按钮只停止当前树，不会跨根停止。daemon 的 `SessionCollaboration` 用 `roots` 替换只含活跃根的 `activeRoots`，并会穿过同会话唤醒 run 继续遍历其新发起的委派；唤醒轮次与仍在停止中的子任务会让根保持活跃，且不增加任务数或触发重复停止。设计说明见 [collaboration-roots.md](collaboration-roots.md)。
+会话协作面板新增根切换列表：当前树之外，同时列出其他进行中的协作与全部已结束的协作（带最终状态，不截断）。有活跃任务时不再隐藏已完成的委派；默认仍优先展示活跃根，用户切换后钉住所选根，新活跃根进入「其他进行中的协作」。标题任务数继续只统计当前树未结束的受管任务，停止按钮只停止当前树，不会跨根停止。daemon 的 `SessionCollaboration` 用 `roots` 替换只含活跃根的 `activeRoots`，并会穿过同会话唤醒 run 继续遍历其新发起的委派；唤醒轮次与仍在停止中的子任务会让根保持活跃，且不增加任务数或触发重复停止。设计说明见 [collaboration-roots.md](collaboration-roots.md)。
 
 通过 `src/daemon/session-messaging.test.ts`、`src/renderer/session-messaging-header.test.tsx`、`collaboration-model.test.ts`、`SidebarProjects.collaboration.test.tsx`、类型检查和设计审计验证；真实 App 外观未单独截图验证。
+
+## 协作线程轮次、筛选与按轮停止（2026-12-28）
+
+协作面板把同一子会话的多次执行合并为一条线程，续派以最新一轮为主摘要，历史轮次可展开查看；一线程只出现一次，主会话信息独立展示。列表支持全部 / 进行中 / 已结束筛选，筛选计数、空状态和最近动态都来自同一批可见线程；已结束协作根不再截断为最近 5 个。停止入口改为面板内二次确认，打开时冻结目标 `rootId`/`runId` 且目标变化时禁用确认，只提交授权线程的最新轮次，daemon 仅接受对应协作树的受管目标；任务数与停止目标按唯一线程统计；顶部「停止协作」只覆盖当前选中树，单线程停止只覆盖该线程当前轮，确认框列出受影响线程与轮次，主会话、历史轮次和其他执行不受影响。用 `session-messaging.test.ts`、`collaboration-model.test.ts`、`session-messaging-header.test.tsx` 与设计审计验证。

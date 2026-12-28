@@ -41,6 +41,6 @@ export const sessionMessagingApi = {
   sessionMessagingSetEnabled: (input: SessionMessageSetEnabledInput): Promise<SessionMessageSetEnabledResult> =>
     ipcRenderer.invoke('sessionMessaging:setEnabled', input),
 
-  sessionMessagingStopAll: (sessionKey: string, rootId?: string): Promise<SessionMessageStopAllResult> =>
-    ipcRenderer.invoke('sessionMessaging:stopAll', { sessionKey, ...(rootId ? { rootId } : {}) })
+  sessionMessagingStopAll: (sessionKey: string, rootId?: string, runId?: string): Promise<SessionMessageStopAllResult> =>
+    ipcRenderer.invoke('sessionMessaging:stopAll', { sessionKey, ...(rootId ? { rootId } : {}), ...(runId ? { runId } : {}) })
 }

@@ -7,6 +7,13 @@ import { COLLABORATION_COPY as COPY } from '../constants/session-messaging-copy'
 import { useEventCallback } from './useEventCallback'
 import { withConversationDelegations } from '../collaboration-model'
 
+export type CollaborationOpenTarget = Pick<CollaborationMember, 'sessionKey' | 'provider' | 'title' | 'target'> & { rootId?: string }
+
+export interface CollaborationStopRequest {
+  rootId: string
+  runId?: string
+}
+
 type Navigation = Pick<AppShellProps, 'pickConversation' | 'runningRunIds'> & {
   conversations?: readonly ConversationSummary[]
   pickSession: AppShellProps['sidebarActions']['onPick']
@@ -22,6 +29,7 @@ export function useSessionCollaboration({ owner, runId, conversations = [], pick
   const key = owner ? `session:${owner}` : runId ? `run:${runId}` : undefined
   const [snapshot, setSnapshot] = useState<{ key: string; data: SessionMessageGrantsResult }>()
   const [failure, setFailure] = useState<{ key: string; message: string }>()
+  const [stopFailure, setStopFailure] = useState<{ key: string; message: string }>()
   const [refresh, setRefresh] = useState(0)
   const [stopping, setStopping] = useState(false)
   const [enabling, setEnabling] = useState(false)
@@ -105,11 +113,11 @@ export function useSessionCollaboration({ owner, runId, conversations = [], pick
     return () => { sequence++; generation.current++; unsubscribe?.(); off?.() }
   }, [key, owner, runId, refresh, narrow, reveal, hide, restore])
 
-  const open = async (member: CollaborationMember) => {
+  const open = async (member: CollaborationOpenTarget) => {
     if (!key || !tree || !member.target || member.sessionKey === current) return
     const token = ++generation.current
     const target = member.target
-    const pending = { target: member.sessionKey, rootId: tree.rootId }
+    const pending = { target: member.sessionKey, rootId: member.rootId ?? tree.rootId }
     try {
       if (target.kind === 'conversation') {
         const page = await window.scry.conversations.read(target.conversationId)
@@ -133,17 +141,24 @@ export function useSessionCollaboration({ owner, runId, conversations = [], pick
     setRequestedRoot({ key, rootId: nextRootId })
     setRefresh(n => n + 1)
   }
-  const stop = async () => {
-    if (!tree?.pending || !key || !current || stopping || selecting || (pin.current?.key === key && pin.current.rootId !== tree.rootId) ||
-        !window.confirm(COPY.confirm(tree.pending))) return
+  const stop = async (targets?: readonly CollaborationStopRequest[]) => {
+    if (!key || !current || !tree || stopping || selecting ||
+        (pin.current?.key === key && pin.current.rootId !== tree.rootId)) return
+    const requests = targets?.length ? targets : tree.pending ? [{ rootId: tree.rootId }] : []
+    if (requests.length === 0) return
     setStopping(true)
     try {
-      const result = await window.scry.sessionMessagingStopAll(current, tree.rootId)
-      if (!result.stopped) throw new Error(result.reason ?? COPY.stopFailed)
-      setRefresh(n => n + 1)
+      let stopError: string | null = null
+      for (const request of requests) {
+        const result = await window.scry.sessionMessagingStopAll(current, request.rootId, request.runId)
+        if (!result.stopped && !stopError) stopError = result.reason ?? COPY.stopFailed
+      }
+      if (stopError) setStopFailure({ key, message: stopError })
+      else setStopFailure(undefined)
     } catch (error) {
-      setFailure({ key, message: ipcErrorMessage(error) })
+      setStopFailure({ key, message: ipcErrorMessage(error) })
     } finally {
+      setRefresh(n => n + 1)
       setStopping(false)
     }
   }
@@ -161,7 +176,7 @@ export function useSessionCollaboration({ owner, runId, conversations = [], pick
     }
   }
   return { tree, current, open, selectRoot, selecting, stop, stopping, disabled, enable, enabling,
-    error: failure?.key === key ? failure?.message : undefined, showAgents }
+    error: failure?.key === key ? failure?.message : stopFailure?.key === key ? stopFailure?.message : undefined, showAgents }
 }
 
 export type CollaborationControls = ReturnType<typeof useSessionCollaboration>

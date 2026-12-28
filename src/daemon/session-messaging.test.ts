@@ -1213,4 +1213,170 @@ describe('collaboration tree selection and summaries', () => {
       rmSync(userData, { recursive: true, force: true })
     }
   })
+
+  it('keeps every historical root and thread discoverable instead of truncating to five', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = deps(sink)
+      expect(effect(sink, 'settle-history-seed', CALLER_RUN, 'settled', AT).kind).toBe('accepted')
+      for (let index = 0; index < 7; index += 1) {
+        const rootId = `run-history-${index}`
+        const target = `sess-history-${index}`
+        expect(exec(sink, 'run.submit', `submit-history-${index}`, {
+          runId: rootId, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w',
+          claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'default'
+        }).kind).toBe('accepted')
+        expect(exec(sink, 'session.create', `session-history-${index}`, {
+          sessionKey: target, provider: 'claude', profile: null, cwd: '/w'
+        }).kind).toBe('accepted')
+        const child = await sendSessionMessage(
+          { caller: caller({ runId: rootId }), request: { targetSessionKey: target, message: `历史任务 ${index}`, clientRequestId: `req-history-${index}` } }, base
+        )
+        expect(child).toMatchObject({ status: 'accepted' })
+        if (child.status !== 'accepted') return
+        expect(effect(sink, `dispatch-history-${index}`, child.runId, 'admitted_and_dispatched', AT + 10 + index).kind).toBe('accepted')
+        expect(effect(sink, `settle-history-${index}`, child.runId, 'settled', AT + 11 + index).kind).toBe('accepted')
+        expect(effect(sink, `settle-history-root-${index}`, rootId, 'settled', AT + 12 + index).kind).toBe('accepted')
+      }
+      const tree = sessionCollaboration(sink, CALLER)
+      const roots = tree?.collaboration.roots ?? []
+      const threads = tree?.collaboration.threads ?? []
+      expect(roots).toHaveLength(7)
+      expect(roots.map(root => root.rootId)).toContain('run-history-0')
+      expect(roots.every(root => !root.active)).toBe(true)
+      expect(threads).toHaveLength(7)
+      expect(new Set(threads.map(thread => thread.threadId)).size).toBe(7)
+      expect(threads.map(thread => thread.sessionKey)).toEqual(expect.arrayContaining(
+        Array.from({ length: 7 }, (_, index) => `sess-history-${index}`)
+      ))
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('groups continuations as rounds of one thread and stops only the current target round', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = deps(sink)
+      const first = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '第一轮', clientRequestId: 'req-round-first' } }, base
+      )
+      const second = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '第二轮', clientRequestId: 'req-round-second' } }, base
+      )
+      expect(first).toMatchObject({ status: 'accepted' })
+      expect(second).toMatchObject({ status: 'accepted' })
+      if (first.status !== 'accepted' || second.status !== 'accepted') return
+      const tree = sessionCollaboration(sink, CALLER)
+      const threads = tree?.collaboration.threads ?? []
+      expect(tree?.collaboration.pending).toBe(1)
+      expect(threads).toHaveLength(1)
+      const thread = threads[0]!
+      expect(thread.rounds.map(round => round.runId)).toEqual([first.runId, second.runId])
+      expect(thread.rounds.map(round => round.task)).toEqual(['第一轮', '第二轮'])
+      expect(thread.task).toBe('第二轮')
+      expect(thread.taskId).toBe(first.runId)
+      expect(thread.status).toBe('queued')
+      expect(thread.canStop).toBe(true)
+      const admin = createSessionMessagingAdmin({ authority: () => ({ sink, prepareTrustGate: () => {} }), now: () => AT })
+      expect(admin.stopAll(CALLER, undefined, second.runId)).toMatchObject({ stopped: false, reason: 'invalid_target' })
+      expect(sink.getRun(second.runId)?.stopState).toBeNull()
+      expect(admin.stopAll(CALLER, CALLER_RUN, first.runId)).toMatchObject({ stopped: false, reason: 'invalid_target' })
+      expect(admin.stopAll(CALLER, CALLER_RUN)).toMatchObject({ stopped: true, cancelledRunIds: [second.runId] })
+      expect(sink.getRun(first.runId)?.stopState).toBeNull()
+      expect(sink.getRun(second.runId)?.stopState).toBe('requested')
+      const afterFirstStop = sessionCollaboration(sink, CALLER)
+      const remaining = afterFirstStop?.collaboration.threads?.[0]
+      expect(afterFirstStop?.collaboration.pending).toBe(0)
+      expect(remaining).toMatchObject({ canStop: false, stopRunId: null })
+      expect(admin.stopAll(CALLER, CALLER_RUN)).toMatchObject({ stopped: false, reason: 'invalid_target' })
+      expect(sink.getRun(first.runId)?.stopState).toBeNull()
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps grant-bearing managed descendants under the original root and stop scope', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = deps(sink)
+      expect(exec(sink, 'session.create', 'session-deep-child', {
+        sessionKey: 'sess-deep', provider: 'claude', profile: null, cwd: '/w'
+      }).kind).toBe('accepted')
+      const toTarget = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '来自原根的任务', clientRequestId: 'req-original-root' } }, base
+      )
+      expect(toTarget).toMatchObject({ status: 'accepted' })
+      if (toTarget.status !== 'accepted') return
+      expect(managedTask(sink, 'session-delegation:deep-grant', toTarget.runId, 'run-deep-grant', 'sess-deep').kind).toBe('accepted')
+      const fromChild = sessionCollaboration(sink, 'sess-deep')
+      expect(fromChild?.collaboration.rootId).toBe(CALLER_RUN)
+      expect(fromChild?.collaboration.pending).toBe(2)
+      expect(fromChild?.collaboration.members.map(member => member.sessionKey)).toEqual(expect.arrayContaining([
+        CALLER, TARGET, 'sess-deep'
+      ]))
+      const threads = fromChild?.collaboration.threads ?? []
+      expect(threads.map(thread => thread.sessionKey)).toEqual(expect.arrayContaining([TARGET, 'sess-deep']))
+      const admin = createSessionMessagingAdmin({ authority: () => ({ sink, prepareTrustGate: () => {} }), now: () => AT })
+      expect(admin.stopAll(CALLER, CALLER_RUN, 'run-deep-grant')).toMatchObject({
+        stopped: true, cancelledRunIds: ['run-deep-grant']
+      })
+      expect(sink.getRun(toTarget.runId)?.stopState).toBeNull()
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps per-root stop ownership when a thread is continued under another root in the same session', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = deps(sink)
+      const first = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '旧根进行中', clientRequestId: 'req-cross-root-1' } }, base
+      )
+      expect(first).toMatchObject({ status: 'accepted' })
+      if (first.status !== 'accepted') return
+      expect(effect(sink, 'settle-cross-root-first-root', CALLER_RUN, 'settled', AT + 1).kind).toBe('accepted')
+      const secondRoot = 'run-root-two-continuation'
+      expect(exec(sink, 'run.submit', 'submit-root-two-continuation', {
+        runId: secondRoot, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w',
+        claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'default'
+      }).kind).toBe('accepted')
+      const second = await sendSessionMessage(
+        { caller: caller({ runId: secondRoot }), request: { targetSessionKey: TARGET, message: '新根已完成', clientRequestId: 'req-cross-root-2' } }, base
+      )
+      expect(second).toMatchObject({ status: 'accepted' })
+      if (second.status !== 'accepted') return
+      expect(effect(sink, 'dispatch-cross-root-second', second.runId, 'admitted_and_dispatched', AT + 2).kind).toBe('accepted')
+      expect(effect(sink, 'settle-cross-root-second', second.runId, 'settled', AT + 3).kind).toBe('accepted')
+      expect(effect(sink, 'settle-cross-root-root', secondRoot, 'settled', AT + 4).kind).toBe('accepted')
+      const pinned = sessionCollaboration(sink, CALLER, CALLER_RUN)
+      expect(pinned?.collaboration).toMatchObject({ rootId: CALLER_RUN, pending: 1 })
+      const threads = pinned?.collaboration.threads ?? []
+      expect(threads).toHaveLength(1)
+      const thread = threads[0]!
+      expect(thread.rootIds).toEqual(expect.arrayContaining([CALLER_RUN, secondRoot]))
+      expect(thread.rounds.find(round => round.runId === first.runId)).toMatchObject({
+        rootId: CALLER_RUN, canStop: true
+      })
+      expect(thread.rounds.find(round => round.runId === second.runId)).toMatchObject({
+        rootId: secondRoot, canStop: false
+      })
+      expect(thread).toMatchObject({ canStop: false, stopRunId: null })
+      const admin = createSessionMessagingAdmin({ authority: () => ({ sink, prepareTrustGate: () => {} }), now: () => AT })
+      expect(admin.stopAll(CALLER, CALLER_RUN, first.runId)).toMatchObject({
+        stopped: true, cancelledRunIds: [first.runId]
+      })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
 })

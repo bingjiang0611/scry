@@ -2,7 +2,16 @@ import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import { isTerminalRunLifecycle, TERMINAL_LIFECYCLE_SQL } from '../host-runtime/orchestration/run-transitions'
 import type { RunProjectionRow, SessionProjectionRow } from '../host-runtime/orchestration/types'
 import { isSessionProviderId } from '../main/app-store'
-import { COLLABORATION_STATUS_PRIORITY, isCollaborationRootActive, type CollaborationMember, type CollaborationRoot, type CollaborationStatus, type SessionCollaboration } from '../shared/session-messaging-ipc'
+import {
+  COLLABORATION_STATUS_PRIORITY,
+  isCollaborationRootActive,
+  type CollaborationMember,
+  type CollaborationRoot,
+  type CollaborationRound,
+  type CollaborationStatus,
+  type CollaborationThread,
+  type SessionCollaboration
+} from '../shared/session-messaging-ipc'
 import { projectAppSession } from './orchestration-catalog-access'
 
 interface Send {
@@ -13,14 +22,28 @@ interface Send {
   transparent: number
 }
 
+interface InternalRound extends CollaborationRound {
+  seq: number
+}
+
+interface RoundLineage {
+  runId: string
+  parentRunId: string | null
+  grantId: string | null
+}
+
 interface Tree {
   collaboration: SessionCollaboration
   owned: string[]
+  stopTargets: string[]
+  threads: CollaborationThread[]
+  threadRounds: Map<string, InternalRound[]>
+  threadLatestSeq: Map<string, number>
   finishedAt: number
   live: boolean
 }
 
-export const FINISHED_ROOT_LIMIT = 5
+const TERMINAL_COLLABORATION_STATUS: ReadonlySet<CollaborationStatus> = new Set(['completed', 'failed', 'stopped'])
 
 function rootStatus(members: CollaborationMember[]): CollaborationStatus {
   const statuses = new Set(members.map((member) => member.status))
@@ -57,6 +80,62 @@ function destination(session: SessionProjectionRow, run: RunProjectionRow): Coll
     profile: native.agentProfileId, runId: native.runId }
 }
 
+function roundWithoutSeq(round: InternalRound): CollaborationRound {
+  return {
+    runId: round.runId,
+    status: round.status,
+    at: round.at,
+    task: round.task,
+    ...(round.rootId ? { rootId: round.rootId } : {}),
+    ...(round.canStop !== undefined ? { canStop: round.canStop } : {})
+  }
+}
+
+function mergeRounds(target: Map<string, InternalRound>, rounds: readonly InternalRound[]): void {
+  for (const round of rounds) {
+    const current = target.get(round.runId)
+    if (!current || round.seq >= current.seq) target.set(round.runId, round)
+  }
+}
+
+function aggregateThreads(records: { tree: Tree }[]): CollaborationThread[] {
+  const aggregated = new Map<string, { thread: CollaborationThread; rounds: Map<string, InternalRound>; latestSeq: number }>()
+  for (const { tree } of records) {
+    for (const thread of tree.threads) {
+      const rawRounds = tree.threadRounds.get(thread.threadId) ?? []
+      const latestSeq = tree.threadLatestSeq.get(thread.threadId) ?? 0
+      const existing = aggregated.get(thread.threadId)
+      if (!existing) {
+        const rounds = new Map<string, InternalRound>()
+        mergeRounds(rounds, rawRounds)
+        aggregated.set(thread.threadId, { thread, rounds, latestSeq })
+        continue
+      }
+      mergeRounds(existing.rounds, rawRounds)
+      if (latestSeq >= existing.latestSeq) {
+        existing.thread = { ...thread, rounds: [] }
+        existing.latestSeq = latestSeq
+      }
+    }
+  }
+  return [...aggregated.values()].map(({ thread, rounds }) => {
+    const ordered = [...rounds.values()].sort((left, right) => left.seq - right.seq)
+    const latestRound = ordered.at(-1)
+    const rootIds = [...new Set([
+      ...(thread.rootIds ?? [thread.rootId]),
+      ...ordered.flatMap(round => round.rootId ? [round.rootId] : [])
+    ])]
+    return {
+      ...thread,
+      rootId: latestRound?.rootId ?? thread.rootId,
+      rootIds,
+      rounds: ordered.map(roundWithoutSeq),
+      canStop: latestRound?.canStop === true,
+      stopRunId: latestRound?.canStop === true ? latestRound.runId : null
+    }
+  })
+}
+
 // A grant alone is not collaboration. A steer connects two sessions but never transfers ownership of the live run.
 export function sessionCollaboration(sink: EventSink, sessionKey: string, rootId?: string) {
   const db = sink.handle.db
@@ -88,6 +167,8 @@ export function sessionCollaboration(sink: EventSink, sessionKey: string, rootId
     const ranks = new Map<string, number>()
     const sequences = new Map<string, number>()
     const continuations = new Map<string, { status: CollaborationStatus; seq: number; target: CollaborationMember['target']; at: number }>()
+    const roundsByRow = new Map<string, InternalRound[]>()
+    const lineageByRun = new Map<string, RoundLineage>()
     const owned: string[] = []
     const visited = new Set<string>()
     let finishedAt = 0
@@ -119,6 +200,15 @@ export function sessionCollaboration(sink: EventSink, sessionKey: string, rootId
           members.set(rowId, member)
           ranks.set(rowId, rank)
           sequences.set(rowId, seq)
+        }
+        if (!delivery) {
+          const round: InternalRound = { runId: run.runId, status: memberStatus, at: member.at, task: member.task, seq }
+          const rounds = roundsByRow.get(rowId) ?? []
+          const index = rounds.findIndex(candidate => candidate.runId === run.runId)
+          if (index >= 0) rounds[index] = round
+          else rounds.push(round)
+          roundsByRow.set(rowId, rounds)
+          lineageByRun.set(run.runId, { runId: run.runId, parentRunId: run.parentRunId, grantId: run.grantId ?? null })
         }
       } else {
         const continuationStatus: CollaborationStatus = delivery === 'unknown' ? 'unknown' : status(run)
@@ -162,8 +252,82 @@ export function sessionCollaboration(sink: EventSink, sessionKey: string, rootId
       }
     }
     if (members.size < 2 || ![...members.values()].some(member => member.sessionKey === sessionKey)) return undefined
-    const collaboration: SessionCollaboration = { rootId: root.runId, members: [...members.values()], pending: owned.length, roots: [] }
-    return { collaboration, owned, finishedAt: finishedAt || root.settledAt || fallbackAt || 0, live }
+    const memberList = [...members.values()]
+    const rootMember = memberList.find(member => member.parentKey === null) ?? memberList[0]!
+    const rootRowId = rootMember.rowId ?? rootMember.sessionKey
+    const ownedSet = new Set(owned)
+    const threads: CollaborationThread[] = []
+    const threadRounds = new Map<string, InternalRound[]>()
+    const threadLatestSeq = new Map<string, number>()
+    for (const member of memberList) {
+      const threadId = member.rowId ?? member.sessionKey
+      if (threadId === rootRowId) continue
+      const rawRounds = (roundsByRow.get(threadId) ?? []).slice().sort((left, right) => left.seq - right.seq)
+      for (const round of rawRounds) {
+        round.rootId = root.runId
+        round.canStop = ownedSet.has(round.runId) && !TERMINAL_COLLABORATION_STATUS.has(round.status) && round.status !== 'stopping'
+      }
+      const latest = rawRounds.at(-1)
+      const latestSeq = latest?.seq ?? sequences.get(threadId) ?? 0
+      const latestStatus = latest?.status ?? member.status
+      const latestAt = latest?.at ?? member.at
+      const latestTask = latest ? latest.task : member.task
+      const lineage = rawRounds[0] ? lineageByRun.get(rawRounds[0].runId) : undefined
+      const active = rawRounds.length > 0
+        ? rawRounds.some(round => !TERMINAL_COLLABORATION_STATUS.has(round.status))
+        : !TERMINAL_COLLABORATION_STATUS.has(latestStatus)
+      const stopRunId = latest && ownedSet.has(latest.runId) && active && latestStatus !== 'stopping'
+        ? roundWithoutSeq(latest).canStop ? latest.runId : undefined
+        : undefined
+      const thread: CollaborationThread = {
+        threadId,
+        rootId: root.runId,
+        rootIds: [root.runId],
+        parentThreadId: member.parentRowId && member.parentRowId !== rootRowId ? member.parentRowId : null,
+        sessionKey: member.sessionKey,
+        parentKey: member.parentKey,
+        title: member.title,
+        provider: member.provider,
+        status: latestStatus,
+        at: latestAt,
+        task: latestTask,
+        target: member.target,
+        rounds: rawRounds.map(roundWithoutSeq),
+        canStop: Boolean(stopRunId),
+        stopRunId: stopRunId ?? null,
+        taskId: lineage?.runId ?? latest?.runId ?? null,
+        parentRunId: lineage?.parentRunId ?? null,
+        grantId: lineage?.grantId ?? null
+      }
+      threads.push(thread)
+      threadRounds.set(threadId, rawRounds)
+      threadLatestSeq.set(threadId, latestSeq)
+      if (rawRounds.length > 0) {
+        members.set(threadId, { ...member, rounds: rawRounds.map(roundWithoutSeq) })
+      }
+    }
+    const stopTargets: string[] = []
+    for (const thread of threads) {
+      if (!thread.canStop || !thread.stopRunId) continue
+      if (!stopTargets.includes(thread.stopRunId)) stopTargets.push(thread.stopRunId)
+    }
+    const collaboration: SessionCollaboration = {
+      rootId: root.runId,
+      members: [...members.values()],
+      pending: stopTargets.length,
+      roots: [],
+      threads
+    }
+    return {
+      collaboration,
+      owned,
+      stopTargets,
+      threads,
+      threadRounds,
+      threadLatestSeq,
+      finishedAt: finishedAt || root.settledAt || fallbackAt || 0,
+      live
+    }
   }
   const candidates = db.prepare(`
     SELECT caller AS runId, MAX(seq) AS seq, MAX(at) AS at FROM (
@@ -226,7 +390,7 @@ export function sessionCollaboration(sink: EventSink, sessionKey: string, rootId
   for (const entry of entries) {
     const tree = treeFor(entry)
     if (!tree) continue
-    const pending = tree.owned.length
+    const pending = tree.collaboration.pending
     const status = rootStatus(tree.collaboration.members)
     const active = isCollaborationRootActive({ pending, status }) ||
       activeRootIds.has(tree.collaboration.rootId) ||
@@ -239,12 +403,9 @@ export function sessionCollaboration(sink: EventSink, sessionKey: string, rootId
       status,
       active
     }
-    records.push({
-      entry, tree, summary,
-      active,
-      pinned: entry.root.runId === rootId
-    })
+    records.push({ entry, tree, summary, active, pinned: entry.root.runId === rootId })
   }
+  const allThreads = aggregateThreads(records)
   const activeRecords = records.filter(record => record.active)
   const finishedRecords = records.filter(record => !record.active).sort((left, right) =>
     right.tree.finishedAt - left.tree.finishedAt || right.entry.root.intentSeq - left.entry.root.intentSeq)
@@ -253,18 +414,13 @@ export function sessionCollaboration(sink: EventSink, sessionKey: string, rootId
   const selectedActive = activeRecords.find(record => !record.pinned && record.summary.pending === 0)
   const selectedFinished = finishedRecords.find(record => !record.pinned)
   const selectedRecord = pinnedRecord ?? selectedPending ?? selectedActive ?? selectedFinished
-  const selectedFinishedRecords = [
-    ...finishedRecords.filter(record => record !== selectedRecord).slice(0, FINISHED_ROOT_LIMIT),
-    ...(selectedRecord && !selectedRecord.active ? [selectedRecord] : [])
-  ].sort((left, right) =>
-    right.tree.finishedAt - left.tree.finishedAt || right.entry.root.intentSeq - left.entry.root.intentSeq)
   const roots: CollaborationRoot[] = [
     ...activeRecords.map(record => record.summary),
-    ...selectedFinishedRecords.map(record => record.summary)
+    ...finishedRecords.map(record => record.summary)
   ]
   const withRoots = (tree: Tree): Tree => ({
     ...tree,
-    collaboration: { ...tree.collaboration, roots }
+    collaboration: { ...tree.collaboration, roots, threads: allThreads }
   })
   if (rootId) return pinnedRecord ? withRoots(pinnedRecord.tree) : undefined
   return selectedRecord ? withRoots(selectedRecord.tree) : undefined

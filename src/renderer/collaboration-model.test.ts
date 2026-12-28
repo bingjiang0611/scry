@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { CollaborationMember, SessionCollaboration } from '@shared/session-messaging-ipc'
+import type { CollaborationMember, CollaborationThread, SessionCollaboration } from '@shared/session-messaging-ipc'
 import {
   collaborationCollaboratorCount,
   collaborationCollaborators,
@@ -7,9 +7,17 @@ import {
   collaborationDelegation,
   collaborationMemberView,
   collaborationRootTask,
+  collaborationStopTargets,
   collaborationStatusLabel,
   collaborationStatusPriority,
   collaborationTask,
+  collaborationThreadActive,
+  collaborationThreadCounts,
+  collaborationThreadCurrentRound,
+  collaborationThreadRootIds,
+  collaborationThreads,
+  collaborationThreadStatus,
+  collaborationThreadStopTarget,
   collaborationTitle,
   withConversationDelegations
 } from './collaboration-model'
@@ -256,5 +264,97 @@ describe('sidebar collaboration matching and folding', () => {
     expect(groups).toHaveLength(1)
     expect(groups[0]!.root.value).toBe('root')
     expect(groups[0]!.children.map(row => [row.value, row.depth])).toEqual([['child', 1]])
+  })
+
+  it('merges per-thread rounds, uses the latest round as primary, and drops only ended statuses from active', () => {
+    const thread = (id: string, status: CollaborationThread['status'], rounds: CollaborationThread['rounds'], canStop = false): CollaborationThread => ({
+      threadId: id, rootId: `root-${id}`, parentThreadId: null, sessionKey: id, parentKey: null,
+      title: id, provider: 'codex', status, at: 1, task: rounds.at(-1)?.task ?? null, target: null,
+      rounds, canStop
+    })
+    const first = thread('one', 'completed', [{ runId: 'run-1', status: 'completed', at: 1, task: '第一轮' }])
+    const continued = {
+      ...thread('one', 'running', [
+        { runId: 'run-1', status: 'completed', at: 1, task: '第一轮' },
+        { runId: 'run-2', status: 'running', at: 5, task: '第二轮' }
+      ], true),
+      stopRunId: 'run-2'
+    }
+    const tree: SessionCollaboration = {
+      rootId: 'root-one', pending: 1, roots: [], members: [], threads: [first, continued, thread('two', 'failed', [
+        { runId: 'run-3', status: 'failed', at: 3, task: '失败轮' }
+      ])]
+    }
+    const threads = collaborationThreads(tree)
+    expect(threads.map(item => item.threadId)).toEqual(['one', 'two'])
+    expect(collaborationThreadCurrentRound(threads[0]!).runId).toBe('run-2')
+    expect(threads[0]!.rounds).toHaveLength(2)
+    expect(collaborationThreadActive(threads[0]!)).toBe(true)
+    expect(collaborationThreadActive(threads[1]!)).toBe(false)
+    expect(collaborationThreadCounts(threads)).toEqual({ all: 2, active: 1, ended: 1 })
+    const missingStopRun = {
+      ...thread('four', 'stopped', [
+        { runId: 'run-4', status: 'queued', at: 4, task: '仍在运行' },
+        { runId: 'run-5', status: 'stopped', at: 6, task: '已停止' }
+      ], true),
+      stopRunId: 'run-4'
+    }
+    expect(collaborationThreadActive(missingStopRun)).toBe(false)
+    expect(collaborationThreadStopTarget(missingStopRun)).toBeUndefined()
+    expect(collaborationStopTargets([missingStopRun], undefined, 'root-four')).toEqual([{ rootId: 'root-four', runId: 'run-4' }])
+    const crossRoot: CollaborationThread = {
+      ...thread('five', 'completed', [
+        { runId: 'run-6', status: 'queued', at: 1, task: '旧根进行中', rootId: 'root-old', canStop: true },
+        { runId: 'run-7', status: 'completed', at: 5, task: '新根已完成', rootId: 'root-new', canStop: false }
+      ], true),
+      rootId: 'root-new', rootIds: ['root-old', 'root-new'], stopRunId: 'run-6'
+    }
+    expect(collaborationThreadRootIds(crossRoot)).toEqual(['root-old', 'root-new'])
+    expect(collaborationThreadStopTarget(crossRoot)).toBeUndefined()
+    const endedCurrentWithActiveHistory: CollaborationThread = {
+      ...thread('seven', 'stopped', [
+        { runId: 'run-10', status: 'queued', at: 1, task: '历史仍运行', rootId: 'root-same' },
+        { runId: 'run-11', status: 'stopped', at: 5, task: '当前已停止', rootId: 'root-same' }
+      ], false),
+      stopRunId: null
+    }
+    expect(collaborationThreadStatus(endedCurrentWithActiveHistory)).toBe('stopped')
+    expect(collaborationThreadActive(endedCurrentWithActiveHistory)).toBe(false)
+    expect(collaborationThreadCounts([endedCurrentWithActiveHistory])).toEqual({ all: 1, active: 0, ended: 1 })
+    expect(collaborationThreadStopTarget(crossRoot, 'root-old')).toEqual({ rootId: 'root-old', runId: 'run-6' })
+    expect(collaborationThreadStopTarget(crossRoot, 'root-new')).toBeUndefined()
+    const olderActiveInSameRoot: CollaborationThread = {
+      ...thread('six', 'stopping', [
+        { runId: 'run-8', status: 'queued', at: 1, task: '旧轮进行中', rootId: 'root-same', canStop: true },
+        { runId: 'run-9', status: 'stopping', at: 5, task: '当前轮停止中', rootId: 'root-same', canStop: false }
+      ], false),
+      stopRunId: null
+    }
+    expect(collaborationThreadStopTarget(olderActiveInSameRoot, 'root-same')).toBeUndefined()
+    expect(collaborationStopTargets([olderActiveInSameRoot], undefined, 'root-same')).toEqual([])
+  })
+
+  it('targets only the authorized current round of the requested threads', () => {
+    const thread = (id: string, rootId: string, canStop: boolean, runId: string): CollaborationThread => ({
+      threadId: id, rootId, parentThreadId: null, sessionKey: id, parentKey: null,
+      title: id, provider: 'codex', status: 'running', at: 5, task: '当前轮', target: null,
+      rounds: [
+        { runId: `old-${runId}`, status: 'completed', at: 1, task: '上一轮' },
+        { runId, status: 'running', at: 5, task: '当前轮' }
+      ],
+      canStop
+    })
+    const threads = [
+      thread('one', 'root-one', true, 'run-current-one'),
+      thread('two', 'root-two', true, 'run-current-two'),
+      thread('three', 'root-three', false, 'run-current-three')
+    ]
+    expect(collaborationStopTargets(threads)).toEqual([
+      { rootId: 'root-one', runId: 'run-current-one' },
+      { rootId: 'root-two', runId: 'run-current-two' }
+    ])
+    expect(collaborationStopTargets(threads, new Set(['two']))).toEqual([
+      { rootId: 'root-two', runId: 'run-current-two' }
+    ])
   })
 })
