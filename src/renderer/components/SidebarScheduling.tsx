@@ -9,6 +9,7 @@ import { useProjectChatTasks } from '../hooks/useProjectChatTasks'
 import { projectTaskDetail, projectTaskNeedsAttention, projectTaskOpenable, projectTaskStatus, projectTaskTitle } from '../project-chat-task'
 import { Disclosure } from './Disclosure'
 import { ProjectHeading } from './ProjectHeading'
+import { Button } from './primitives/Button'
 import { Icon } from './primitives/Icon'
 import type { ActiveRemoteLocation, RemoteProjectGroup } from './SidebarRemoteProjects'
 
@@ -302,13 +303,13 @@ export function SidebarScheduling({
   if (hosts.length === 0) {
     return <div className="sb-sched-empty-state" role="status">
       <p>{q ? copy.emptySearch(q) : copy.emptyProjects}</p>
-      {q && onClearSearch && <button type="button" className="btn btn-sm" onClick={onClearSearch}>{copy.clearSearch}</button>}
+      {q && onClearSearch && <Button size="sm" onClick={onClearSearch}>{copy.clearSearch}</Button>}
     </div>
   }
   return <>
     {noSearchResult && <div className="sb-sched-empty-state" role="status">
       <p>{copy.emptySearch(q)}</p>
-      {onClearSearch && <button type="button" className="btn btn-sm" onClick={onClearSearch}>{copy.clearSearch}</button>}
+      {onClearSearch && <Button size="sm" onClick={onClearSearch}>{copy.clearSearch}</Button>}
     </div>}
     {hosts.map(host => {
       const hostOpen = Boolean(q) || !collapsedHosts.has(host.key)
