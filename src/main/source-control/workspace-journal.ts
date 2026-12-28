@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path'
 import type { PreparedWorkspace, WorkspaceStartStatus } from '../../shared/workspace-selection'
+import { parseWorkspaceDependencyResult, workspaceOperationIdPattern } from '../../shared/workspace-selection-input'
 
 export interface WorkspacePlan {
   cwd: string
@@ -7,10 +8,13 @@ export interface WorkspacePlan {
   branchRef: string | null
   worktreeId: string
   write: 'none' | 'switch' | 'create'
+  snapshotId?: string
 }
 
 export interface WorkspaceJournal {
   phase: WorkspaceStartStatus['phase']
+  cancelled?: true
+  creationPending?: true
   plan: WorkspacePlan
   prepared?: PreparedWorkspace
   launch?: { commandId: string; requestHash: string; runId: string }
@@ -24,6 +28,12 @@ export function assertWorkspaceJournal(value: unknown): asserts value is Workspa
   if (!['planned', 'git_requested', 'prepared', 'start_requested', 'registered'].includes(journal.phase ?? '') ||
     !plan || typeof plan.cwd !== 'string' || !isAbsolute(plan.cwd) || plan.cwd.includes('\0') ||
     !['none', 'switch', 'create'].includes(plan.write) ||
+    (journal.creationPending !== undefined && (journal.creationPending !== true || journal.phase !== 'git_requested' ||
+      plan.write !== 'create' || journal.cancelled || journal.prepared || journal.launch)) ||
+    (journal.cancelled !== undefined && (journal.cancelled !== true || journal.phase !== 'git_requested' ||
+      plan.write !== 'create' || journal.prepared || journal.launch)) ||
+    (plan.snapshotId !== undefined && (plan.write !== 'create' || typeof plan.snapshotId !== 'string' ||
+      !workspaceOperationIdPattern.test(plan.snapshotId))) ||
     (plan.write !== 'none' && (!plan.head || !plan.branchRef)) ||
     !/^[a-f0-9]{24}$/.test(plan.worktreeId) ||
     !(plan.head === null || typeof plan.head === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(plan.head)) ||
@@ -33,6 +43,7 @@ export function assertWorkspaceJournal(value: unknown): asserts value is Workspa
     const target = journal.prepared
     if (!target || target.cwd !== plan.cwd || target.head !== plan.head ||
       target.branchRef !== plan.branchRef || target.worktreeId !== plan.worktreeId ||
+      (target.dependencies !== undefined && (plan.write !== 'create' || !parseWorkspaceDependencyResult(target.dependencies))) ||
       !/^[a-f0-9]{64}$/.test(target.repositoryId) || typeof target.operationId !== 'string')
       throw new Error('工作区目标日志不完整')
   }

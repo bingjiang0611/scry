@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto'
-import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { lstat, mkdtemp, realpath, rm, rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { WorkspaceBranchRef, WorkspaceCheckoutProgress } from '../../shared/workspace-selection'
 import { readConfig, readOnly, type GitIdentity, type ScGit } from './git'
 import { scMessage } from './process'
 import { readWorktreeChoices } from './workspace-choices'
+
+export async function hasHiddenIndexEntries(git: ScGit, root: string): Promise<boolean> {
+  return /(?:^|\0)[a-zS] /.test(await git.run(root, ['ls-files', '-v', '-z']))
+}
 
 /** Refs from the picker are frozen names + object identities, not revision expressions. */
 export async function resolveWorkspaceRef(git: ScGit, identity: GitIdentity, ref: WorkspaceBranchRef): Promise<string> {
@@ -45,13 +49,11 @@ export async function assertWorkspaceCheckoutSafe(git: ScGit, identity: GitIdent
       ...readConfig, ...readOnly, 'check-attr', '--cached', '-z', '--stdin', 'filter'
     ], identity.root, { gitIndexFile, input: names + '\0' })
     const fields = attributes.split('\0')
+    if (fields.length !== rows.length * 3 + 1) throw new Error('无法完整核对目标分支的 Git filter')
     const drivers = new Set<string>()
-    for (let index = 2; index < fields.length; index += 3) {
-      const driver = fields[index]
-      if (driver === 'unspecified' || driver === 'unset' || driver === 'set') continue
-      drivers.add(driver)
-    }
-    if (drivers.size === 0) return
+    // check-attr reports explicit filter names and built-in states identically.
+    // Even "unset" or "unspecified" can be the name of an executable driver.
+    for (let index = 2; index < fields.length; index += 3) drivers.add(fields[index])
     const config = new Map((await git.run(identity.root, ['config', '--null', '--list', '--includes']))
       .split('\0').filter(Boolean).map(row => {
         const separator = row.indexOf('\n')
@@ -115,9 +117,8 @@ export async function createWorkspaceWorktree(
   git: ScGit, identity: GitIdentity, path: string, branch: string, head: string,
   options: CreateWorkspaceWorktreeOptions = {}
 ): Promise<void> {
-  // Single `git worktree add` with `GIT_PROGRESS_DELAY=0` keeps worktree metadata and
-  // checkout atomic (no half-created `--no-checkout` crash window) while emitting both
-  // `Preparing worktree (...)` and real `Updating files: XX% (n/m)` lines on stderr.
+  // "Preparing worktree" can precede even branch creation. Only checkout
+  // progress or a successful exit confirms that Git prepared the metadata.
   let metadataReady = false
   let stderrCarry = ''
   const markMetadataReady = (): void => {
@@ -139,8 +140,6 @@ export async function createWorkspaceWorktree(
       if (parsed) {
         markMetadataReady()
         options.onCheckoutProgress?.(parsed)
-      } else if (/Preparing worktree/i.test(complete) || /Preparing worktree/i.test(chunk)) {
-        markMetadataReady()
       }
       forwardSanitizedStderrLines(complete, options.onDetail)
     }
@@ -165,38 +164,93 @@ export function cancelledBranchLockPath(commonDir: string, branchRef: string): s
   return lockPath
 }
 
+async function deleteUnusedBranch(git: ScGit, identity: GitIdentity, branch: string, head: string, current: string) {
+  // Lock our own HEAD and compare the branch under Git's ref lock. Recheck all
+  // other checkouts *after* prepare, not just before starting the subprocess.
+  await git.run(identity.root, ['check-ref-format', branch])
+  await git.process.run('git', [...readConfig, ...readOnly, 'update-ref', '--stdin', '-z'], identity.root, {
+    timeout: 30_000, maxBytes: 128,
+    input: ['start', 'verify HEAD', current, 'option no-deref', 'delete ' + branch, head, 'prepare', ''].join('\0'),
+    beforeRefCommit: async () => {
+      if ((await readWorktreeChoices(git, identity)).some(tree => tree.branchRef === branch))
+        throw new Error('新建分支已被其他工作树检出，已停止自动清理')
+    }
+  })
+  // A different checkout can switch its own HEAD without locking the branch.
+  // Put back only our exact deletion, never overwrite a concurrent ref update.
+  if ((await readWorktreeChoices(git, identity)).some(tree => tree.branchRef === branch)) {
+    await git.run(identity.root, [...readOnly, 'update-ref', '--no-deref', branch, head, '0'.repeat(head.length)], false)
+    throw new Error('清理时其他工作树检出了分支，已保留分支，请核查')
+  }
+}
+
+async function entryAt(path: string) {
+  return lstat(path, { bigint: true }).catch(error => { if (!isMissing(error)) throw error })
+}
+
+async function retireCheckout(
+  git: ScGit, source: GitIdentity, repoDir: string, path: string, branch: string, head: string, checkedOut: boolean
+) {
+  const original = await entryAt(path)
+  // The intended path and branch name are not evidence of ownership. In
+  // particular another process may have won a race with an interrupted add.
+  if (!checkedOut && (!original || !await entryAt(join(path, '.git')))) return false
+  if (!original?.isDirectory() || await realpath(path) !== path)
+    throw new Error('目标工作树目录已变化，已停止清理')
+  const identity = await git.identity(path)
+  if (identity.root !== path || identity.commonDir !== source.commonDir || identity.gitDir === source.commonDir ||
+    identity.gitDir === source.gitDir) throw new Error('目标工作树身份已变化，已停止清理')
+  const owns = async (cwd: string) => (await readWorktreeChoices(git, source)).some(tree =>
+    tree.path === cwd && tree.branchRef === branch && tree.head === head && tree.locked === null && tree.prunable === null)
+  if (!await owns(path)) throw new Error('目标登记、分支或 HEAD 已变化，已保留现场')
+  const changed = async (cwd: string) => await hasHiddenIndexEntries(git, cwd) ||
+    !!await git.run(cwd, ['status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=all'])
+  if (await changed(path)) throw new Error('目标工作树可能已有改动，已保留现场')
+
+  // Git removes ignored files even without --force. Move the registered entry
+  // out of the editor's path before the final inspection, on the same volume.
+  const holding = await mkdtemp(join(repoDir, '.cancel-'))
+  const parked = join(holding, 'checkout')
+  try {
+    await git.run(source.root, [...readOnly, 'worktree', 'move', '--', path, parked], false, 30_000)
+    const actual = await entryAt(parked)
+    if (actual?.dev !== original.dev || actual.ino !== original.ino || await realpath(parked) !== parked ||
+      (await git.identity(parked)).gitDir !== identity.gitDir || !await owns(parked))
+      throw new Error('工作树身份或登记已变化')
+    if (await changed(parked)) throw new Error('工作树内可能有用户改动')
+    if (await entryAt(path)) throw new Error('原目录已重新出现')
+    await git.run(source.root, [...readOnly, 'worktree', 'remove', '--', parked], false, 30_000)
+    if (await entryAt(parked) || (await readWorktreeChoices(git, source)).some(tree => tree.path === parked))
+      throw new Error('清理结果未确认')
+    return true
+  } catch (error) {
+    throw new Error(`工作树清理未确认，请核查 ${await entryAt(parked) ? parked : path}。${scMessage(error)}`, { cause: error })
+  } finally {
+    await rmdir(holding).catch(error => {
+      if (!isMissing(error) && !['ENOTEMPTY', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+    })
+  }
+}
+
 /**
  * Bounded cleanup for a Scry-owned worktree whose creation was explicitly cancelled
  * before Provider handoff. Never deletes paths outside `<userData>/worktrees/<repoHash>`
  * and never deletes a branch that moved off the base commit or is checked out elsewhere.
  */
 export async function cleanupAbortedWorkspaceWorktree(
-  git: ScGit, identity: GitIdentity, path: string, branchRef: string, baseHead: string, userData: string
+  git: ScGit, identity: GitIdentity, path: string, branchRef: string, baseHead: string, userData: string,
+  checkedOut = false
 ): Promise<{ cleaned: true } | { cleaned: false; reason: string }> {
   try {
     const root = await realpath(userData)
     const repoDir = join(root, 'worktrees', createHash('sha256').update(identity.commonDir).digest('hex'))
     const rel = relative(repoDir, path)
-    if (!rel || rel === '.' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    if (!rel || rel === '.' || rel === '..' || rel.includes(sep) || isAbsolute(rel)) {
       return { cleaned: false, reason: '目标路径不在宿主托管的 worktrees 目录内' }
     }
-    // `git worktree add` holds an `initializing` lock until checkout completes; killing it
-    // mid-flight leaves that lock behind, so double `--force` is required to remove it.
-    try {
-      await git.run(identity.root, [...readOnly, 'worktree', 'remove', '--force', '--force', '--', path], false, 30_000)
-    } catch {
-      try {
-        await git.run(identity.root, [...readOnly, 'worktree', 'unlock', '--', path], false, 30_000)
-      } catch {
-      }
-      try {
-        await git.run(identity.root, [...readOnly, 'worktree', 'remove', '--force', '--force', '--', path], false, 30_000)
-      } catch {
-        // Directory or worktree registration may be partial after SIGKILL; follow up below.
-      }
-    }
-    await rm(path, { recursive: true, force: true })
-    await git.run(identity.root, [...readOnly, 'worktree', 'prune', '--expire=now'], false, 30_000)
+    if (await realpath(repoDir) !== repoDir) return { cleaned: false, reason: '托管目录已变化，已停止清理' }
+    const removed = await retireCheckout(git, identity, repoDir, path, branchRef, baseHead, checkedOut)
+    if (removed && await entryAt(path)) return { cleaned: false, reason: '目标工作树路径已被重新使用' }
 
     const branchName = branchRef.startsWith('refs/heads/') ? branchRef.slice('refs/heads/'.length) : ''
     const lockPath = cancelledBranchLockPath(identity.commonDir, branchRef)
@@ -214,18 +268,19 @@ export async function cleanupAbortedWorkspaceWorktree(
       if (trees.some(tree => tree.branchRef === branchRef)) {
         return { cleaned: false, reason: '新建分支仍被 worktree 引用，已停止自动清理' }
       }
-      // The caller reaches cleanup only after ScProcess observed the child `close` event. Once no
-      // worktree owns the unchanged/absent ref, this exact Scry-started branch lock is ownerless.
-      await rm(lockPath, { force: true })
-      if (refLine) await git.run(identity.root, [...readOnly, 'branch', '-D', '--', branchName], false, 30_000)
+      // Another writer may have acquired this path after our child exited.
+      // Leave the lock alone and let Git compare the ref under its own lock.
+      if (await lstat(lockPath).catch(error => { if (!isMissing(error)) throw error }))
+        return { cleaned: false, reason: '无法确认分支锁的归属，已停止自动清理' }
+      if (refLine) {
+        if (!removed) return { cleaned: false, reason: '未确认创建工作树，无法判定分支归属，已保留分支' }
+        const current = trees.find(tree => tree.current)?.head
+        if (!current) return { cleaned: false, reason: '无法核对当前 HEAD，已保留分支' }
+        await deleteUnusedBranch(git, identity, branchRef, baseHead, current)
+      }
     }
 
-    try {
-      await lstat(path)
-      return { cleaned: false, reason: '目标 worktree 目录仍然存在' }
-    } catch (error) {
-      if (!isMissing(error)) return { cleaned: false, reason: scMessage(error) }
-    }
+    if (await entryAt(path)) return { cleaned: false, reason: '目标 worktree 目录仍然存在' }
     if (branchName) {
       const remainingRef = (await git.run(identity.root, [
         'for-each-ref', '--count=1', '--format=%(refname)', branchRef
@@ -233,7 +288,7 @@ export async function cleanupAbortedWorkspaceWorktree(
       if (remainingRef) return { cleaned: false, reason: '新建分支未能确认删除' }
     }
     const remainingTrees = await readWorktreeChoices(git, identity)
-    if (remainingTrees.some(tree => tree.path === path)) {
+    if (remainingTrees.some(tree => tree.path === path || tree.branchRef === branchRef)) {
       return { cleaned: false, reason: 'Git worktree 清单中仍保留目标登记' }
     }
     return { cleaned: true }

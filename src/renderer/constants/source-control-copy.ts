@@ -3,7 +3,7 @@ import type { ScOperation, ScRepository } from '@shared/source-control'
 export const sourceControlActionNames = {
   stage: '暂存', unstage: '取消暂存', commit: '提交', fetch: '获取远端',
   push: '推送', createPr: '创建 PR', review: '提交审查', merge: '合并 PR',
-  prepareWorkspace: '准备会话工作区'
+  prepareWorkspace: '准备会话工作区', worktreeSnapshot: '工作树快照'
 } satisfies Record<ScOperation['action'], string>
 export const sourceControlStatusNames = {
   running: '执行中', succeeded: '已确认', failed: '失败', unknown: '结果未知'

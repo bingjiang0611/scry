@@ -191,7 +191,7 @@
 .chat-body .model-text {
   max-width: 704px;
   font-size: var(--text-reading);
-  line-height: 1.72;
+  line-height: 1.65;
 }
 
 .chat-body .model-text:not(.thinking) {
@@ -227,11 +227,6 @@
   border-color: var(--border2);
   background: var(--surface-hover);
   box-shadow: var(--shadow-card);
-}
-
-.chat-body .tool-row .name {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
 }
 
 .chat-body .tool-row .op {

@@ -54,12 +54,15 @@ describe('subscribe workspace preparation progress', () => {
       if (first.mode !== 'snapshot') throw new Error('expected snapshot')
       expect(first.snapshot.activeRuns?.rows[0]).toMatchObject({ runId: 'run-1', traceRunId: 'scry-1', workspaceProgress: progress })
 
+      const dependencies = { status: 'reused', source: 'project', files: 9, bytes: 300 }
+      noteProgressMarkerForSubscribeHub(hub, 'run-1', marker({ event: 'workspaceProgress',
+        progress: { ...progress, stage: 'verifying', dependencies } }))
       noteProgressMarkerForSubscribeHub(hub, 'run-1', marker({ event: 'admitted', scryRunId: 'scry-1' }))
       const next = await engine.subscribe(device, {
         views: ['sessions', 'activeRuns'], known: { hostId: first.hostId, logId: first.logId, seq: first.seq }, waitMs: 0
       })
       expect(next.hints?.find((item) => item.kind === 'run'))
-        .toMatchObject({ kind: 'run', runId: 'run-1', workspaceProgress: { stage: 'completed', cancellable: false } })
+        .toMatchObject({ kind: 'run', runId: 'run-1', workspaceProgress: { stage: 'completed', cancellable: false, dependencies } })
       expect(next.hints?.some((item) => item.kind === 'window')).toBe(false)
     } finally { close() }
   })

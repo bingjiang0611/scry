@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DesktopLanes, laneForRequest, type DesktopLaneEndpoint } from './desktop-lane'
+import { DesktopLanes, laneForRequest, replayableRequest, type DesktopLaneEndpoint } from './desktop-lane'
 import { fakeLaneConnector } from './desktop-lane-fixtures'
 
 const endpoint: DesktopLaneEndpoint = { path: 'local.sock', caPEM: 'ca', certPEM: 'cert', keyPEM: 'key' }
@@ -15,13 +15,51 @@ function labelOf(request: unknown): 'workspace' | 'quota' | 'bulk' {
 describe('local workspace read lane', () => {
   it('keeps the App local workspace read off the bulk and quota lanes', () => {
     const read = { op: 'workspaceSelection', method: 'read', args: [] }
-    for (const method of ['prepare', 'inspectStart', 'cancelStart', 'validateBranch']) {
+    for (const method of ['inspectStart', 'validateBranch', 'tools']) {
       expect(laneForRequest({ ...read, method })).toBe('bulk')
     }
     // Only the App's own daemon has this lane; a paired device keeps bulk.
     expect(laneForRequest(read, 'network')).toBe('bulk')
     expect(laneForRequest({ op: 'usage', method: 'quotas' })).toBe('status')
     expect(laneForRequest({ op: 'workspaceSelection', method: 'setCwd' })).toBe('bulk')
+  })
+
+  it('can cancel an outstanding creation and never retries a sent mutation', async () => {
+    const workspace = { intent: { kind: 'newWorktree' } }
+    const create = { op: 'submit', detail: JSON.stringify({ workspace }) }
+    const selection = (method: string) => ({ op: 'workspaceSelection', method })
+    const cancel = selection('cancelStart')
+    for (const mutation of [create, selection('prepare'), selection('configure'), selection('snapshot')]) {
+      expect(laneForRequest(mutation)).toBe('long')
+      expect(replayableRequest(mutation)).toBe(false)
+    }
+    expect(laneForRequest(create, 'network')).toBe('long')
+    expect(laneForRequest({ op: 'submit', detail: JSON.stringify({ prompt: 'newWorktree' }) })).toBe('control')
+    expect(laneForRequest(cancel)).toBe('control')
+    expect(replayableRequest(cancel)).toBe(false)
+    let release!: () => void
+    let started!: () => void
+    const active = new Promise<void>(resolve => { started = resolve })
+    const held = new Promise<void>(resolve => { release = resolve })
+    const order: string[] = []
+    const lanes = new DesktopLanes(fakeLaneConnector(async ({ request }) => {
+      const { op } = request as { op: string }
+      if (op === 'submit') { started(); await held }
+      order.push(op)
+      return { ok: true }
+    }))
+    const call = (request: Record<string, unknown>) => lanes.request(laneForRequest(request), 'conn', { endpoint, request, replayable: false })
+    const creation = call(create)
+    await active
+    const cancellation = call(cancel)
+    try {
+      await new Promise<void>(resolve => setImmediate(resolve))
+      expect(order).toEqual(['workspaceSelection'])
+    } finally {
+      release()
+      await Promise.all([creation, cancellation])
+      lanes.closeAll()
+    }
   })
 
   it('finishes switching reads and the quota check while a workspace read is held', async () => {

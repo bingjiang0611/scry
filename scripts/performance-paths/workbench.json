@@ -33,8 +33,28 @@
       "src/main/source-control/ipc.ts",
       "src/main/source-control/workspace-ipc.ts",
       "src/main/source-control/workspace-choices.ts",
+      "src/main/source-control/workspace-inventory.ts",
+      "src/main/source-control/workspace-start.ts",
+      "src/main/source-control/workspace-start-recovery.ts",
+      "src/main/source-control/workspace-dependencies.ts",
+      "src/main/source-control/dependency-files.ts",
+      "src/main/source-control/dependency-commands.ts",
+      "src/main/source-control/dependency-composer.ts",
+      "src/main/source-control/dependency-inputs.ts",
+      "src/main/source-control/dependency-npm.ts",
+      "src/main/source-control/dependency-pnpm.ts",
+      "src/main/source-control/dependency-pnpm-commands.ts",
+      "src/main/source-control/dependency-tree.ts",
+      "src/main/source-control/dependency-cache.ts",
+      "src/main/source-control/worktree-tools.ts",
+      "src/main/source-control/worktree-snapshots.ts",
+      "src/main/source-control/worktree-snapshot-store.ts",
+      "src/main/source-control/worktree-snapshot-index.ts",
       "src/renderer/hooks/useWorkspaceSelection.ts",
       "src/renderer/components/WorkspacePicker.tsx",
+      "src/renderer/components/WorktreeSetupCard.tsx",
+      "src/renderer/components/WorktreeTools.tsx",
+      "src/renderer/components/DependencyReuse.tsx",
       "src/renderer/hooks/useDiffInspector.ts",
       "src/renderer/hooks/useFixedVirtualRows.ts",
       "src/renderer/components/DiffInspector.tsx",
@@ -74,6 +94,6 @@
     "benchmarks": [
       "source-control.diff"
     ],
-    "gap": "已测临时 Git 仓库真实 diff；提交历史、单提交快照与堆叠 Diff 渲染暂无专用计数门禁。日常 read/mutate handler 尚未细分所有操作；远程 push、PR、review 及网络授权另验。"
+    "gap": "已测临时 Git 仓库真实 diff。工作树依赖首次复制、缓存命中、快照保存和恢复需要单独测量。提交历史、单提交快照与堆叠 Diff 渲染暂无专用计数门禁。日常 read/mutate handler 尚未细分所有操作。远程 push、PR、review 及网络授权另验。"
   }
 ]

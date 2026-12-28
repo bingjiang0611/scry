@@ -55,6 +55,27 @@
       "why": "校验新分支名"
     },
     {
+      "channel": "workspaceSelection:tools",
+      "route": "new-op",
+      "op": "workspaceSelection",
+      "method": "tools",
+      "why": "读取已授权工作区的依赖状态和本地快照"
+    },
+    {
+      "channel": "workspaceSelection:configure",
+      "route": "new-op",
+      "op": "workspaceSelection",
+      "method": "configure",
+      "why": "设置项目依赖复用或清除模板"
+    },
+    {
+      "channel": "workspaceSelection:snapshot",
+      "route": "new-op",
+      "op": "workspaceSelection",
+      "method": "snapshot",
+      "why": "管理本地工作区快照及从快照创建工作树"
+    },
+    {
       "channel": "workspaceSelection:prepare",
       "route": "new-op",
       "op": "workspaceSelection",

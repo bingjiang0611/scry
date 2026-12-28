@@ -27,6 +27,25 @@ it('rejects untrusted senders and malformed selection payloads before privileged
     }, service)
     const event = { sender: contents, senderFrame: frame } as unknown as IpcMainInvokeEvent
     const invoke = async (channel: string, payload: unknown, sender = event) => handlers.get(channel)!(sender, payload)
+    const tools = { read: vi.fn(), configure: vi.fn(), snapshot: vi.fn() }
+    vi.spyOn(service, 'worktreeTools').mockReturnValue(tools)
+    const repo = { repositoryId: 'a'.repeat(64) }
+    const change = { ...repo, operationId: '5cfb2fbf-8cc6-445d-9390-c0442b8925c2', expectedRevision: 'b'.repeat(64) }
+    for (const [channel, payload] of [
+      ['workspaceSelection:tools', repo],
+      ['workspaceSelection:configure', { ...repo, action: 'clear' }],
+      ['workspaceSelection:snapshot', { ...change, action: 'save' }]
+    ] as const) {
+      const untrusted = { ...event, senderFrame: { url: frame.url } } as unknown as IpcMainInvokeEvent
+      await expect(invoke(channel, payload, untrusted)).rejects.toThrow('非可信 renderer')
+      await expect(invoke(channel, { ...payload, repositoryId: '../other' })).rejects.toThrow()
+    }
+    await expect(invoke('workspaceSelection:configure', { ...repo, action: 'reuse', enabled: 'true' })).rejects.toThrow()
+    await expect(invoke('workspaceSelection:snapshot', { ...change, action: 'restore', snapshotId: '../outside' })).rejects.toThrow()
+    await expect(invoke('workspaceSelection:snapshot', { ...change, action: 'reset', path: '/outside' })).rejects.toThrow()
+    for (const handler of Object.values(tools)) expect(handler).not.toHaveBeenCalled()
+    await invoke('workspaceSelection:snapshot', { ...change, action: 'save', path: '/outside', command: 'git push' })
+    expect(tools.snapshot).toHaveBeenCalledExactlyOnceWith({ ...change, action: 'save' })
     const requests = [
       ['workspaceSelection:read', { cwd: root, kind: 'branches' }],
       ['workspaceSelection:validateBranch', { repositoryId: 'a'.repeat(64), name: 'valid' }],

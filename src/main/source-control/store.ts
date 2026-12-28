@@ -1,12 +1,16 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { writeJsonAtomic } from '../../shared/turn-capture/io'
 import type { ScCommitDraft, ScOperation, ScPrRef, ScReviewDraft } from '../../shared/source-control'
-import { workspaceOperationIdPattern } from '../../shared/workspace-selection-input'
+import { isScOperationAction } from '../../shared/desktop-workbench'
+import { isWorktreeSnapshot } from '../../shared/worktree-snapshot'
+import type { WorktreeSnapshotResult } from '../../shared/worktree-tools'
+import { workspaceOperationIdPattern, type WorkspaceDependencyResult } from '../../shared/workspace-selection-input'
 import { assertWorkspaceJournal, type WorkspaceJournal } from './workspace-journal'
 
 export interface ScIntent {
+  snapshot?: Exclude<WorktreeSnapshotResult, { action: 'fork' }>
   workspace?: WorkspaceJournal
   head?: string
   parent?: string | null
@@ -27,7 +31,33 @@ export interface StoredOperation {
 }
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex')
 export const operationIdPattern = workspaceOperationIdPattern
-const actions = new Set(['stage', 'unstage', 'commit', 'fetch', 'push', 'createPr', 'review', 'merge', 'prepareWorkspace'])
+
+// Prior builds reject unfamiliar actions while loading all of "operations".
+// A downgrade must still be able to open Git history after using snapshots.
+const journalName = (action: ScOperation['action']) => action === 'worktreeSnapshot' ? 'snapshot-operations-v1' : 'operations'
+// An older host would reconcile any git_requested JSON as a usable checkout.
+// Keep new creations in one private file until the verified receipt is durable.
+const pendingSuffix = '.worktree-v1'
+const pendingCreation = (entry: StoredOperation) => entry.operation.action === 'prepareWorkspace' &&
+  entry.intent.workspace?.plan.write === 'create' && entry.intent.workspace.phase === 'git_requested'
+
+interface JournalEntry {
+  file: string
+  privateCreation: boolean
+  record: StoredOperation
+}
+
+function matchingCompletion(pending: StoredOperation, completed: StoredOperation): boolean {
+  const a = pending.intent.workspace
+  const b = completed.intent.workspace
+  return !!a && !a.cancelled && !!b && !!b.prepared && !b.cancelled &&
+    completed.operation.action === 'prepareWorkspace' && completed.operation.status === 'succeeded' &&
+    (b.phase === 'prepared' || b.phase === 'registered') &&
+    pending.operation.repositoryId === completed.operation.repositoryId && pending.commonDir === completed.commonDir &&
+    pending.requestHash === completed.requestHash && a.plan.write === 'create' && b.plan.write === 'create' &&
+    a.plan.cwd === b.plan.cwd && a.plan.branchRef === b.plan.branchRef && a.plan.head === b.plan.head &&
+    a.plan.worktreeId === b.plan.worktreeId && a.plan.snapshotId === b.plan.snapshotId
+}
 
 function decodeRecord(value: unknown): StoredOperation {
   if (typeof value !== 'object' || value === null) throw new Error('源代码管理操作日志格式错误')
@@ -41,7 +71,7 @@ function decodeRecord(value: unknown): StoredOperation {
     typeof op !== 'object' ||
     !operationIdPattern.test(op.id) ||
     !/^[a-f0-9]{64}$/.test(op.repositoryId) ||
-    !actions.has(op.action) ||
+    !isScOperationAction(op.action) ||
     !['running', 'succeeded', 'failed', 'unknown'].includes(op.status) ||
     !Number.isFinite(op.startedAt) ||
     typeof op.message !== 'string' ||
@@ -56,12 +86,22 @@ function decodeRecord(value: unknown): StoredOperation {
     if (record.intent.workspace.prepared && record.intent.workspace.prepared.operationId !== op.id)
       throw new Error('工作区准备日志身份不一致')
   }
+  if (op.action === 'worktreeSnapshot' && op.status === 'succeeded') {
+    const result = record.intent.snapshot
+    if (!(result?.action === 'delete' ||
+        (result?.action === 'save' && isWorktreeSnapshot(result.snapshot) && !result.snapshot.automatic) ||
+        (result?.action === 'restore' && isWorktreeSnapshot(result.backup) && result.backup.automatic)))
+      throw new Error('快照操作日志损坏，不能复用原结果')
+  }
   return record as StoredOperation
 }
 
 export class ScStore {
   readonly ready: Promise<void>
   private readonly records = new Map<string, StoredOperation>()
+  private readonly writing = new Set<string>()
+  private readonly privateCreations = new Set<string>()
+  private readonly conflicts = new Map<string, Map<string, { record: StoredOperation; receipt: string }>>()
   private readonly draftWrites = new Map<string, Promise<void>>()
   private readonly directory: string
 
@@ -73,16 +113,34 @@ export class ScStore {
   }
 
   private async initialize(): Promise<void> {
-    await mkdir(join(this.directory, 'operations'), { recursive: true, mode: 0o700 })
-    const names = await readdir(join(this.directory, 'operations'))
-    if (names.length > 10_000) throw new Error('源代码管理日志超过上限，请先归档已完成操作')
-    for (const name of names) {
-      if (!name.endsWith('.json')) continue
-      const id = name.slice(0, -5)
+    const files = []
+    for (const name of ['operations', journalName('worktreeSnapshot')]) {
+      const dir = join(this.directory, name)
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      for (const file of await readdir(dir)) files.push({ journal: name, name: file })
+    }
+    if (files.length > 10_000) throw new Error('源代码管理日志超过上限，请先归档已完成操作')
+    const groups = new Map<string, JournalEntry[]>()
+    for (const { journal, name } of files.sort((a, b) => a.name.localeCompare(b.name))) {
+      const privateCreation = journal === 'operations' && name.endsWith(pendingSuffix)
+      if (!privateCreation && !name.endsWith('.json')) continue
+      const id = name.slice(0, privateCreation ? -pendingSuffix.length : -5)
       if (!operationIdPattern.test(id)) throw new Error('操作日志包含无效文件名')
-      const file = join(this.directory, 'operations', name)
+      const file = join(this.directory, journal, name)
       const record = decodeRecord(JSON.parse(await readFile(file, 'utf8')))
-      if (record.operation.id !== id) throw new Error('操作日志身份不一致')
+      if (record.operation.id !== id || journalName(record.operation.action) !== journal)
+        throw new Error('操作日志身份不一致')
+      if (privateCreation && (record.operation.action !== 'prepareWorkspace' || record.intent.workspace?.plan.write !== 'create'))
+        throw new Error('工作树准备日志身份不一致')
+      const entries = groups.get(id) ?? []
+      entries.push({ file, record, privateCreation })
+      groups.set(id, entries)
+    }
+    for (const [id, entries] of groups) {
+      const selected = entries.length === 1 ? entries[0] : await this.resolveCollision(id, entries)
+      if (!selected) continue
+      const { record, file, privateCreation } = selected
+      if (privateCreation) this.privateCreations.add(id)
       if (
         record.operation.action !== 'prepareWorkspace' &&
         ['succeeded', 'failed'].includes(record.operation.status) &&
@@ -100,24 +158,106 @@ export class ScStore {
     }
   }
 
+  // An older host cannot see a pending creation. It may finish the same
+  // request and write a regular receipt while the new host is not running.
+  private async resolveCollision(id: string, entries: JournalEntry[]): Promise<JournalEntry | undefined> {
+    const pending = entries.find(item => item.privateCreation)
+    const normal = entries.find(item => !item.privateCreation)
+    if (entries.length === 2 && pending && normal && matchingCompletion(pending.record, normal.record)) {
+      await rm(pending.file).catch(() => undefined)
+      return normal
+    }
+    // Preserve both originals. An acknowledgement is scoped to one owner and
+    // the exact set of records. It never makes this ID eligible for reuse.
+    const held = new Map<string, { record: StoredOperation; receipt: string }>()
+    const fingerprint = digest(JSON.stringify(entries.map(item => item.record)))
+    for (const { record } of entries) {
+      const owner = record.operation.repositoryId
+      if (held.has(owner)) continue
+      const receipt = join(this.directory, 'conflict-reviews-v1', digest(fingerprint + owner) + '.json')
+      const acknowledged = await readFile(receipt, 'utf8').then(value => value.trim() === JSON.stringify({ id }), () => false)
+      held.set(owner, { receipt, record: {
+        ...record, acknowledged,
+        operation: {
+          id, repositoryId: owner, action: record.operation.action, status: 'unknown', startedAt: record.operation.startedAt,
+          message: '同一编号存在不同的操作记录，已保留原件。请核查工作区并使用新的操作。'
+        }
+      } })
+    }
+    this.conflicts.set(id, held)
+  }
+
+  async journalConflict(ref: { repositoryId: string; operationId: string }, acknowledge = false): Promise<ScOperation | undefined> {
+    await this.ready
+    const held = this.conflicts.get(ref.operationId)?.get(ref.repositoryId)
+    if (!held) return
+    if (acknowledge && !held.record.acknowledged) {
+      await writeJsonAtomic(held.receipt, { id: ref.operationId }, { sync: true })
+      held.record.acknowledged = true
+    }
+    return { ...held.record.operation, acknowledged: held.record.acknowledged }
+  }
+
+  private async persist(next: StoredOperation, prior?: StoredOperation): Promise<void> {
+    const { id, action } = next.operation
+    const folder = join(this.directory, journalName(action))
+    const normal = join(folder, id + '.json')
+    const pending = join(folder, id + pendingSuffix)
+    const hold = pendingCreation(next)
+    if (hold && prior && !this.privateCreations.has(id)) {
+      // Hide the planned receipt before persisting cancellable Git work.
+      await rename(normal, pending)
+      this.privateCreations.add(id)
+    }
+    if (!hold && !this.privateCreations.has(id)) return writeJsonAtomic(normal, next)
+    await writeJsonAtomic(pending, next)
+    this.privateCreations.add(id)
+    if (hold) return
+    await rename(pending, normal)
+    this.privateCreations.delete(id)
+    const parent = await open(folder, 'r')
+    try { await parent.sync() } finally { await parent.close() }
+  }
+
   async save(record: StoredOperation): Promise<void> {
     await this.ready
     decodeRecord(record)
-    if (!this.records.has(record.operation.id) && this.records.size >= 10_000)
+    const { id, action, repositoryId } = record.operation
+    if (this.conflicts.has(id)) throw new Error('操作编号冲突，不能覆盖原始记录')
+    const prior = this.records.get(id)
+    // Repositories have independent write queues, but all journals share IDs.
+    if (this.writing.has(id) || (prior && (prior.operation.action !== action ||
+        prior.operation.repositoryId !== repositoryId || prior.commonDir !== record.commonDir ||
+        prior.requestHash !== record.requestHash))) throw new Error('操作标识已被使用')
+    if (!prior && this.records.size + this.writing.size >= 10_000)
       throw new Error('源代码管理日志已达上限，请先归档已完成操作')
-    await writeJsonAtomic(join(this.directory, 'operations', `${record.operation.id}.json`), record)
-    this.records.set(record.operation.id, structuredClone(record))
+    this.writing.add(id)
+    try {
+      const next = structuredClone(record)
+      await this.persist(next, prior)
+      this.records.set(id, next)
+    } catch (error) {
+      // A journal error stops dispatch even at an intermediate checkpoint.
+      // Keep the last durable intent, but make it inspectable without restarting.
+      if (prior?.operation.status === 'running') {
+        prior.operation.status = 'unknown'
+        prior.operation.message = '操作记录未能确认保存。请核查工作区，不要重复执行。'
+      }
+      throw error
+    } finally { this.writing.delete(id) }
   }
 
   async get(id: string): Promise<StoredOperation | undefined> {
     await this.ready
+    if (this.conflicts.has(id)) throw new Error('操作编号冲突，请核查并重新选择工作区')
     const record = this.records.get(id)
     return record ? structuredClone(record) : undefined
   }
 
   async list(repositoryId: string): Promise<StoredOperation[]> {
     await this.ready
-    return [...this.records.values()]
+    const conflicts = [...this.conflicts.values()].flatMap(group => group.get(repositoryId)?.record ?? [])
+    return [...this.records.values(), ...conflicts]
       .filter((record) => record.operation.repositoryId === repositoryId)
       .sort((a, b) => b.operation.startedAt - a.operation.startedAt)
       .map((record) => structuredClone(record))
@@ -129,6 +269,16 @@ export class ScStore {
       .filter(record => record.commonDir === commonDir && record.intent.workspace?.phase === 'registered')
       .sort((a, b) => b.operation.startedAt - a.operation.startedAt)
       .flatMap(record => record.intent.workspace?.prepared ? [record.intent.workspace.prepared.worktreeId] : []))]
+  }
+
+  creation(repositoryId: string, root: string): { sourceId: string; dependencies?: WorkspaceDependencyResult } | undefined {
+    for (const record of this.records.values()) {
+      const work = record.intent.workspace
+      if (record.operation.action === 'prepareWorkspace' && work?.plan.write === 'create' &&
+          work.prepared?.repositoryId === repositoryId && work.prepared.cwd === root)
+        return { sourceId: record.operation.repositoryId, dependencies: structuredClone(work.prepared.dependencies) }
+    }
+    return undefined
   }
 
   // Compare against the recorded canonical target. Resolving it again could follow a replaced symlink.
@@ -145,6 +295,10 @@ export class ScStore {
 
   async unresolved(commonDir: string, exceptOperationId?: string): Promise<boolean> {
     await this.ready
+    for (const group of this.conflicts.values()) {
+      for (const { record } of group.values())
+        if (record.commonDir === commonDir && !record.acknowledged) return true
+    }
     return [...this.records.values()].some(
       (record) =>
         record.commonDir === commonDir &&
