@@ -37,10 +37,15 @@ export function useSessionCollaboration({ owner, runId, conversations = [], pick
   const tree = useMemo(() => withConversationDelegations(rawTree, conversations), [rawTree, conversations])
   const current = tree && data ? data.sessionKey : undefined
   const disabled = data?.enabled === false
-  const selecting = requestedRoot !== undefined && requestedRoot.key === key && tree?.rootId !== requestedRoot.rootId
+  const selecting = requestedRoot !== undefined && requestedRoot.key === key &&
+    pin.current?.key === key && pin.current.rootId === requestedRoot.rootId &&
+    tree?.rootId !== requestedRoot.rootId
 
   useEffect(() => {
-    if (pin.current?.key !== key) pin.current = undefined
+    if (pin.current?.key !== key) {
+      pin.current = undefined
+      setRequestedRoot(previous => previous?.key === key ? previous : undefined)
+    }
     if (!key || !window.scry?.sessionMessagingGrants) return
     const address = owner ?? { runId: runId! }
     let sequence = 0
@@ -73,6 +78,8 @@ export function useSessionCollaboration({ owner, runId, conversations = [], pick
             restore()
             if (pinned) reveal()
           }
+        } else if (pinned && data.collaboration?.rootId === pinned) {
+          setRequestedRoot(previous => previous?.key === key && previous.rootId === pinned ? undefined : previous)
         }
         watched = data.collaboration ? new Set([
           ...data.collaboration.members.map(member => member.sessionKey),

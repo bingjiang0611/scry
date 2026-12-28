@@ -249,28 +249,24 @@ export function sessionCollaboration(sink: EventSink, sessionKey: string, rootId
   const activeRecords = records.filter(record => record.active)
   const finishedRecords = records.filter(record => !record.active).sort((left, right) =>
     right.tree.finishedAt - left.tree.finishedAt || right.entry.root.intentSeq - left.entry.root.intentSeq)
+  const pinnedRecord = rootId ? records.find(record => record.pinned) : undefined
+  const selectedPending = activeRecords.find(record => !record.pinned && record.summary.pending > 0)
+  const selectedActive = activeRecords.find(record => !record.pinned && record.summary.pending === 0)
+  const selectedFinished = finishedRecords.find(record => !record.pinned)
+  const selectedRecord = pinnedRecord ?? selectedPending ?? selectedActive ?? selectedFinished
   const selectedFinishedRecords = [
-    ...finishedRecords.filter(record => !record.pinned).slice(0, FINISHED_ROOT_LIMIT),
-    ...finishedRecords.filter(record => record.pinned)
+    ...finishedRecords.filter(record => record !== selectedRecord).slice(0, FINISHED_ROOT_LIMIT),
+    ...(selectedRecord && !selectedRecord.active ? [selectedRecord] : [])
   ].sort((left, right) =>
     right.tree.finishedAt - left.tree.finishedAt || right.entry.root.intentSeq - left.entry.root.intentSeq)
   const roots: CollaborationRoot[] = [
     ...activeRecords.map(record => record.summary),
     ...selectedFinishedRecords.map(record => record.summary)
   ]
-  const selectedPending = activeRecords.find(record => !record.pinned && record.summary.pending > 0)
-  const selectedActive = activeRecords.find(record => !record.pinned && record.summary.pending === 0)
-  const selectedFinished = selectedFinishedRecords.find(record => !record.pinned)
   const withRoots = (tree: Tree): Tree => ({
     ...tree,
     collaboration: { ...tree.collaboration, roots }
   })
-  if (rootId) {
-    const pinned = records.find(record => record.pinned)
-    return pinned ? withRoots(pinned.tree) : undefined
-  }
-  if (selectedPending) return withRoots(selectedPending.tree)
-  if (selectedActive) return withRoots(selectedActive.tree)
-  if (selectedFinished) return withRoots(selectedFinished.tree)
-  return undefined
+  if (rootId) return pinnedRecord ? withRoots(pinnedRecord.tree) : undefined
+  return selectedRecord ? withRoots(selectedRecord.tree) : undefined
 }

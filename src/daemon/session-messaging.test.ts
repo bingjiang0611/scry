@@ -905,12 +905,18 @@ describe('collaboration tree selection and summaries', () => {
       expect(effect(sink, 'settle-long-task', longTask.runId, 'settled', AT + 50).kind).toBe('accepted')
       const tree = sessionCollaboration(sink, CALLER)
       const roots = tree?.collaboration.roots ?? []
-      expect(roots).toHaveLength(5)
+      expect(roots).toHaveLength(6)
       expect(roots[0]).toMatchObject({ rootId: longRoot, status: 'completed' })
-      expect(roots).toEqual(expect.arrayContaining([
-        expect.objectContaining({ rootId: longRoot, status: 'completed' })
-      ]))
+      expect(roots.filter(root => root.rootId !== longRoot)).toHaveLength(5)
       expect(tree?.collaboration.rootId).toBe(longRoot)
+      const pinned = sessionCollaboration(sink, CALLER, 'run-short-history-0')
+      expect(pinned?.collaboration.rootId).toBe('run-short-history-0')
+      expect(pinned?.collaboration.roots).toHaveLength(6)
+      expect(pinned?.collaboration.roots).toEqual(expect.arrayContaining([
+        expect.objectContaining({ rootId: longRoot }),
+        expect.objectContaining({ rootId: 'run-short-history-4' }),
+        expect.objectContaining({ rootId: 'run-short-history-0' })
+      ]))
     } finally {
       sink.close()
       rmSync(userData, { recursive: true, force: true })
