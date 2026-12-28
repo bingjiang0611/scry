@@ -1,3 +1,7 @@
+import { lstatSync, realpathSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, posix, resolve, win32 } from 'node:path'
+import { canonicalExistingDirectory, knownProjectDirectoryIfPresent } from '../main/workspace-authorization'
+import { isCanonicalRemoteProjectDirectory } from '../main/remote/remote-directory-browser'
 import {
   FLEET_SESSION_LIST_DEFAULT_LIMIT,
   FLEET_SESSION_LIST_MAX_LIMIT,
@@ -58,7 +62,7 @@ export function listFleetScheduleSessions(
   const providerFilter = request.provider
   const statuses = request.status ?? []
   const titleNeedle = request.titleContains?.toLowerCase()
-  const cwdFilter = request.cwd
+  const cwdFilter = request.cwd === undefined ? undefined : directoryFilter(request.cwd, machineId)
   const visible = [...rows.values()]
     .map((entry) => ({ entry, row: sink.getSession(entry.sessionKey) }))
     .filter(({ entry, row }) => {
@@ -73,10 +77,7 @@ export function listFleetScheduleSessions(
         if (!statuses.includes(state)) return false
       }
       if (titleNeedle !== undefined && !(entry.title ?? '').toLowerCase().includes(titleNeedle)) return false
-      if (cwdFilter !== undefined) {
-        if (entry.cwd === null || !isWithin(cwdFilter, entry.cwd)) return false
-      }
-      return true
+      return !cwdFilter || cwdFilter(entry)
     })
     .sort((a, b) => b.ts - a.ts || (a.sessionKey < b.sessionKey ? -1 : a.sessionKey > b.sessionKey ? 1 : 0))
   const total = visible.length
@@ -112,28 +113,56 @@ function enrichEntry(entry: FleetScheduleSessionEntry, row: SessionProjectionRow
     ...entry,
     title: row.title ?? entry.title,
     provider: row.provider ?? entry.provider,
-    cwd: row.cwd ?? entry.cwd,
-    activeRunId: row.activeRunId ?? entry.activeRunId,
+    cwd: row.cwd,
+    activeRunId: row.activeRunId,
     pendingQuestions: row.pendingQuestions,
     revSeq: row.revSeq
   }
 }
 
-function canonicalPath(path: string): string | null {
+// Historical workspaces may have been removed. Resolve the existing prefix,
+// never treating a dangling link or an unreadable directory as a missing leaf.
+function localDirectory(path: string): string | null {
+  if (!isAbsolute(path) || path.length > 4096 || path.includes('\0')) return null
   try {
-    return path.length > 0 ? path : null
+    // A lexical resolve would collapse link/.. before following the link.
+    const hasParent = path.split(process.platform === 'win32' ? /[\\/]/ : '/').includes('..')
+    const existing = (value: string) => canonicalExistingDirectory(hasParent ? realpathSync.native(value) : value)
+    let cursor = hasParent ? path : resolve(path)
+    const suffix: string[] = []
+    for (;;) {
+      const directory = knownProjectDirectoryIfPresent(existing, cursor)
+      if (directory) return join(directory, ...suffix.reverse())
+      const parent = dirname(cursor)
+      if (parent === cursor || basename(cursor) === '..' || lstatSync(cursor, { throwIfNoEntry: false })) return null
+      suffix.push(basename(cursor))
+      cursor = parent
+    }
   } catch {
     return null
   }
 }
 
-function isWithin(root: string, path: string): boolean {
-  const left = canonicalPath(root)
-  const right = canonicalPath(path)
-  if (left === null || right === null) return false
-  if (left === right) return true
-  const prefix = left.endsWith('/') ? left : `${left}/`
-  return right.startsWith(prefix)
+function directoryFilter(root: string, localId: string) {
+  const cache = new Map<string, string | null>()
+  const local = (path: string) => {
+    if (!cache.has(path)) cache.set(path, localDirectory(path))
+    return cache.get(path)
+  }
+  return ({ cwd, machineId }: FleetScheduleSessionEntry): boolean => {
+    if (!cwd || cwd.includes('\0') || root.includes('\0')) return false
+    if (machineId === null || machineId === localId) {
+      const base = local(root)
+      const target = base && local(cwd)
+      return !!base && !!target && isCanonicalRemoteProjectDirectory(target, [base])
+    }
+    // Peer paths belong to another filesystem. This is a list filter, not a workspace grant.
+    const paths = posix.isAbsolute(root) ? posix : win32
+    if (!paths.isAbsolute(root) || !paths.isAbsolute(cwd)) return false
+    if (paths === win32 && (paths.parse(root).root.length < 2 || paths.parse(cwd).root.length < 2)) return false
+    const child = paths.relative(root, cwd)
+    return child !== '..' && !child.startsWith('..' + paths.sep) && !paths.isAbsolute(child)
+  }
 }
 
 function pageItems(items: readonly SessionReadItemRow[], maxCharsPerItem: number): FleetSessionItem[] {

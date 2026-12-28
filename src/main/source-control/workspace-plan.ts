@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { lstat, mkdir, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { WorkspaceStartSelection, PreparedWorkspace, WorkspaceWorktreeChoice } from '../../shared/workspace-selection'
+import type { WorktreeSnapshot } from '../../shared/worktree-snapshot'
 import type { GitIdentity, ScGit } from './git'
 import type { WorkspacePlan } from './workspace-journal'
 import { readWorktreeChoices, validateWorkspaceBranch, worktreeChoiceId } from './workspace-choices'
@@ -30,7 +31,7 @@ async function unusedWorktreePath(userData: string, identity: GitIdentity, id: s
 
 export async function planWorkspace(
   git: ScGit, identity: GitIdentity, sourceCwd: string,
-  selection: WorkspaceStartSelection, userData: string
+  selection: WorkspaceStartSelection, userData: string, snapshot?: WorktreeSnapshot
 ): Promise<WorkspacePlan> {
   const { intent, operationId } = selection
   const source = await git.revisionSnapshot(identity)
@@ -52,11 +53,13 @@ export async function planWorkspace(
   }
   if (intent.kind === 'current' && !intent.branch) return fromTree(current, sourceCwd)
   if (intent.kind === 'newWorktree') {
+    if (snapshot && source.revision !== intent.expectedRevision) throw new Error('工作区已变化，请刷新后重试')
     // Creating a worktree only adds a branch and a directory; it never rewrites the source
     // checkout. Guard what this write can get wrong (the base commit resolves, the new name
     // is free, the target tree has no executable filters) instead of the source snapshot,
     // which unrelated edits, staged work or commits elsewhere invalidate.
-    const head = await resolveWorkspaceRef(git, identity, intent.base)
+    const head = snapshot?.head ?? await resolveWorkspaceRef(git, identity, intent.base)
+    if (snapshot && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) throw new Error('快照基准提交无效')
     requireSourceReady()
     await assertWorkspaceCheckoutSafe(git, identity, head)
     await validateWorkspaceBranch(git, identity, intent.newBranch)
@@ -64,7 +67,8 @@ export async function planWorkspace(
     if ((await git.run(identity.root, ['for-each-ref', '--count=1', '--format=%(refname)', branchRef])).trim())
       throw new Error('新分支名已存在；请选择已有分支或使用另一个名称')
     const cwd = await unusedWorktreePath(userData, identity, operationId)
-    return { cwd, head, branchRef, worktreeId: worktreeChoiceId(identity.commonDir, cwd), write: 'create' }
+    return { cwd, head, branchRef, worktreeId: worktreeChoiceId(identity.commonDir, cwd), write: 'create',
+      ...(snapshot ? { snapshotId: snapshot.id } : {}) }
   }
   const ref = intent.branch!
   await verifyWorkspaceRef(git, identity, ref)
@@ -92,9 +96,11 @@ export async function planWorkspace(
 /** Recovery metadata must still describe the originally authorized selection. */
 export async function verifyWorkspaceIntent(
   source: GitIdentity, sourceCwd: string, selection: WorkspaceStartSelection,
-  plan: WorkspacePlan, userData: string
+  plan: WorkspacePlan, userData: string, snapshot?: WorktreeSnapshot
 ): Promise<void> {
   const intent = selection.intent
+  if (plan.snapshotId !== snapshot?.id || (snapshot && snapshot.head !== plan.head))
+    throw new Error('恢复日志与原快照不一致；不能授权此目标')
   let matches: boolean
   if (intent.kind === 'existingWorktree') {
     matches = plan.write === 'none' && plan.worktreeId === intent.worktreeId
@@ -117,7 +123,7 @@ export async function verifyWorkspaceIntent(
 /** Read back canonical Git facts, not just the exit status of worktree add/switch. */
 export async function verifyWorkspacePlan(
   git: ScGit, source: GitIdentity, plan: WorkspacePlan, operationId: string
-): Promise<PreparedWorkspace> {
+): Promise<{ target: GitIdentity; prepared: PreparedWorkspace }> {
   const cwd = await realpath(plan.cwd)
   if (cwd !== resolve(plan.cwd) || !(await lstat(cwd)).isDirectory()) throw new Error('目标工作区身份或目录已改变')
   const target = await git.identity(cwd)
@@ -130,5 +136,6 @@ export async function verifyWorkspacePlan(
   if (state.head !== plan.head || (state.branch ? `refs/heads/${state.branch}` : null) !== plan.branchRef)
     throw new Error('准备后的目标分支或 HEAD 已变化；不会启动 Provider')
   if (state.writeBlocker) throw new Error(state.writeBlocker)
-  return { operationId, repositoryId: target.id, cwd, worktreeId: tree.id, head: state.head, branchRef: tree.branchRef }
+  const prepared = { operationId, repositoryId: target.id, cwd, worktreeId: tree.id, head: state.head, branchRef: tree.branchRef }
+  return { target, prepared }
 }

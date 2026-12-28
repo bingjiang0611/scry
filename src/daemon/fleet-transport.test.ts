@@ -186,6 +186,7 @@ interface ClientTransport {
 async function createClient(
   localId: string,
   options: {
+    now?: () => number
     label?: string
     timeouts?: {
       connectMs?: number; callMs?: number; reconnectMinMs?: number; reconnectMaxMs?: number;
@@ -199,6 +200,7 @@ async function createClient(
   const transport = await FleetTransport.open({
     stateDirectory: join(dir, 'fleet'),
     localId,
+    now: options.now,
     label: options.label ?? localId,
     timeouts: {
       connectMs: 2_000,
@@ -619,6 +621,24 @@ describe('FleetTransport daemon-to-daemon channel (real TLS + real host authorit
     expect(paired).toMatchObject({ state: 'paired', deviceId: grant.deviceId })
     expect(await client.transport.call(host.machineId, { op: 'echo', repaired: true })).toMatchObject({ peerId: 'client-machine' })
   }, 30_000)
+
+  it('retires an expired invitation when the pairing host stops answering', async () => {
+    let now = Date.now()
+    const host = await createHostNode('Host', 'host-machine')
+    const client = await createClient('client-machine', { now: () => now })
+    const { invitation, code } = await host.invitation()
+    host.fleet!.expectPeerPairing(code.pairingId, client.localId, host.name, code.expiresAt)
+    const pending = await client.transport.pairPeer({ id: host.machineId, label: host.name }, invitation)
+    expect(pending.state).toBe('pending')
+    const retained = () => readFileSync(join(client.dir, 'fleet', 'peers.json'), 'utf8').includes(code.pairingId)
+    expect(retained()).toBe(true)
+    await host.pairing.close()
+    await expect(client.transport.finishPairing(host.machineId)).rejects.toThrow()
+    expect(retained()).toBe(true)
+    now = code.expiresAt + 5_000
+    await waitUntil(() => !retained(), 2_000, 'expired pairing to be cleared offline')
+    await expect(client.transport.finishPairing(host.machineId)).rejects.toThrow('fleet_pairing_not_pending')
+  })
 
   it('checks pairing expiry against trusted now rather than a caller-supplied boundAt', () => {
     const registry = openHostRegistry(tempDir('scry-fleet-registry-'))

@@ -246,6 +246,8 @@ describe('atomic workspace first-send preparation with real Git', { timeout: 15_
     // Read-back can prove the target; it cannot invent a Provider result.
     const reconciled = await service.inspectWorkspaceStart({ ...input.workspace.intent, operationId: input.workspace.operationId })
     expect(reconciled.status === 'available' && reconciled.data?.phase).toBe('prepared')
+    expect(reconciled.status === 'available' && reconciled.data?.workspace?.dependencies)
+      .toEqual({ status: 'skipped', reason: 'unknown' })
     await expect(service.startWorkspace(input, async (target, _runId, admit) => {
       authorized.add(target.cwd)
       await admit(() => { throw new Error('registration unknown') })

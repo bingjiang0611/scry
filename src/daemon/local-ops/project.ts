@@ -20,7 +20,7 @@ export const projectLocalOps: DaemonLocalOpGroup = (deps) => {
   const selection: Record<string, LocalOpHandler> = {}
   registerWorkspaceSelectionIpc((channel, listener) => {
     selection[channel] = (request: unknown) => listener(undefined as unknown as IpcMainInvokeEvent, request)
-  }, sourceControl)
+  }, sourceControl, payload => deps.publishHint({ kind: 'window', channel: 'workspaceSelection:progress', payload }))
 
   return {
     ...projectStoreChannelHandlers({ projectStore: workspace.projectStore, recentStore: workspace.recentStore }),

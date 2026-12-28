@@ -29,6 +29,16 @@ describe('DesktopRemoteClient history, trace and session reads', () => {
       } }
       fixture.tlsRequest.mockResolvedValueOnce({ desktop: { kind: 'workspaceChoices', value: available } })
       await expect(fixture.client.workspaceChoices(id, request)).resolves.toEqual(available)
+      const withOptions = (extra: object) => {
+        const value = { ...available, data: { ...available.data, ...extra } }
+        fixture.tlsRequest.mockResolvedValueOnce({ desktop: { kind: 'workspaceChoices', value } })
+        return fixture.client.workspaceChoices(id, request)
+      }
+      const dependencies = { status: 'reused', source: 'cache', files: 1, bytes: 12 }
+      await expect(withOptions({ dependencyReuse: false, dependencies: { ...dependencies, path: '/private' } }))
+        .resolves.toEqual({ ...available, data: { ...available.data, dependencyReuse: false, dependencies } })
+      for (const extra of [{ dependencyReuse: 1 }, { dependencies: { ...dependencies, bytes: -1 } }])
+        await expect(withOptions(extra)).rejects.toThrow('invalid_workspace_choices_response')
       fixture.tlsRequest.mockResolvedValueOnce({ desktop: { kind: 'validateWorkspaceBranch', value: { status: 'available', data: { name: 'topic' } } } })
       await expect(fixture.client.validateWorkspaceBranch(id, { cwd: '/workspace', repositoryId: 'a'.repeat(64), name: 'topic' }))
         .resolves.toEqual({ status: 'available', data: { name: 'topic' } })

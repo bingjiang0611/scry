@@ -1,11 +1,20 @@
 import type { AgentStartRequest, AgentStartResult } from '@shared/runtime'
 import type { ProviderContext } from '@shared/provider'
-import type { WorkspaceChoices, WorkspaceStartSelection } from '@shared/workspace-selection'
+import type { WorkspaceChoices, WorkspaceStartSelection, WorkspaceStartStatus } from '@shared/workspace-selection'
 import { parseWorkspaceStartSelection } from '@shared/workspace-selection-input'
 import { workspaceCopy } from './constants/workspace-copy'
 import type { ComposerDraft } from './composer-drafts'
 
 export type WorkspaceDraftSelection = WorkspaceStartSelection | { invalid: true }
+
+export function workspaceRecovery(status?: WorkspaceStartStatus | null): { locked: boolean; reason?: string } {
+  if (status?.phase === 'registered') return { locked: true, reason: workspaceCopy.registered }
+  if (status?.cancelled) return { locked: false, reason: status.operation.message }
+  if (status?.phase !== 'git_requested' && status?.phase !== 'start_requested') return { locked: false }
+  if (status.operation.status === 'unknown' && status.operation.acknowledged)
+    return { locked: false, reason: workspaceCopy.acknowledgedUnknown }
+  return { locked: true, reason: workspaceCopy.unknown }
+}
 
 export function readWorkspaceDraft(value: unknown): WorkspaceDraftSelection | undefined {
   if (value === undefined) return undefined

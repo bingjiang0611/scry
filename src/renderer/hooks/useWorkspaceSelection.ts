@@ -4,7 +4,7 @@ import type { ScRead } from '@shared/source-control'
 import type { ComposerDraftStore } from '../composer-drafts'
 import { updateSessionComposerDraft } from '../app-model'
 import { workspaceCopy as copy } from '../constants/workspace-copy'
-import { workspaceSendLabel } from '../workspace-drafts'
+import { workspaceRecovery, workspaceSendLabel } from '../workspace-drafts'
 import type { WorkspaceSetupState } from '../components/chat-view/types'
 
 type Menu = 'workspace' | 'refs'
@@ -97,6 +97,8 @@ export function useWorkspaceSelection({ cwd, draftKey, draftStore, editable, act
     return () => { window.clearTimeout(timer); readSequence.current++ }
   }, [active, cwd, key, kind, queryKey, refreshKey, open, backend?.read])
 
+  const inspectStart = backend ? backend.inspectStart
+    : typeof window !== 'undefined' ? window.scry?.workspaceSelection?.inspectStart : undefined
   const inspect = useCallback(async (): Promise<void> => {
     if (!selection || 'invalid' in selection || !statusKey || !metadata) return
     const sequence = ++inspectSequence.current
@@ -104,29 +106,28 @@ export function useWorkspaceSelection({ cwd, draftKey, draftStore, editable, act
       setInspection({ key: statusKey, value: { status: 'failed', reason: copy.invalidSelection } })
       return
     }
-    if (!backend?.inspectStart) {
+    if (!inspectStart) {
       setInspection({ key: statusKey, value: { status: 'available', data: null } })
       return
     }
     try {
-      const value = await backend.inspectStart({ repositoryId: selection.intent.repositoryId, operationId: selection.operationId })
+      const value = await inspectStart({ repositoryId: selection.intent.repositoryId, operationId: selection.operationId })
       if (sequence === inspectSequence.current && currentKey.current === key) setInspection({ key: statusKey, value })
     } catch (error) {
       if (sequence === inspectSequence.current && currentKey.current === key)
         setInspection({ key: statusKey, value: { status: 'failed', reason: copy.failure(error) } })
     }
-  }, [selection, statusKey, metadata?.repositoryId, key, backend?.inspectStart])
+  }, [selection, statusKey, metadata?.repositoryId, key, inspectStart])
   useEffect(() => {
     if (active && editable && !busy) void inspect()
     return () => { inspectSequence.current++ }
   }, [active, editable, busy, inspect])
 
-  const operationBlocked = Boolean(operation && ['git_requested', 'start_requested', 'registered'].includes(operation.phase))
+  const recovery = workspaceRecovery(operation)
   const blockedReason = !editable || !selection ? undefined
     : 'invalid' in selection ? copy.invalidSelection
-      : readError ?? (!inspected ? copy.loading : inspected.status !== 'available' ? inspected.reason
-        : operationBlocked ? operation?.phase === 'registered' ? copy.registered : copy.unknown : undefined)
-  const canChange = editable && !busy && !operationBlocked && (!selection || 'invalid' in selection || Boolean(inspected?.status === 'available'))
+      : readError ?? (!inspected ? copy.loading : inspected.status !== 'available' ? inspected.reason : recovery.reason)
+  const canChange = editable && !busy && !recovery.locked && (!selection || 'invalid' in selection || Boolean(inspected?.status === 'available'))
 
   useEffect(() => {
     applySequence.current++
@@ -236,6 +237,11 @@ export function useWorkspaceSelection({ cwd, draftKey, draftStore, editable, act
   }, [backend?.cancelStart, cancellingOperationId, editable, liveProgress, selection, starting])
 
   return {
+    ...(!backend && typeof window !== 'undefined' && window.scry?.workspaceSelection?.tools
+      ? { dependencyTools: {
+        configure: window.scry.workspaceSelection.tools.configure,
+        refresh: () => { if (currentKey.current === key) setRefreshKey(value => value + 1) }
+      } } : {}),
     sendLabel: workspaceSendLabel(selection, metadata), selection, editor, open, close, show: (menu: Menu) => {
       if (canChange) { setEditor({ key, menu, query: '' }); setError(undefined); setOpenKey(key) }
     }, changeEditor,

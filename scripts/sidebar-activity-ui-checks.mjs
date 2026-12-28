@@ -93,6 +93,8 @@ export async function exerciseSidebarActivity(contents, screenshotPrefix) {
       Boolean(meta(live)?.closest('.sb-session-meta')) &&
       document.querySelector('.sb-row-marker') == null;
   })()`), 'Every sidebar row must use the unified 52px two-line layout with provider-first meta and no gutter icon')
+  check(await read(`getComputedStyle(document.querySelector('.sb-session-meta .sb-sesstime')).fontVariantNumeric === 'tabular-nums'`),
+    'Session age digits must stay aligned as the time changes')
   if (screenshotPrefix) require('node:fs').writeFileSync(`${screenshotPrefix}-projects.png`, (await contents.capturePage({ x: 0, y: 0, width: 280, height: 650 })).toPNG())
   const projectTypography = await read(`(() => {
     const style = getComputedStyle(document.querySelector('.sb-sess .sb-sesstext'));

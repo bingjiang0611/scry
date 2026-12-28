@@ -23,6 +23,9 @@ async function exercise() {
     }
   }
   await waitFor(() => document.querySelector('#typography-mixed'))
+  const faces = await document.fonts.load('15px "Inter Variable"')
+  check(faces.length > 0, 'Bundled Inter is missing from the typography fixture')
+  await document.fonts.ready
 
   const heading = document.querySelector('#typography-heading')
   const paragraph = document.querySelector('#typography-paragraph')
@@ -133,7 +136,8 @@ try {
       }
     }
   })
-  await writeFile(join(temp, 'index.html'), '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'; worker-src \'self\'; style-src \'self\' \'unsafe-inline\'"><link rel="stylesheet" href="fixture.css"></head><body><div id="root"></div><script src="fixture.js"></script></body></html>')
+  // Vite library builds embed the bundled WOFF2 files in the stylesheet.
+  await writeFile(join(temp, 'index.html'), '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'; worker-src \'self\'; style-src \'self\' \'unsafe-inline\'; font-src data:"><link rel="stylesheet" href="fixture.css"></head><body><div id="root"></div><script src="fixture.js"></script></body></html>')
   if (screenshotPath) await mkdir(dirname(screenshotPath), { recursive: true })
   await writeFile(join(temp, 'main.cjs'), `
     const { app, BrowserWindow } = require('electron')

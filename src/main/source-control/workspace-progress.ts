@@ -9,6 +9,7 @@ import { scMessage } from './process'
 
 const MAX_PROGRESS_DETAILS = 40
 const CHECKOUT_EMIT_INTERVAL_MS = 80
+type ProgressPatch = Partial<Pick<WorkspacePrepareProgress, 'workspacePrepared' | 'checkout' | 'cancellable' | 'message' | 'dependencies'>>
 
 export function createWorkspaceProgressReporter(
   identity: GitIdentity,
@@ -17,7 +18,7 @@ export function createWorkspaceProgressReporter(
 ) {
   if (!onProgress || selection.intent.kind !== 'newWorktree') {
     return {
-      stage: (_stage: WorkspacePrepareStage, _patch?: Partial<Pick<WorkspacePrepareProgress, 'workspacePrepared' | 'checkout' | 'cancellable' | 'message'>>, _detail?: string) => {},
+      stage: (_stage: WorkspacePrepareStage, _patch?: ProgressPatch, _detail?: string) => {},
       detail: (_line: string) => {},
       checkout: (_progress: WorkspaceCheckoutProgress) => {}
     }
@@ -26,6 +27,7 @@ export function createWorkspaceProgressReporter(
   const baseRef = selection.intent.base.name.replace(/^refs\/(heads|remotes)\//, '')
   let currentStage: WorkspacePrepareStage = 'preparing'
   let workspacePrepared = false
+  let dependencies: WorkspacePrepareProgress['dependencies']
   let checkout: WorkspaceCheckoutProgress | undefined
   let cancellable = true
   let message: string | undefined
@@ -49,6 +51,7 @@ export function createWorkspaceProgressReporter(
         repositoryId: identity.id,
         stage: currentStage,
         workspacePrepared,
+        ...(dependencies ? { dependencies: { ...dependencies } } : {}),
         ...(checkout ? { checkout: { ...checkout } } : {}),
         cancellable,
         details: [...details],
@@ -63,11 +66,12 @@ export function createWorkspaceProgressReporter(
   return {
     stage(
       next: WorkspacePrepareStage,
-      patch: Partial<Pick<WorkspacePrepareProgress, 'workspacePrepared' | 'checkout' | 'cancellable' | 'message'>> = {},
+      patch: ProgressPatch = {},
       detail?: string
     ): void {
       currentStage = next
       if (patch.workspacePrepared !== undefined) workspacePrepared = patch.workspacePrepared
+      if (patch.dependencies !== undefined) dependencies = patch.dependencies
       if (patch.checkout !== undefined) checkout = patch.checkout
       if (patch.cancellable !== undefined) cancellable = patch.cancellable
       if (patch.message !== undefined) message = patch.message
