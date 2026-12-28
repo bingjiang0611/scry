@@ -226,8 +226,15 @@ final class ProjectChatReader {
     } catch {
       guard ticket == olderGeneration, !Task.isCancelled else { return }
       let reason = ProjectChatFailure(error)
-      if reason == .historyChanged || reason == .disconnected { olderFailure = reason }
-      else { fail(reason) }
+      // A failed page does not invalidate turns already read from this target.
+      if case let G0Transport.RunError.host(code) = error,
+         ["invalid_project_chat_target", "execution_target_binding_changed", "unknown_connection"].contains(code) {
+        fail(.unavailable)
+      } else if reason == .revoked {
+        fail(reason)
+      } else {
+        olderFailure = reason
+      }
     }
   }
 

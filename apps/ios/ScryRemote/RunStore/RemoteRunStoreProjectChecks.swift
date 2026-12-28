@@ -6,7 +6,7 @@ import RemoteTransport
 private final class ProjectHistorySource: ProjectChatSource {
   let root = UUID().uuidString.lowercased()
   var error: G0Transport.RunError?
-  var olderError: ProjectChatFailure?
+  var olderError: Error?
   var roots: [String?] = []
   var gate: RemoteRunStore.CatalogTestGate?
   let first = G0Transport.RunHistoryTurn(runId: "trace", userText: "same", items: [.init(kind: "output", text: "first")])
@@ -127,19 +127,34 @@ extension RemoteRunStore {
     source.latest = window
     await reader.refresh(using: source, open: false, includeHistory: true)
     checks.append(("project.completedOutsideWindowStaysOut", timeline() == [.history(1, source.next)]))
-    for issue in [ProjectChatFailure.disconnected, .historyChanged] {
+    for issue in [ProjectChatFailure.disconnected, .invalidReply, .unpaired, .unavailable, .unsupported, .historyChanged] {
       source.olderError = issue
+      let original = reader.session
       await reader.loadOlder(using: source)
+      checks.append(("project.olderFailureKeepsLoadedTurns.\(issue)", original != nil && reader.session == original &&
+        reader.failure == nil && reader.olderFailure == issue && reader.history?.turns == [source.next] && !reader.loadingOlder))
       await reader.refresh(using: source, open: false, includeHistory: true)
       checks.append(("project.sameWindowKeepsOlderFailure.\(issue)", reader.olderFailure == issue &&
         reader.history?.offset == 1 && reader.failure == nil))
+    }
+    for code in ["grant_revoked", "grant_expired", "unauthorized", "device_not_authorized",
+                 "invalid_project_chat_target", "execution_target_binding_changed", "unknown_connection"] {
+      let restricted = ProjectChatReader(location: reader.location)
+      await restricted.refresh(using: source, open: true, includeHistory: true)
+      source.olderError = G0Transport.RunError.host(code: code)
+      await restricted.loadOlder(using: source)
+      checks.append(("project.olderFailureClearsInvalidTarget.\(code)", restricted.session == nil &&
+        restricted.history == nil && restricted.olderFailure == nil && restricted.failure != nil))
     }
     let newer = G0Transport.RunHistoryTurnsPage(turns: [source.next], offset: 1, totalTurns: 2, hasOlder: true,
       snapshot: "changed", source: "managed_conversation", completeness: "partial")
     source.latest = newer
     await reader.refresh(using: source, open: false, includeHistory: true)
     checks.append(("project.newWindowClearsOlderFailure", reader.olderFailure == nil && reader.history?.snapshot == "changed"))
+    source.olderError = G0Transport.RunError.host(code: "project_chat_unavailable")
     await reader.loadOlder(using: source)
+    checks.append(("project.olderHostFailureKeepsCursor", reader.olderFailure == .unavailable &&
+      reader.history?.offset == 1 && reader.session != nil))
     source.olderError = nil
     await reader.loadOlder(using: source)
     checks.append(("project.successfulRetryClearsOlderFailure", reader.olderFailure == nil))
