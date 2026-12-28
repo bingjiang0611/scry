@@ -58,8 +58,9 @@ npm run build
 
 - **锁定终点**：开工先明确本次目标、完成条件与授权范围。只处理阻碍目标的必要问题；无关优化、重构和基础设施另列待办，不以测试完成替代实际交付。
 - **先证伪再投入**：长测或大改前写明假设、最小区分实验及结果对应的下一步。先用 focused 回归或定向测量验证方向，再扩大实现和验证。profile、高负载与同构建波动只是线索，不足以认定根因或排除产品回归。
-- **分层验证**：开发中先跑受影响测试；候选稳定后集中执行所需全量 coverage、UI、构建和安装。列清已有流水线包含的检查，避免手动重复；不得跳过强制门禁。定稿后有修改，按影响补验，不一律全重跑，也不一律沿用旧结果。
+- **分层验证**：L0 跑相关单测与类型检查；L1 跑一次适用门禁，全量交 CI；L2 对候选提交跑所需 CI 并核对产物；L3 按影响验证真实 Provider 或设备。列清已有流水线包含的检查，避免手动重复；不得跳过强制门禁。定稿后有修改，按影响补验，不一律全重跑，也不一律沿用旧结果。
 - **证据跟随版本**：记录 revision、相关 dirty diff、产物、环境、命令、范围、退出码、耗时及完整日志路径。复用前核对改动是否影响该证据；旧通过不能冒充当前端到端通过。复盘区分实测与估算、累计耗时与并行墙钟时间，不编造耗时或次数。
+- **保留首轮失败**：超时先查负载，排除后只单独复测一次，仍失败就诊断。未分配执行机、零步骤取消与断言失败分开处理。
 - **提前检查约束**：先确认实际仓库、分支、工作区、路径、package scripts 和文件大小；读回当前状态，不沿用旧会话结论。单文件超过 20KB 时 pre-commit 只提醒、不拦提交；新代码仍优先按职责拆分，不压缩代码凑大小。
 - **按影响选择验证范围**　只看本次实际改动。说明文档和设计方案可走纯文档检查。Agent 规则、工作流、Hook、Skill 和 CI 另做对应验证。可执行脚本、构建或运行配置、参与产物生成的内容按代码处理。混合改动按受影响的路径验证。
 
@@ -149,16 +150,16 @@ git diff --check
 
 #### macOS 本机安装
 
-按 `~/.agents/skills/scry-macos-install/SKILL.md` 执行。先核对来源和授权，保留通过验包的 ZIP、SHA-256 和验证日志。
+先核对来源、授权和本机可用的验包、只读预检与冷备份工具。缺任一项就停止并报告，不要直接运行 `npm run install:mac` 替代预检。保留通过验包的 ZIP、SHA-256 和验证日志。
 
 1. 在冻结提交的独立干净检出里按 `package.json` 构建。依次运行 `npm ci`、`npm run build`、`node scripts/run-electron-builder.mjs`。没有 `build:cli` 时不自行找替代。Electron 打包会重建原生模块，与 Node 单测并行时使用独立检出，各自安装依赖。
-2. 用 `validate-app.sh` 验包，要求 `smokeExit=0`。不得跳过验包、修改源码或重签名绕过失败。
-3. 先运行 `install-app.sh` 只读预检，再用 `--apply`。替换前复查 `activeRuns=0` 并校验冷备份。`cold-backup.py` 处理约 20 GB、64 万个文件时可能耗时数分钟，不要中断。
+2. 在隔离环境验包，要求 `smokeExit=0`。不得跳过验包、修改源码或重签名绕过失败。
+3. 只读预检通过后再执行安装。替换前复查 `activeRuns=0` 并校验冷备份。大目录备份可能耗时数分钟，不要中断。
 4. 核对 `/Applications/Scry.app` 的 `app.asar` 摘要、签名 CDHash 和 `codesign --verify --deep --strict`。用 `open -g /Applications/Scry.app` 确认 GUI 启动。运行已安装应用内的 `Contents/Resources/bin/scry-host status --json`，比对 `daemon.build`，确认桌面已连接、`activeRuns=0` 和 `remoteEnabled` 符合原设置。原先启用远程访问时应为 `true`。
 
 **新 CDHash 首次启动被 SIGKILL**　若 agent shell 直接启动新签名 App 时停在 `_dyld_start`，约 11 秒后出现 `signal=SIGKILL` 和「等待 Electron CDP target 超时」，先排查 macOS provenance/syspolicyd。旧 CDHash 能启动不足以判定新包损坏。不要开启 Developer Mode、关闭 SIP 或重做构建。
 
-用 `launchctl submit` 从 launchd 启动一次。保持相同的临时 `HOME`、`userData` 和测试环境，包括 `SCRY_TEST_APP=1`、`SCRY_TEST_LOGIN_START_LABEL`、`SCRY_TEST_LOGIN_START_DIR`、`SCRY_TEST_LOGIN_START_UNIT`、`SCRY_ELECTRON_SMOKE_PROVIDER=1`、`SCRY_DAEMON_SMOKE_PROVIDER=1`、`SCRY_DAEMON_CREDENTIAL_PLAINTEXT=1` 和 `SCRY_REMOTE_HOST=0`。等 `/json/list` 出现类型为 `page`、标题为 `Scry` 的目标后，用 `launchctl remove` 移除本次测试任务，再重跑 `validate-app.sh`。
+用 `launchctl submit` 从 launchd 启动一次。保持相同的临时 `HOME`、`userData` 和测试环境，包括 `SCRY_TEST_APP=1`、`SCRY_TEST_LOGIN_START_LABEL`、`SCRY_TEST_LOGIN_START_DIR`、`SCRY_TEST_LOGIN_START_UNIT`、`SCRY_ELECTRON_SMOKE_PROVIDER=1`、`SCRY_DAEMON_SMOKE_PROVIDER=1`、`SCRY_DAEMON_CREDENTIAL_PLAINTEXT=1` 和 `SCRY_REMOTE_HOST=0`。等 `/json/list` 出现类型为 `page`、标题为 `Scry` 的目标后，用 `launchctl remove` 移除本次测试任务，再对同一包重跑隔离验包。
 
 ## 版本、打包、安装与发布
 

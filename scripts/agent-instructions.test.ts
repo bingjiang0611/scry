@@ -130,6 +130,11 @@ describe('canonical agent instructions', () => {
     const broken: string[] = []
     for (const file of files) {
       const content = readFileSync(file, 'utf8')
+      for (const [index, line] of content.split(/\r?\n/).entries()) {
+        if (/(?:~|\$HOME|\/Users\/[^/]+|\/home\/[^/]+)\/\.agents\/skills\/[^/]+\/SKILL\.md/.test(line)) {
+          broken.push(`${file}:${index + 1} -> link to a tracked skill or document the external prerequisite without a local path`)
+        }
+      }
       for (const { line, target } of collectRelativeLinks(content)) {
         const [rawPath, anchor] = target.split('#')
         const resolved = rawPath ? resolve(dirname(file), rawPath) : file
