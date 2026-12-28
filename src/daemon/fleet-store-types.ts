@@ -96,6 +96,7 @@ export interface FleetScheduleListQuery {
 
 export interface FleetScheduleCreateInput {
   draft: ScheduleDraft
+  validateModels?: (models: ScheduleDraft['models']) => void
   origin: FleetOrigin
   clientRequestId?: string
   /** Defaults to the store's default scheduling group. */
